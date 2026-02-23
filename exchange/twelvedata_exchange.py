@@ -208,8 +208,11 @@ class TwelveDataExchange(BaseExchange):
         for col in ["open", "high", "low", "close"]:
             df[col] = df[col].astype(float)
 
-        # Twelve Data returns volume as string, forex volume may be 0
-        df["volume"] = pd.to_numeric(df.get("volume", 0), errors="coerce").fillna(0).astype(float)
+        # Twelve Data returns volume as string, forex volume may be absent
+        if "volume" in df.columns:
+            df["volume"] = pd.to_numeric(df["volume"], errors="coerce").fillna(0).astype(float)
+        else:
+            df["volume"] = 0.0
 
         # Keep only standard OHLCV columns
         df = df[["open", "high", "low", "close", "volume"]]
