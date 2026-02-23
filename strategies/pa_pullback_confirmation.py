@@ -78,11 +78,13 @@ class PaPullbackConfirmation(BaseStrategy):
         htf_trend = int(htf_df["trend"].iloc[-1]) if "trend" in htf_df.columns else 0
         mtf_trend = int(mtf_df["trend"].iloc[-1]) if "trend" in mtf_df.columns else 0
         ltf_trend = int(ltf_df["trend"].iloc[-1]) if "trend" in ltf_df.columns else 0
-        if htf_trend == 0:
-            return self._no_setup("HTF trend yok")
+        # HTF trend yoksa MTF trend'e bak — her TF kendi içinde değerlendirilir
+        effective_trend = htf_trend if htf_trend != 0 else mtf_trend
+        if effective_trend == 0:
+            return self._no_setup("HTF ve MTF trend yok")
 
         # Reject only if both lower TFs are actively opposite (allow one to range)
-        if mtf_trend == -htf_trend and ltf_trend == -htf_trend:
+        if mtf_trend == -effective_trend and ltf_trend == -effective_trend:
             return self._no_setup("MTF+LTF ters trend")
 
         current_price = float(ltf_df["close"].iloc[-1])
@@ -103,7 +105,7 @@ class PaPullbackConfirmation(BaseStrategy):
             except Exception:
                 obs = []
             for ob in obs:
-                if ob["direction"] != htf_trend:
+                if ob["direction"] != effective_trend:
                     continue
                 mid = (ob["top"] + ob["bottom"]) / 2
                 dist_pct = abs(mid - current_price) / max(current_price, 1e-12) * 100
@@ -128,7 +130,7 @@ class PaPullbackConfirmation(BaseStrategy):
         except Exception:
             fvgs = []
         for fvg in fvgs:
-            if fvg["direction"] != htf_trend:
+            if fvg["direction"] != effective_trend:
                 continue
             dist_pct = abs(fvg["midpoint"] - current_price) / max(current_price, 1e-12) * 100
             if dist_pct > max_dist_pct:
@@ -148,7 +150,7 @@ class PaPullbackConfirmation(BaseStrategy):
 
         # Swing pullback candidate (fallback)
         swings = market_structure.get_swing_levels(mtf_df, lookback=cfg["swing_lookback"])
-        if htf_trend == 1:
+        if effective_trend == 1:
             swing_candidates = [p for _, p in swings.get("swing_lows", []) if p < current_price]
             if swing_candidates:
                 level = max(swing_candidates)
@@ -193,14 +195,14 @@ class PaPullbackConfirmation(BaseStrategy):
         engulf_dir = _engulfing_direction(prev, last)
         conf_dir = pin_dir if pin_dir != 0 else engulf_dir
         conf_type = "pinbar" if pin_dir != 0 else ("engulfing" if engulf_dir != 0 else "")
-        if conf_dir != htf_trend:
+        if conf_dir != effective_trend:
             return self._no_setup("LTF confirmation candle yok")
 
         # Reward confluence and sort
         for c in candidates:
-            if (mtf_trend == htf_trend):
+            if (mtf_trend == effective_trend):
                 c["score"] += 5
-            if (ltf_trend == htf_trend):
+            if (ltf_trend == effective_trend):
                 c["score"] += 4
             if c["distance_pct"] <= max(0.35, atr_pct * 0.8):
                 c["score"] += 4
@@ -212,8 +214,8 @@ class PaPullbackConfirmation(BaseStrategy):
 
         return {
             "setup_valid": True,
-            "setup_direction": htf_trend,
-            "htf_trend": htf_trend,
+            "setup_direction": effective_trend,
+            "htf_trend": effective_trend,
             "mtf_trend": mtf_trend,
             "ltf_trend": ltf_trend,
             "zone": best,

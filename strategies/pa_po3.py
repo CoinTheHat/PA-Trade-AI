@@ -46,8 +46,11 @@ class PaPo3(BaseStrategy):
             return None
 
         htf_trend = int(htf_df["trend"].iloc[-1]) if "trend" in htf_df.columns else 0
-        if htf_trend == 0:
-            return self._no_setup("HTF trend yok")
+        mtf_trend = int(mtf_df["trend"].iloc[-1]) if "trend" in mtf_df.columns else 0
+        # HTF trend yoksa MTF trend'e bak — her TF kendi içinde değerlendirilir
+        effective_trend = htf_trend if htf_trend != 0 else mtf_trend
+        if effective_trend == 0:
+            return self._no_setup("HTF ve MTF trend yok")
 
         cfg = self.get_config()
         current_price = float(ltf_df["close"].iloc[-1])
@@ -87,8 +90,8 @@ class PaPo3(BaseStrategy):
             return self._no_setup("Manipulation yok (Asian sweep bekleniyor)")
 
         direction = int(manipulation["direction"])
-        if direction != htf_trend:
-            return self._no_setup(f"Manipulation var ama HTF ters (manip={direction}, htf={htf_trend})")
+        if direction != effective_trend:
+            return self._no_setup(f"Manipulation var ama trend ters (manip={direction}, trend={effective_trend})")
 
         # Displacement check — manipulation sonrası güçlü mum olmalı
         from core.signal_engine import _has_displacement
@@ -121,7 +124,7 @@ class PaPo3(BaseStrategy):
         return {
             "setup_valid": True,
             "setup_direction": direction,
-            "htf_trend": htf_trend,
+            "htf_trend": effective_trend,
             "asian_high": asian_high,
             "asian_low": asian_low,
             "asian_mid": asian_mid,

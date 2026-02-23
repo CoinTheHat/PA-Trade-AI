@@ -60,9 +60,11 @@ class PaFvgContinuation(BaseStrategy):
         htf_trend = int(htf_df["trend"].iloc[-1]) if "trend" in htf_df.columns else 0
         mtf_trend = int(mtf_df["trend"].iloc[-1]) if "trend" in mtf_df.columns else 0
         ltf_trend = int(ltf_df["trend"].iloc[-1]) if "trend" in ltf_df.columns else 0
-        if htf_trend == 0:
-            return self._no_setup("HTF trend yok")
-        if mtf_trend != 0 and mtf_trend != htf_trend and self.get_config()["require_mtf_support"]:
+        # HTF trend yoksa MTF trend'e bak — her TF kendi içinde değerlendirilir
+        effective_trend = htf_trend if htf_trend != 0 else mtf_trend
+        if effective_trend == 0:
+            return self._no_setup("HTF ve MTF trend yok")
+        if mtf_trend != 0 and mtf_trend != effective_trend and self.get_config()["require_mtf_support"]:
             return self._no_setup("MTF trend ters")
 
         cfg = self.get_config()
@@ -73,7 +75,7 @@ class PaFvgContinuation(BaseStrategy):
         active_fvgs = fvg_detector.get_active_fvgs(ltf_df, lookback=cfg["fvg_lookback"])
         aligned_fvgs = [
             f for f in active_fvgs
-            if f["direction"] == htf_trend
+            if f["direction"] == effective_trend
             and f.get("gap_pct", 0.0) >= cfg["min_gap_pct"]
             and f.get("age", 999) <= cfg["max_fvg_age"]
         ]
@@ -102,7 +104,7 @@ class PaFvgContinuation(BaseStrategy):
             if in_zone:
                 score += 8
             has_htf_ob_overlap = any(
-                ob["direction"] == htf_trend and ob["bottom"] <= float(fvg["top"]) and ob["top"] >= float(fvg["bottom"])
+                ob["direction"] == effective_trend and ob["bottom"] <= float(fvg["top"]) and ob["top"] >= float(fvg["bottom"])
                 for ob in htf_obs
             )
             if has_htf_ob_overlap:
@@ -118,10 +120,10 @@ class PaFvgContinuation(BaseStrategy):
             return self._no_setup("Trend FVG uzak")
 
         conf_dir, conf_type = _confirm_trend_candle(ltf_df.iloc[-2:])
-        if conf_dir != htf_trend:
+        if conf_dir != effective_trend:
             has_struct = False
             for col in ("bos", "choch"):
-                if col in ltf_df.columns and (ltf_df[col].iloc[-4:] == htf_trend).any():
+                if col in ltf_df.columns and (ltf_df[col].iloc[-4:] == effective_trend).any():
                     has_struct = True
                     conf_type = col
                     break
@@ -133,8 +135,8 @@ class PaFvgContinuation(BaseStrategy):
 
         return {
             "setup_valid": True,
-            "setup_direction": htf_trend,
-            "htf_trend": htf_trend,
+            "setup_direction": effective_trend,
+            "htf_trend": effective_trend,
             "mtf_trend": mtf_trend,
             "ltf_trend": ltf_trend,
             "best_fvg": best_fvg,

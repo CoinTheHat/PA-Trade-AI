@@ -74,8 +74,11 @@ class PaFakey(BaseStrategy):
             return None
 
         htf_trend = int(htf_df["trend"].iloc[-1]) if "trend" in htf_df.columns else 0
-        if htf_trend == 0:
-            return self._no_setup("HTF trend yok")
+        mtf_trend = int(mtf_df["trend"].iloc[-1]) if "trend" in mtf_df.columns else 0
+        # HTF trend yoksa MTF trend'e bak — her TF kendi içinde değerlendirilir
+        effective_trend = htf_trend if htf_trend != 0 else mtf_trend
+        if effective_trend == 0:
+            return self._no_setup("HTF ve MTF trend yok")
 
         cfg = self.get_config()
         current_price = float(ltf_df["close"].iloc[-1])
@@ -114,8 +117,8 @@ class PaFakey(BaseStrategy):
             return self._no_setup("Fakey sweep yok")
 
         direction = int(fakey_event["direction"])
-        if direction != htf_trend:
-            return self._no_setup(f"Fakey var ama HTF ters (fakey={direction}, htf={htf_trend})")
+        if direction != effective_trend:
+            return self._no_setup(f"Fakey var ama trend ters (fakey={direction}, trend={effective_trend})")
 
         # Displacement check — sweep sonrası güçlü mum olmalı
         from core.signal_engine import _has_displacement
