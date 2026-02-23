@@ -1,0 +1,75 @@
+{
+  "mode": "signal_only",
+  "strategy_mode": "hybrid",
+  "strategy_allowlist": [
+    "pa_fakey",
+    "pa_pullback_confirmation",
+    "pa_breakout_retest",
+    "pa_fvg_continuation",
+    "pa_qml",
+    "pa_po3",
+    "sweep_mss_fvg",
+    "unicorn_model",
+    "funding_rate_squeeze",
+    "oi_divergence",
+    "silver_bullet"
+  ],
+  "active_strategy": "sweep_mss_fvg",
+  "scan_interval": 60,
+  "auto_trade": {
+    "enabled": false,
+    "min_confidence": 85,
+    "max_leverage": 3,
+    "max_amount_pct": 10,
+    "allowed_pairs": [
+      "BTC/USDT",
+      "ETH/USDT"
+    ]
+  },
+  "markets": {
+    "crypto": {
+      "enabled": true,
+      "default_exchange": "bitget"
+    },
+    "forex": {
+      "enabled": true,
+      "api_key": "d26e5a41e03841039f59a2bccbad868b"
+    }
+  },
+  "timeframes": {
+    "htf": "4h",
+    "mtf": "1h",
+    "ltf": "15m"
+  },
+  "forex_timeframes": {
+    "htf": "1h",
+    "mtf": "15m",
+    "ltf": "5m"
+  },
+  "forex_scan_interval": 900,
+  "telegram": {
+    "bot_token": "8568154231:AAHTurO34KygQr9tR4b_piSznLGBjLAL-pc",
+    "chat_id": 931894180,
+    "approval_timeout_minutes": 30
+  },
+  "ai": {
+    "enabled": true,
+    "provider": "grok",
+    "api_key": "xai-w5oCSu5XjDtXzKiCdoU9CBDCGAf9gXEOx8XhIby6QX0BTJ4ganICqCHEZYzPTPPeaiBcM7a6p37rkBb9",
+    "model": "grok-4-1-fast-non-reasoning",
+    "commentary_language": "tr",
+    "max_tokens": 1000
+  },
+  "pair_filter": {
+    "auto_fetch": true,
+    "min_daily_volume_usdt": 100000000,
+    "max_pairs": 100,
+    "blacklist": [],
+    "always_include": [
+      "BTC/USDT",
+      "ETH/USDT",
+      "SOL/USDT"
+    ]
+  },
+  "confidence_threshold": 75
+}
