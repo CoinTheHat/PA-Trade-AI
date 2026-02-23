@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from core.utils import get_logger
+from core.utils import get_logger, load_json_config
 
 # Load .env file if it exists (no external dependency needed)
 _env_path = Path(__file__).resolve().parent.parent / ".env"
@@ -31,7 +31,7 @@ _ENV_OVERLAY = {
     "TELEGRAM_CHAT_ID": "telegram.chat_id",
     "AI_API_KEY": "ai.api_key",
     "FOREX_API_KEY": "markets.forex.api_key",
-}, load_json_config
+}
 
 logger = get_logger(__name__)
 
