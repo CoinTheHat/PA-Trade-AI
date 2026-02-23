@@ -419,7 +419,7 @@ class MarketScanner:
                 # Momentum
                 try:
                     pct = (float(ltf_df["close"].iloc[-1]) - float(ltf_df["close"].iloc[-6])) / float(ltf_df["close"].iloc[-6]) * 100
-                    momentum = "Guclu" if abs(pct) > 0.5 else "Zayif"
+                    momentum = "Güçlü" if abs(pct) > 0.5 else "Zayıf"
                 except Exception:
                     momentum = "N/A"
 
@@ -781,9 +781,9 @@ class MarketScanner:
             last5 = ltf_df["close"].iloc[-5:]
             pct_change = (last5.iloc[-1] - last5.iloc[0]) / last5.iloc[0] * 100
             if abs(pct_change) > 0.5:
-                momentum = "Guclu" if pct_change > 0 else "Guclu (Dusus)"
+                momentum = "Güçlü" if pct_change > 0 else "Güçlü (Düşüş)"
             else:
-                momentum = "Zayif"
+                momentum = "Zayıf"
         except Exception:
             momentum = "N/A"
 
@@ -914,6 +914,69 @@ class MarketScanner:
                     score = breakdown.total
             except Exception as e:
                 logger.error("Fallback strategy scan failed for %s: %s", pair, e)
+
+        # Post-analysis AI commentary + scoring (runs AFTER technical analysis)
+        if not ai_commentary:
+            try:
+                _ai_cfg = self.config.get("ai", {})
+                if _ai_cfg.get("enabled", False):
+                    from ai.llm_provider import get_provider as _get_ai_provider
+                    from ai.market_commentator import package_market_data as _pkg_data
+
+                    _llm = _get_ai_provider(_ai_cfg)
+
+                    if has_setup and signal:
+                        # Setup var ama AI yorumu yok — AI skorla
+                        from ai.market_commentator import analyze_and_score as _ai_score
+                        from core.signal_engine import _build_ai_signal_data
+
+                        _sig_data = _build_ai_signal_data(signal, df_dict, analyze_config)
+                        _ai_result = await _ai_score(_llm, pair, _sig_data, score)
+                        if _ai_result:
+                            ai_commentary = _ai_result.analysis
+                            score = _ai_result.final_score
+                            signal.confidence_score = _ai_result.final_score
+                            signal.ai_analysis = {
+                                "ai_score": _ai_result.ai_score,
+                                "rule_based_score": _ai_result.rule_based_score,
+                                "final_score": _ai_result.final_score,
+                                "trade_decision": _ai_result.trade_decision,
+                                "analysis": _ai_result.analysis,
+                                "entry_quality": _ai_result.entry_quality,
+                                "risk_assessment": _ai_result.risk_assessment,
+                                "key_levels": _ai_result.key_levels,
+                                "red_flags": _ai_result.red_flags,
+                                "recommendation": _ai_result.recommendation,
+                            }
+                            if _ai_result.red_flags:
+                                flags = ", ".join(str(f) for f in _ai_result.red_flags[:3])
+                                ai_score_display = f"\n  \u26a0\ufe0f {flags}"
+                    else:
+                        # Setup yok — AI genel piyasa analizi yapsın
+                        from ai.market_commentator import generate_ai_analysis as _gen_ai
+
+                        _mdata = _pkg_data(
+                            pair=pair,
+                            df_dict=df_dict,
+                            config=analyze_config,
+                            supports=supports,
+                            resistances=resistances,
+                            sellside_liq=sellside_liq,
+                            buyside_liq=buyside_liq,
+                            kill_zone=kz_name_raw,
+                            momentum=momentum,
+                        )
+                        _ai_res = await _gen_ai(_llm, pair, _mdata, mode="analyze")
+                        if _ai_res:
+                            ai_commentary = _ai_res.get("analysis", "")
+                            ai_confidence = _ai_res.get("confidence", 50)
+                            score = ai_confidence
+                            red_flags = _ai_res.get("red_flags", [])
+                            if red_flags:
+                                flags = ", ".join(str(f) for f in red_flags[:3])
+                                ai_score_display = f"\n  \u26a0\ufe0f {flags}"
+            except Exception as e:
+                logger.error("Post-analysis AI failed for %s: %s", pair, e)
 
         # Score emoji
         if score >= 85:
@@ -1134,7 +1197,7 @@ class MarketScanner:
                 f"{rec_emoji} <b>Yön: {rec_dir}</b>",
                 f"\u23f1 {tf_display} grafik",
                 f"Fiyat: {_fmt_price(current_price)}",
-                f"Güven Skoru: <b>{score}/100</b>",
+                f"Güven Skoru: <b>{score}/100</b>{ai_score_display}",
                 f"\U0001f4ca {breakdown_line}" if breakdown_line else None,
                 f"",
                 f"\U0001f4ca <b>{pair_clean} {tf_display} grafik için önemli seviyeler:</b>",

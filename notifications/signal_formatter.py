@@ -109,13 +109,13 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
             breakdown_parts.append(f"{label}: {int(val)}")
     breakdown_line = " | ".join(breakdown_parts) if breakdown_parts else ""
 
-    # AI commentary — compact
+    # AI commentary
     ai_line = ""
     if signal.ai_analysis:
         text = signal.ai_analysis.get("analysis", "")
         if text:
-            text = text[:180] + "..." if len(text) > 180 else text
-            ai_line = f"\n\U0001f4ac <i>{text}</i>\n"
+            text = text[:300] + "..." if len(text) > 300 else text
+            ai_line = f"\n\U0001f9e0 <b>AI Yorumu:</b>\n<i>{text}</i>\n"
 
     # Market state line
     market_state = signal.metadata.get("market_state", "")

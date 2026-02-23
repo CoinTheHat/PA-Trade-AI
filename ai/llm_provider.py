@@ -6,6 +6,7 @@ xAI Grok uses OpenAI-compatible API (https://api.x.ai/v1).
 """
 
 import json
+import os
 from abc import ABC, abstractmethod
 from typing import Optional
 
@@ -194,6 +195,78 @@ class GrokProvider(LLMProvider):
             return False
 
 
+class DeepSeekProvider(LLMProvider):
+    """DeepSeek API provider (OpenAI-compatible)."""
+
+    def __init__(self, api_key: str, model: str = "deepseek-chat"):
+        self.api_key = api_key
+        self.model = model
+        self._client = None
+
+    def _get_client(self):
+        """Lazy-init the OpenAI client pointing to DeepSeek endpoint."""
+        if self._client is None:
+            try:
+                from openai import AsyncOpenAI
+                self._client = AsyncOpenAI(
+                    api_key=self.api_key,
+                    base_url="https://api.deepseek.com",
+                )
+            except ImportError:
+                raise ImportError("openai package not installed. Run: pip install openai")
+        return self._client
+
+    async def generate(self, prompt: str, system: str = "", max_tokens: int = 2000) -> str:
+        """Generate text response via DeepSeek API."""
+        client = self._get_client()
+
+        try:
+            messages = []
+            if system:
+                messages.append({"role": "system", "content": system})
+            messages.append({"role": "user", "content": prompt})
+
+            response = await client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                max_tokens=max_tokens,
+                temperature=0.7,
+            )
+
+            return response.choices[0].message.content or ""
+
+        except Exception as e:
+            logger.error("DeepSeek API error: %s", e)
+            raise
+
+    async def generate_json(self, prompt: str, system: str = "", max_tokens: int = 2000) -> dict:
+        """Generate a JSON response via DeepSeek API."""
+        json_prompt = prompt + "\n\nRespond ONLY with valid JSON, no extra text."
+
+        text = await self.generate(json_prompt, system, max_tokens)
+
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            if "```json" in text:
+                json_str = text.split("```json")[1].split("```")[0].strip()
+                return json.loads(json_str)
+            elif "```" in text:
+                json_str = text.split("```")[1].split("```")[0].strip()
+                return json.loads(json_str)
+            else:
+                logger.error("Failed to parse JSON from DeepSeek response: %s", text[:200])
+                return {"error": "Failed to parse JSON", "raw": text[:500]}
+
+    async def health_check(self) -> bool:
+        """Check DeepSeek API connectivity."""
+        try:
+            await self.generate("Say 'ok'", max_tokens=10)
+            return True
+        except Exception:
+            return False
+
+
 def get_provider(config: dict) -> LLMProvider:
     """Factory: create an LLM provider from config.
 
@@ -206,15 +279,22 @@ def get_provider(config: dict) -> LLMProvider:
     """
     provider_name = config.get("provider", "grok")
 
+    # Config'den al, yoksa environment variable'dan al
+    api_key = config.get("api_key", "") or os.environ.get("AI_API_KEY", "")
+
     if provider_name == "grok":
-        api_key = config.get("api_key", "")
         model = config.get("model", "grok-4-1-fast-non-reasoning")
         if not api_key:
             raise ValueError("Grok API key not configured")
         return GrokProvider(api_key=api_key, model=model)
 
+    if provider_name == "deepseek":
+        model = config.get("model", "deepseek-chat")
+        if not api_key:
+            raise ValueError("DeepSeek API key not configured")
+        return DeepSeekProvider(api_key=api_key, model=model)
+
     if provider_name == "claude":
-        api_key = config.get("api_key", "")
         model = config.get("model", "claude-sonnet-4-20250514")
         if not api_key:
             raise ValueError("Claude API key not configured")
