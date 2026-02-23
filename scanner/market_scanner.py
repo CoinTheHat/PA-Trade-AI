@@ -1248,19 +1248,9 @@ class MarketScanner:
         analysis_text = "\n".join(lines)
 
         # Chart caption
-        if has_setup and signal:
-            _cap_dir = "LONG" if signal.direction == "long" else "SHORT"
-            chart_caption = (
-                f"\U0001f4ca {pair_clean} | {_cap_dir} | Skor: {score}/100\n"
-                f"Giriş: {_fmt_price(signal.entry_price)} | SL: {_fmt_price(signal.stop_loss)}\n"
-                f"\u23f1 {tf_display} grafik"
-            )
-        else:
-            chart_caption = (
-                f"\U0001f4ca {pair_clean} | Skor: {score}/100\n"
-                f"Fiyat: {_fmt_price(current_price)} | {trend_label} {trend_arrow}\n"
-                f"\u23f1 {tf_display} grafik"
-            )
+        chart_caption = f"\U0001f4ca {pair_clean} {tf_display} grafik"
+        if has_setup and signal and signal.limit_entry_price:
+            chart_caption += f"\n\U0001f4cd Grafik limit giriş için çizildi"
 
         return {
             "analysis_text": analysis_text,
