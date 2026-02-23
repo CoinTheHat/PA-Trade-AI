@@ -34,8 +34,8 @@ TD_TIMEFRAME_MAP = {
 }
 
 # Rate limiter: max 8 requests per minute (free tier)
-# 5s interval = 12 req/min capacity, but burst stays under 8/min average
-_REQUEST_INTERVAL = 5.0  # seconds between requests
+# 8s interval = 7.5 req/min capacity, keeps us safely under 8/min average
+_REQUEST_INTERVAL = 8.0  # seconds between requests
 
 # OHLCV cache TTL per timeframe (seconds) — avoid redundant API calls
 OHLCV_CACHE_TTL = {
