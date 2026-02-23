@@ -975,6 +975,54 @@ class MarketScanner:
                             if red_flags:
                                 flags = ", ".join(str(f) for f in red_flags[:3])
                                 ai_score_display = f"\n  \u26a0\ufe0f {flags}"
+
+                            # AI entry/SL/TP varsa Signal oluştur → her zaman tam format
+                            if _ai_res.get("entry_price") and _ai_res.get("stop_loss"):
+                                from core.signal_engine import Signal, _compute_limit_entry
+                                from datetime import datetime, timezone
+
+                                signal = Signal(
+                                    pair=pair,
+                                    direction=_ai_res["direction"],
+                                    entry_price=_ai_res["entry_price"],
+                                    stop_loss=_ai_res["stop_loss"],
+                                    take_profit=_ai_res.get("take_profit", []),
+                                    risk_reward=_ai_res.get("risk_reward", 0),
+                                    confidence_score=ai_confidence,
+                                    confidence_breakdown={"ai_analyze": True},
+                                    strategy_name=f"AI ({_ai_res.get('strategy_type', 'analyze')})",
+                                    trigger_reason=_ai_res.get("trigger_reason", "AI analiz"),
+                                    timeframe=ltf,
+                                    timestamp=datetime.now(timezone.utc),
+                                    metadata={"ai_analyze": True},
+                                    ai_analysis={
+                                        "analysis": _ai_res.get("analysis", ""),
+                                        "risk_assessment": _ai_res.get("risk_assessment", ""),
+                                        "key_levels": _ai_res.get("key_levels", []),
+                                        "red_flags": red_flags,
+                                        "recommendation": _ai_res.get("trigger_reason", ""),
+                                    },
+                                )
+
+                                # Yapısal limit giriş hesapla (OB, FVG, swing)
+                                try:
+                                    _compute_limit_entry(signal, df_dict)
+                                except Exception:
+                                    pass
+
+                                # Yapı bulunamadıysa fallback
+                                if not signal.limit_entry_price:
+                                    _risk = abs(signal.entry_price - signal.stop_loss)
+                                    if signal.direction == "short":
+                                        _fb = round(signal.entry_price + _risk * 0.5, 8)
+                                    else:
+                                        _fb = round(signal.entry_price - _risk * 0.5, 8)
+                                    signal.limit_entry_price = _fb
+                                    signal.limit_stop_loss = signal.stop_loss
+                                    signal.limit_take_profit = signal.take_profit[:]
+                                    signal.limit_reason = "Giri\u015f-SL ortas\u0131 (yap\u0131sal seviye bulunamad\u0131)"
+
+                                has_setup = True
             except Exception as e:
                 logger.error("Post-analysis AI failed for %s: %s", pair, e)
 
