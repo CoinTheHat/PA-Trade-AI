@@ -154,6 +154,86 @@ def run_core_analysis(
     return df
 
 
+# ── ICT helpers ──────────────────────────────────────────────────────
+
+def _has_displacement(df: pd.DataFrame, direction: int, lookback: int = 6,
+                      min_body_pct: float = 0.60, min_range_atr: float = 1.2) -> bool:
+    """Check if a displacement candle exists in the last *lookback* bars.
+
+    A displacement candle is a large-bodied candle that signals institutional
+    commitment.  It must:
+        1.  Have body >= *min_body_pct* of total range  (default 60%)
+        2.  Have total range >= *min_range_atr* × ATR   (default 1.2x)
+        3.  Be in the correct *direction*  (1 = bullish, -1 = bearish)
+    """
+    if df is None or len(df) < lookback + 20:
+        return False
+
+    from strategies.base_strategy import calc_atr
+    atr = calc_atr(df)
+    if atr <= 0:
+        return False
+
+    recent = df.iloc[-lookback:]
+    for _, row in recent.iterrows():
+        o, c, h, l = float(row["open"]), float(row["close"]), float(row["high"]), float(row["low"])
+        total = h - l
+        if total <= 0:
+            continue
+        body = abs(c - o)
+        body_pct = body / total
+        range_atr = total / atr
+
+        candle_dir = 1 if c > o else (-1 if c < o else 0)
+        if candle_dir == direction and body_pct >= min_body_pct and range_atr >= min_range_atr:
+            return True
+    return False
+
+
+def _premium_discount_check(
+    entry_price: float,
+    direction_str: str,
+    mtf_df: pd.DataFrame,
+    atr: float,
+) -> str | None:
+    """Return rejection reason if entry is in the wrong zone, else None.
+
+    ICT rule:
+        LONG  → entry should be in discount  (below equilibrium / 50%)
+        SHORT → entry should be in premium   (above equilibrium / 50%)
+
+    Returns None (pass) or a string reason to reject.
+    """
+    try:
+        swings = market_structure.get_swing_levels(mtf_df, lookback=60)
+    except Exception:
+        return None   # can't compute — skip filter
+
+    highs = [p for _, p in swings.get("swing_highs", [])]
+    lows = [p for _, p in swings.get("swing_lows", [])]
+    if not highs or not lows:
+        return None
+
+    recent_high = max(highs[-5:])
+    recent_low = min(lows[-5:])
+    dealing_range = recent_high - recent_low
+
+    # If range is too narrow (< 2× ATR), market is ranging — skip filter
+    if atr > 0 and dealing_range < atr * 2:
+        return None
+
+    equilibrium = (recent_high + recent_low) / 2
+
+    if direction_str == "long" and entry_price > equilibrium:
+        pct_above = (entry_price - equilibrium) / dealing_range * 100
+        return f"LONG entry premium zone'da (eq {equilibrium:.4f}, +{pct_above:.1f}%)"
+    if direction_str == "short" and entry_price < equilibrium:
+        pct_below = (equilibrium - entry_price) / dealing_range * 100
+        return f"SHORT entry discount zone'da (eq {equilibrium:.4f}, -{pct_below:.1f}%)"
+
+    return None
+
+
 async def generate_signal(
     df_dict: dict[str, pd.DataFrame],
     strategy,
@@ -575,6 +655,18 @@ def _run_single_strategy(
             )
             entry_setup.entry_price = _current_price
             entry_setup.entry_type = "market"
+
+    # ── Premium / Discount filter (ICT dealing-range check) ──
+    if not force_entry:
+        _mtf_df = df_dict.get(mtf, list(df_dict.values())[1] if len(df_dict) > 1 else list(df_dict.values())[0])
+        from strategies.base_strategy import calc_atr as _calc_atr
+        _pd_atr = _calc_atr(_mtf_df)
+        _pd_reason = _premium_discount_check(
+            entry_setup.entry_price, entry_setup.direction, _mtf_df, _pd_atr,
+        )
+        if _pd_reason:
+            logger.info("[%s] %s: %s — rejected", strategy.name, pair, _pd_reason)
+            return None
 
     # Calculate R:R
     tp_list = entry_setup.take_profit if isinstance(entry_setup.take_profit, list) else [entry_setup.take_profit]

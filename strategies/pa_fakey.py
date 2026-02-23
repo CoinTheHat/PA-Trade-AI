@@ -117,6 +117,11 @@ class PaFakey(BaseStrategy):
         if direction != htf_trend:
             return self._no_setup(f"Fakey var ama HTF ters (fakey={direction}, htf={htf_trend})")
 
+        # Displacement check — sweep sonrası güçlü mum olmalı
+        from core.signal_engine import _has_displacement
+        if not _has_displacement(ltf_df, direction, lookback=6):
+            return self._no_setup("Fakey var ama displacement yok")
+
         # Require confirmation candle on last bars
         conf_dir, conf_type = _bullish_bearish_confirmation(ltf_df.iloc[-3:])
         if conf_dir != direction:
