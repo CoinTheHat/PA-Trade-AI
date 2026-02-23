@@ -43,9 +43,8 @@ class PaQml(BaseStrategy):
             return None
 
         htf_trend = int(htf_df["trend"].iloc[-1]) if "trend" in htf_df.columns else 0
-        # QML is a reversal setup; a strong directional context is preferred.
-        if htf_trend == 0:
-            return self._no_setup("HTF trend yok (QML context zayif)")
+        # QML is a reversal pattern — HTF trend does NOT need to match direction.
+        # We only need *some* directional context to know which side is being reversed.
 
         cfg = self.get_config()
         swings = market_structure.get_swing_levels(mtf_df, lookback=cfg["swing_lookback"])
@@ -98,23 +97,30 @@ class PaQml(BaseStrategy):
         if candidate is None:
             return self._no_setup("QML pattern/proximity yok")
 
-        # Prefer QML against HTF trend exhaustion, but allow if HTF already flipped to candidate direction.
-        # Reject only when both MTF+LTF are strongly against candidate.
+        # QML is a reversal — HTF trend can be opposite (that's what we're reversing).
+        # Require at least MTF or LTF structural shift (CHoCH/BOS) as evidence of reversal.
         mtf_trend = int(mtf_df["trend"].iloc[-1]) if "trend" in mtf_df.columns else 0
         ltf_trend = int(ltf_df["trend"].iloc[-1]) if "trend" in ltf_df.columns else 0
-        if mtf_trend == -candidate["direction"] and ltf_trend == -candidate["direction"]:
-            return self._no_setup("QML var ama MTF+LTF ters")
 
-        # Structural confirmation on LTF
-        confirmed = False
+        # Structural confirmation: need CHoCH or BOS on MTF *or* LTF
+        mtf_confirmed = False
+        ltf_confirmed = False
         conf_type = ""
         for col in ("choch", "bos"):
+            if col in mtf_df.columns and (mtf_df[col].iloc[-6:] == candidate["direction"]).any():
+                mtf_confirmed = True
+                conf_type = f"mtf_{col}"
             if col in ltf_df.columns and (ltf_df[col].iloc[-6:] == candidate["direction"]).any():
-                confirmed = True
-                conf_type = col
-                break
-        if not confirmed:
-            return self._no_setup("QML var ama LTF structure confirm yok")
+                ltf_confirmed = True
+                if not conf_type:
+                    conf_type = f"ltf_{col}"
+
+        if not mtf_confirmed and not ltf_confirmed:
+            return self._no_setup("QML var ama MTF/LTF structure confirm yok")
+
+        # Extra safety: if HTF trend is against AND MTF hasn't shifted, skip
+        if htf_trend == -candidate["direction"] and not mtf_confirmed:
+            return self._no_setup("QML var ama HTF ters ve MTF shift yok")
 
         # Optional FVG refinement near QML level
         best_fvg = None

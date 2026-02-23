@@ -95,7 +95,7 @@ class PaPo3(BaseStrategy):
         if not _has_displacement(ltf_df, direction, lookback=8):
             return self._no_setup("Manipulation var ama displacement yok")
 
-        # Distribution confirmation: LTF BOS/CHOCH in direction OR price beyond asian midpoint
+        # Distribution confirmation: require LTF BOS/CHOCH — no weak fallback
         asian_mid = (asian_high + asian_low) / 2
         has_distribution = False
         conf_type = ""
@@ -106,15 +106,7 @@ class PaPo3(BaseStrategy):
                 break
 
         if not has_distribution:
-            if direction == 1 and current_price > asian_mid:
-                has_distribution = True
-                conf_type = "mid_reclaim"
-            elif direction == -1 and current_price < asian_mid:
-                has_distribution = True
-                conf_type = "mid_reject"
-
-        if not has_distribution:
-            return self._no_setup("Distribution confirmation yok")
+            return self._no_setup("Distribution confirmation yok (BOS/CHoCH bekleniyor)")
 
         # FVG refinement (optional but preferred)
         best_fvg = None
