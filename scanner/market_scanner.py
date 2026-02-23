@@ -1128,13 +1128,36 @@ class MarketScanner:
                     f"{reason_line}"
                 )
 
-            # AI commentary
+            # AI commentary + recommendation
             ai_block = ""
             if ai_commentary:
                 text = ai_commentary[:500]
                 if len(ai_commentary) > 500:
                     text += "..."
-                ai_block = f"\n\U0001f9e0 <b>Analiz:</b>\n<i>{text}</i>\n"
+                ai_block = f"\n\U0001f9e0 <b>AI Yorumu:</b>\n<i>{text}</i>\n"
+
+            # AI position recommendation
+            ai_rec_block = ""
+            if signal and signal.ai_analysis:
+                _td = signal.ai_analysis.get("trade_decision", "")
+                _eq = signal.ai_analysis.get("entry_quality", "")
+                _ra = signal.ai_analysis.get("risk_assessment", "")
+                _rec = signal.ai_analysis.get("recommendation", "")
+                if _td == "enter":
+                    ai_rec_block = f"\n\u2705 <b>AI Önerisi: POZİSYON AÇ</b>"
+                elif _td == "wait":
+                    ai_rec_block = f"\n\u23f3 <b>AI Önerisi: BEKLE</b>"
+                elif _td == "skip":
+                    ai_rec_block = f"\n\u274c <b>AI Önerisi: GİRME</b>"
+                if _eq:
+                    _eq_map = {"excellent": "Mükemmel", "good": "İyi", "fair": "Orta", "poor": "Zayıf"}
+                    ai_rec_block += f" | Giriş: {_eq_map.get(_eq, _eq)}"
+                if _ra:
+                    _ra_map = {"low": "Düşük", "medium": "Orta", "high": "Yüksek", "very_high": "Çok Yüksek"}
+                    ai_rec_block += f" | Risk: {_ra_map.get(_ra, _ra)}"
+                if _rec:
+                    _rec_text = _rec[:200] + "..." if len(_rec) > 200 else _rec
+                    ai_rec_block += f"\n\U0001f4ac <i>{_rec_text}</i>"
 
             lines = [
                 f"\U0001f3af <b>{pair_clean} Analizi</b>",
@@ -1166,6 +1189,8 @@ class MarketScanner:
                 f"  \u2022 RSI göstergesi: {rsi_display}",
                 f"  \u2022 Trend gücü: {trend_strength_pct}",
                 f"{ai_block}",
+                f"{ai_rec_block}" if ai_rec_block else None,
+                f"",
                 f"\u26a0\ufe0f <i>Bu bir otomatik analiz sonucudur. İşlem kararlarınızı kendi sorumluluğunuzda verin.</i>",
             ]
         else:
@@ -1189,7 +1214,7 @@ class MarketScanner:
                 text = ai_commentary[:500]
                 if len(ai_commentary) > 500:
                     text += "..."
-                ai_block = f"\n\U0001f9e0 <b>Analiz:</b>\n<i>{text}</i>\n"
+                ai_block = f"\n\U0001f9e0 <b>AI Yorumu:</b>\n<i>{text}</i>\n"
 
             lines = [
                 f"\U0001f3af <b>{pair_clean} Analizi</b>",
@@ -1215,17 +1240,34 @@ class MarketScanner:
                 f"  \u2022 Trend gücü: {trend_strength_pct}",
                 f"  \u2022 Momentum: {momentum}",
                 f"{ai_block}",
-                f"\u26a0\ufe0f <i>Uygun pozisyon bulunamadı. Fiyat önemli bir seviyeye geldiğinde sinyal verilecek.</i>",
+                f"\u23f3 <b>AI Önerisi: BEKLE</b> — Uygun pozisyon bulunamadı.",
+                f"\u26a0\ufe0f <i>Fiyat önemli bir seviyeye geldiğinde sinyal verilecek.</i>",
             ]
 
         lines = [l for l in lines if l is not None]
         analysis_text = "\n".join(lines)
+
+        # Chart caption
+        if has_setup and signal:
+            _cap_dir = "LONG" if signal.direction == "long" else "SHORT"
+            chart_caption = (
+                f"\U0001f4ca {pair_clean} | {_cap_dir} | Skor: {score}/100\n"
+                f"Giriş: {_fmt_price(signal.entry_price)} | SL: {_fmt_price(signal.stop_loss)}\n"
+                f"\u23f1 {tf_display} grafik"
+            )
+        else:
+            chart_caption = (
+                f"\U0001f4ca {pair_clean} | Skor: {score}/100\n"
+                f"Fiyat: {_fmt_price(current_price)} | {trend_label} {trend_arrow}\n"
+                f"\u23f1 {tf_display} grafik"
+            )
 
         return {
             "analysis_text": analysis_text,
             "signal": signal,
             "has_setup": has_setup,
             "chart_path": chart_path,
+            "chart_caption": chart_caption,
             "df_dict": df_dict,
         }
 

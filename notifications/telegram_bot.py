@@ -568,6 +568,7 @@ class TelegramBot:
             signal = result.get("signal")
             has_setup = result.get("has_setup", False)
             chart_path = result.get("chart_path")
+            chart_caption = result.get("chart_caption", "")
 
             # Send chart photo first
             if chart_path:
@@ -577,7 +578,7 @@ class TelegramBot:
                     logger.info("Sending chart: %s (%d bytes)", chart_path, fsize)
                     try:
                         with open(chart_path, "rb") as photo:
-                            await message.reply_photo(photo=photo)
+                            await message.reply_photo(photo=photo, caption=chart_caption, parse_mode="HTML")
                     except Exception as e:
                         logger.error("Failed to send chart photo: %s", e, exc_info=True)
                 else:
