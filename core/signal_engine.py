@@ -630,7 +630,7 @@ def _run_single_strategy(
 
     if not force_entry:
         _zone_entry = entry_setup.entry_price
-        _stale_pct = 0.15  # 0.15% tolerance
+        _stale_pct = 0.75  # 0.75% tolerance
 
         if entry_setup.direction == "short" and _current_price < _zone_entry * (1 - _stale_pct / 100):
             _dist = (_zone_entry - _current_price) / _zone_entry * 100
