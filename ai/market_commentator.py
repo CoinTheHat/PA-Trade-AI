@@ -854,6 +854,10 @@ Aşağıdaki JSON formatında yanıt ver:
     "entry_price": <giriş fiyatı>,
     "stop_loss": <stop loss>,
     "take_profit": [<tp1_min_2R>, <tp2_min_3R>],
+    "limit_entry_price": <daha iyi giriş için ek limit emir fiyatı (yoksa null)>,
+    "limit_stop_loss": <limit emir stop loss (yoksa null)>,
+    "limit_take_profit": [<limit tp1>, <limit tp2>],
+    "limit_reason": "<kısa 1 cümle neden bu limit seviyesi önemli>",
     "checklist": {{
         "htf_trend_aligned": <true|false>,
         "mtf_trend_aligned": <true|false>,
@@ -1295,6 +1299,31 @@ async def generate_ai_analysis(
 
         rr = round(abs(tp_list[-1] - entry) / risk, 2) if tp_list else 0
 
+        # Parse limit entry fields if provided
+        limit_entry = response.get("limit_entry_price")
+        if limit_entry:
+            try:
+                limit_entry = float(limit_entry)
+            except ValueError:
+                limit_entry = None
+                
+        limit_sl = response.get("limit_stop_loss")
+        if limit_sl:
+            try:
+                limit_sl = float(limit_sl)
+            except ValueError:
+                limit_sl = None
+                
+        limit_tps_raw = response.get("limit_take_profit", [])
+        limit_tps = []
+        if limit_tps_raw and isinstance(limit_tps_raw, list):
+            try:
+                limit_tps = [float(tp) for tp in limit_tps_raw]
+            except ValueError:
+                limit_tps = []
+                
+        limit_reason = response.get("limit_reason", "")
+
         return {
             "direction": direction,
             "entry_price": entry,
@@ -1308,6 +1337,10 @@ async def generate_ai_analysis(
             "red_flags": response.get("red_flags", []),
             "trigger_reason": response.get("trigger_reason", ""),
             "strategy_type": response.get("strategy_type", "ai_analysis"),
+            "limit_entry_price": limit_entry,
+            "limit_stop_loss": limit_sl,
+            "limit_take_profit": limit_tps,
+            "limit_reason": limit_reason,
         }
     except (ValueError, TypeError) as e:
         logger.error("AI-first validation failed for %s: %s", pair, e)

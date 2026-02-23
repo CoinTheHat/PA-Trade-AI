@@ -476,6 +476,10 @@ class MarketScanner:
                         trigger_reason=ai_result["trigger_reason"],
                         timeframe=ltf,
                         timestamp=datetime.now(timezone.utc),
+                        limit_entry_price=ai_result.get("limit_entry_price"),
+                        limit_stop_loss=ai_result.get("limit_stop_loss"),
+                        limit_take_profit=ai_result.get("limit_take_profit"),
+                        limit_reason=ai_result.get("limit_reason"),
                         metadata={"ai_first": True, "risk_assessment": ai_result["risk_assessment"]},
                         ai_analysis={
                             "analysis": ai_result["analysis"],
@@ -839,6 +843,10 @@ class MarketScanner:
                         trigger_reason=ai_result["trigger_reason"],
                         timeframe=ltf,
                         timestamp=datetime.now(timezone.utc),
+                        limit_entry_price=ai_result.get("limit_entry_price"),
+                        limit_stop_loss=ai_result.get("limit_stop_loss"),
+                        limit_take_profit=ai_result.get("limit_take_profit"),
+                        limit_reason=ai_result.get("limit_reason"),
                         metadata={
                             "ai_first": True,
                             "risk_assessment": ai_result["risk_assessment"],
@@ -1169,7 +1177,7 @@ class MarketScanner:
                     reason_line = f"\U0001f4cd <i>Bu seviye neden önemli: {signal.limit_reason}</i>\n"
 
                 limit_block = (
-                    f"\n\U0001f3af <b>Daha iyi fiyat beklemek istersen (Limit Emir):</b> {limit_emoji}\n"
+                    f"\n\U0001f3af <b>Daha iyi fiyat beklemek istersen (Limit Emri):</b> {limit_emoji}\n"
                     f"  \u2022 Limit Giriş: {_fmt_price(signal.limit_entry_price)}\n"
                     f"  \u2022 Zarar Durdur: {_fmt_price(l_sl)}\n"
                     f"{limit_tp_text}\n"

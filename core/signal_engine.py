@@ -986,6 +986,9 @@ def _compute_limit_entry(signal: Signal, df_dict: dict[str, pd.DataFrame]) -> No
     Modifies signal in-place by setting limit_entry_price, limit_stop_loss,
     limit_take_profit, and limit_reason.
     """
+    if getattr(signal, "limit_entry_price", None) is not None:
+        return  # AI directly provided a limit entry
+
     ltf_df = df_dict.get("15m", list(df_dict.values())[-1] if df_dict else None)
     mtf_df = df_dict.get("1h", list(df_dict.values())[1] if len(df_dict) > 1 else ltf_df)
     if ltf_df is None:
