@@ -128,7 +128,7 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
     rsi_val = signal.metadata.get("rsi")
     rsi_line = ""
     if rsi_val is not None:
-        rsi_label = "Aşırı Alım" if rsi_val > 70 else "Aşırı Satım" if rsi_val < 30 else "Nötr"
+        rsi_label = "Aşırı Alım" if rsi_val >= 70 else "Aşırı Satım" if rsi_val <= 30 else "Nötr"
         rsi_line = f"\U0001f4c8 RSI: <b>{rsi_val:.1f}</b> ({rsi_label})"
 
     # Indicators block (market state + RSI on same section)

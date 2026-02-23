@@ -615,11 +615,11 @@ class MarketScanner:
         supports = []  # list of {"price": float, "label": str}
         resistances = []
 
-        # From OBs
+        # From OBs (expanded lookback)
         for search_tf, search_df in [(ltf, ltf_df), (mtf, mtf_df), (htf, htf_df)]:
             try:
-                obs = order_block.get_active_obs(search_df, lookback=150)
-                for ob in obs[:3]:
+                obs = order_block.get_active_obs(search_df, lookback=200)
+                for ob in obs[:4]:
                     entry = {
                         "price": float(ob["bottom"] if ob["direction"] == 1 else ob["top"]),
                         "label": f"OB ({search_tf})" if ob["strength"] < 0.5 else f"OB \u26a1 ({search_tf})",
@@ -631,10 +631,10 @@ class MarketScanner:
             except Exception:
                 pass
 
-        # From FVGs
-        for search_tf, search_df in [(ltf, ltf_df), (mtf, mtf_df)]:
+        # From FVGs (expanded: HTF + MTF + LTF, bigger lookback)
+        for search_tf, search_df in [(ltf, ltf_df), (mtf, mtf_df), (htf, htf_df)]:
             try:
-                fvgs = fvg_detector.get_active_fvgs(search_df, lookback=100)
+                fvgs = fvg_detector.get_active_fvgs(search_df, lookback=150)
                 for fvg in fvgs[:3]:
                     mid = (fvg["bottom"] + fvg["top"]) / 2
                     entry = {"price": float(mid), "label": f"FVG ({search_tf})"}
@@ -645,28 +645,57 @@ class MarketScanner:
             except Exception:
                 pass
 
-        # From swing highs/lows
+        # From swing highs/lows — HTF + MTF + LTF
+        def _parse_swing(val):
+            if isinstance(val, (list, tuple)):
+                return float(val[1])
+            elif isinstance(val, dict):
+                return float(val.get("level", 0))
+            return float(val)
+
+        for sw_tf, sw_df, sw_lookback in [(htf, htf_df, 60), (mtf, mtf_df, 80), (ltf, ltf_df, 30)]:
+            try:
+                swing_data = market_structure.get_swing_levels(sw_df, lookback=sw_lookback)
+                for sh in swing_data.get("swing_highs", [])[:3]:
+                    level = _parse_swing(sh)
+                    if level > 0:
+                        resistances.append({"price": level, "label": f"Swing High ({sw_tf})"})
+                for sl_val in swing_data.get("swing_lows", [])[:3]:
+                    level = _parse_swing(sl_val)
+                    if level > 0:
+                        supports.append({"price": level, "label": f"Swing Low ({sw_tf})"})
+            except Exception:
+                pass
+
+        # From Equal Highs/Lows (liquidity clusters)
         try:
-            swing_data = market_structure.get_swing_levels(mtf_df, lookback=50)
-            for sh in swing_data.get("swing_highs", [])[:2]:
-                # get_swing_levels returns (index, price) tuples
-                if isinstance(sh, (list, tuple)):
-                    level = float(sh[1])
-                elif isinstance(sh, dict):
-                    level = float(sh.get("level", 0))
-                else:
-                    level = float(sh)
-                if level > 0:
-                    resistances.append({"price": level, "label": "Swing High"})
-            for sl_val in swing_data.get("swing_lows", [])[:2]:
-                if isinstance(sl_val, (list, tuple)):
-                    level = float(sl_val[1])
-                elif isinstance(sl_val, dict):
-                    level = float(sl_val.get("level", 0))
-                else:
-                    level = float(sl_val)
-                if level > 0:
-                    supports.append({"price": level, "label": "Swing Low"})
+            from core import liquidity as _liq
+            if "equal_highs" not in mtf_df.columns:
+                _liq.detect_equal_highs_lows(mtf_df)
+            eq_h_mask = mtf_df["equal_highs"] == True  # noqa: E712
+            eq_l_mask = mtf_df["equal_lows"] == True  # noqa: E712
+            if eq_h_mask.any():
+                eq_h_levels = mtf_df.loc[eq_h_mask, "eq_level"].dropna().unique()
+                for lv in eq_h_levels[-3:]:
+                    resistances.append({"price": float(lv), "label": "EQH"})
+            if eq_l_mask.any():
+                eq_l_levels = mtf_df.loc[eq_l_mask, "eq_level"].dropna().unique()
+                for lv in eq_l_levels[-3:]:
+                    supports.append({"price": float(lv), "label": "EQL"})
+        except Exception:
+            pass
+
+        # From Liquidity levels
+        try:
+            if "liquidity_level" in mtf_df.columns and "liquidity_pool" in mtf_df.columns:
+                liq_recent = mtf_df.iloc[-80:]
+                liq_mask = (liq_recent["liquidity_pool"] != 0) & liq_recent["liquidity_level"].notna()
+                for _, row in liq_recent[liq_mask].iterrows():
+                    lv = float(row["liquidity_level"])
+                    if int(row["liquidity_pool"]) == 1:  # buyside = above price = resistance
+                        resistances.append({"price": lv, "label": "Liq Pool"})
+                    else:
+                        supports.append({"price": lv, "label": "Liq Pool"})
         except Exception:
             pass
 
@@ -936,41 +965,60 @@ class MarketScanner:
         # ── Common blocks for both setup/no-setup ──
         # RSI
         rsi_val = None
-        rsi_line = ""
+        rsi_display = "N/A"
         if "rsi" in ltf_df.columns and not ltf_df["rsi"].isna().all():
             rsi_val = round(float(ltf_df["rsi"].iloc[-1]), 1)
-            rsi_label = "Aşırı Alım" if rsi_val > 70 else "Aşırı Satım" if rsi_val < 30 else "Nötr"
-            rsi_line = f"\U0001f4c8 RSI: <b>{rsi_val:.1f}</b> ({rsi_label})"
+            rsi_label = "Aşırı Alım" if rsi_val >= 70 else "Aşırı Satım" if rsi_val <= 30 else "Nötr"
+            rsi_display = f"{rsi_val:.1f} ({rsi_label})"
 
-        # Multi-TF trend display
-        trend_line = (
-            f"\U0001f4ca Eğilim: "
-            f"HTF {_trend_emoji(htf_df)} "
-            f"MTF {_trend_emoji(mtf_df)} "
-            f"LTF {_trend_emoji(ltf_df)}"
-        )
+        # Overall trend direction (majority vote)
+        _trend_map = {1: "YUKARI", -1: "ASAGI", 0: "YATAY"}
+        _trend_arrow = {1: "\u2197\ufe0f", -1: "\u2198\ufe0f", 0: "\u2194\ufe0f"}
+        dominant_trend = htf_trend_int if htf_trend_int != 0 else mtf_trend_int
+        trend_label = _trend_map.get(dominant_trend, "YATAY")
+        trend_arrow = _trend_arrow.get(dominant_trend, "\u2194\ufe0f")
 
-        # Trend strength
-        trend_strength = "Güçlü" if htf_trend_int == mtf_trend_int == ltf_trend_int and htf_trend_int != 0 else (
-            "Orta" if htf_trend_int == mtf_trend_int and htf_trend_int != 0 else "Zayıf"
-        )
+        # Trend strength as numeric (percentage of TF alignment)
+        _trends = [htf_trend_int, mtf_trend_int, ltf_trend_int]
+        _aligned = sum(1 for t in _trends if t == dominant_trend and t != 0)
+        trend_strength_pct = round(_aligned / 3 * 100, 1) if dominant_trend != 0 else 0.0
 
-        # Indicators line (RSI + trend strength)
-        indicators_line = ""
-        parts = []
-        if rsi_line:
-            parts.append(rsi_line)
-        parts.append(f"Trend Gücü: <b>{trend_strength}</b>")
-        indicators_line = " | ".join(parts)
+        # Confidence breakdown compact line
+        _breakdown_parts = []
+        if hasattr(signal, "confidence_breakdown") and signal and signal.confidence_breakdown:
+            _bd = signal.confidence_breakdown
+        elif not has_setup:
+            _bd = breakdown.to_dict() if "breakdown" in dir() and hasattr(breakdown, "to_dict") else {}
+        else:
+            _bd = {}
+        _bonus_labels = {
+            "base_score": "Baz",
+            "kill_zone_bonus": "KZ",
+            "htf_confluence_bonus": "HTF",
+            "multi_tf_alignment_bonus": "TF Uyum",
+            "multi_tf_conflict_penalty": "TF Celişki",
+            "multi_model_bonus": "Multi",
+            "fvg_ob_overlap_bonus": "FVG+OB",
+            "recent_sweep_bonus": "Sweep",
+            "high_volume_bonus": "Hacim",
+            "funding_extreme_bonus": "Funding",
+            "oi_divergence_bonus": "OI",
+            "vpoc_confluence_bonus": "VPOC",
+        }
+        for _bk, _bl in _bonus_labels.items():
+            _bv = _bd.get(_bk, 0)
+            if _bv and abs(float(_bv)) >= 1:
+                _bv_int = int(float(_bv))
+                _breakdown_parts.append(f"{_bl}:{'+' if _bv_int > 0 else ''}{_bv_int}")
+        breakdown_line = " | ".join(_breakdown_parts) if _breakdown_parts else ""
 
         if has_setup:
-            # ── SETUP VAR — Algola tarzı iki giriş formatı ──
+            # ── SETUP VAR — Algola tarzı profesyonel format ──
             dir_emoji = "\U0001f7e2" if signal.direction == "long" else "\U0001f534"
             dir_text = "LONG (Alış)" if signal.direction == "long" else "SHORT (Satış)"
 
             # Confidence warning
-            conf_emoji = "\u2705" if score >= 80 else "\u26a0\ufe0f"
-            conf_label = "" if score >= 80 else "\n\u26a0\ufe0f\u26a0\ufe0f DİKKATLİ OLUN"
+            conf_label = "" if score >= 80 else "\u26a0\ufe0f \u26a0\ufe0f DİKKATLİ OLUN"
 
             # Risk for R value calculation
             entry_risk = abs(signal.entry_price - signal.stop_loss)
@@ -985,14 +1033,13 @@ class MarketScanner:
 
             # Limit entry section
             limit_block = ""
-            market_emoji = conf_emoji
+            market_emoji = "\u2705" if score >= 80 else "\u26a0\ufe0f"
             if signal.limit_entry_price and signal.limit_entry_price != signal.entry_price:
                 l_sl = signal.limit_stop_loss or signal.stop_loss
                 l_tps = signal.limit_take_profit or signal.take_profit
                 limit_rr = _rr(signal.limit_entry_price, l_sl, l_tps[0]) if l_tps else 0
                 limit_risk = abs(signal.limit_entry_price - l_sl)
 
-                # Better R:R gets check, worse gets warning
                 if limit_rr > market_rr:
                     market_emoji = "\u26a0\ufe0f"
                     limit_emoji = "\u2705"
@@ -1018,40 +1065,45 @@ class MarketScanner:
                     f"{reason_line}"
                 )
 
-            # Risk management tip
-            risk_tip = "\U0001f4a1 <i>İlk hedefe ulaşınca: %50 kâr al, stopu başa çek.</i>"
-
-            # AI commentary — clean
-            ai_text = ""
+            # AI commentary
+            ai_block = ""
             if ai_commentary:
-                text = ai_commentary[:300]
-                if len(ai_commentary) > 300:
+                text = ai_commentary[:500]
+                if len(ai_commentary) > 500:
                     text += "..."
-                ai_text = f"\n\U0001f4ac <i>{text}</i>\n"
+                ai_block = f"\n\U0001f9e0 <b>Analiz:</b>\n<i>{text}</i>\n"
 
             lines = [
-                f"{dir_emoji} <b>{pair_clean} {dir_text}</b>",
-                f"\u23f0 {tf_display} grafik",
-                f"{conf_label}",
-                f"Güven Skoru: <b>{score}/100</b>{ai_score_display}",
+                f"\U0001f3af <b>{pair_clean} Analizi</b>",
                 f"",
-                f"\U0001f3af <b>Şimdi girmek istersen (Market Emir):</b> {market_emoji}",
-                f"  \u2022 Giriş: {_fmt_price(signal.entry_price)}",
+                f"{dir_emoji} <b>Yön: {dir_text}</b>",
+                f"\u23f1 {tf_display} grafik",
+                conf_label,
+                f"Güven Skoru: <b>{score}/100</b>{ai_score_display}",
+                f"\U0001f4ca {breakdown_line}" if breakdown_line else None,
+                f"",
+                f"\U0001f4cd <b>Şimdi girmek istersen (Güncel Fiyata Limit Emir):</b> {market_emoji}",
+                f"  \u2022 Giriş Fiyatı: {_fmt_price(signal.entry_price)}",
                 f"  \u2022 Zarar Durdur: {_fmt_price(signal.stop_loss)}",
                 f"{market_tp_text}",
                 f"{limit_block}",
-                f"{risk_tip}",
+                f"\U0001f4bc <i>İlk hedefe ulaşınca: %50 kâr al, stopu başa çek.</i>",
                 f"",
-                f"\U0001f7e2 <b>Destek:</b>",
+                f"\U0001f4ca <b>{pair_clean} {tf_display} grafik için önemli seviyeler:</b>",
+                f"  \u2022 Şu anki fiyat: {_fmt_price(current_price)}",
+                f"",
+                f"\U0001f6e1 <b>Destek seviyeleri (en güçlü 2):</b>",
                 f"{sup_block}",
                 f"",
-                f"\U0001f534 <b>Direnç:</b>",
+                f"\U0001f9f1 <b>Direnç seviyeleri (en güçlü 2):</b>",
                 f"{res_block}",
                 f"",
-                f"{indicators_line}",
-                f"{trend_line}",
-                f"{ai_text}",
-                f"\u26a0\ufe0f <i>İşlem kararlarınızı kendi sorumluluğunuzda verin.</i>",
+                f"\U0001f4c8 <b>Piyasa durumu:</b>",
+                f"  \u2022 Genel eğilim: {trend_label} {trend_arrow}",
+                f"  \u2022 RSI göstergesi: {rsi_display}",
+                f"  \u2022 Trend gücü: {trend_strength_pct}",
+                f"{ai_block}",
+                f"\u26a0\ufe0f <i>Bu bir otomatik analiz sonucudur. İşlem kararlarınızı kendi sorumluluğunuzda verin.</i>",
             ]
         else:
             # ── SETUP YOK — yine de detaylı analiz göster ──
@@ -1068,30 +1120,38 @@ class MarketScanner:
                 rec_dir = "BEKLE"
                 rec_emoji = "\u23f3"
 
-            # AI commentary even in no-setup
-            ai_text = ""
+            # AI commentary
+            ai_block = ""
             if ai_commentary:
-                text = ai_commentary[:300]
-                if len(ai_commentary) > 300:
+                text = ai_commentary[:500]
+                if len(ai_commentary) > 500:
                     text += "..."
-                ai_text = f"\n\U0001f4ac <i>{text}</i>\n"
+                ai_block = f"\n\U0001f9e0 <b>Analiz:</b>\n<i>{text}</i>\n"
 
             lines = [
-                f"{rec_emoji} <b>{pair_clean} {rec_dir}</b>",
-                f"\u23f0 {tf_display} grafik",
+                f"\U0001f3af <b>{pair_clean} Analizi</b>",
+                f"",
+                f"{rec_emoji} <b>Yön: {rec_dir}</b>",
+                f"\u23f1 {tf_display} grafik",
                 f"Fiyat: {_fmt_price(current_price)}",
                 f"Güven Skoru: <b>{score}/100</b>",
+                f"\U0001f4ca {breakdown_line}" if breakdown_line else None,
                 f"",
-                f"\U0001f7e2 <b>Destek:</b>",
+                f"\U0001f4ca <b>{pair_clean} {tf_display} grafik için önemli seviyeler:</b>",
+                f"  \u2022 Şu anki fiyat: {_fmt_price(current_price)}",
+                f"",
+                f"\U0001f6e1 <b>Destek seviyeleri (en güçlü 2):</b>",
                 f"{sup_block}",
                 f"",
-                f"\U0001f534 <b>Direnç:</b>",
+                f"\U0001f9f1 <b>Direnç seviyeleri (en güçlü 2):</b>",
                 f"{res_block}",
                 f"",
-                f"{indicators_line}",
-                f"{trend_line}",
-                f"Momentum: <b>{momentum}</b>",
-                f"{ai_text}",
+                f"\U0001f4c8 <b>Piyasa durumu:</b>",
+                f"  \u2022 Genel eğilim: {trend_label} {trend_arrow}",
+                f"  \u2022 RSI göstergesi: {rsi_display}",
+                f"  \u2022 Trend gücü: {trend_strength_pct}",
+                f"  \u2022 Momentum: {momentum}",
+                f"{ai_block}",
                 f"\u26a0\ufe0f <i>Uygun pozisyon bulunamadı. Fiyat önemli bir seviyeye geldiğinde sinyal verilecek.</i>",
             ]
 
