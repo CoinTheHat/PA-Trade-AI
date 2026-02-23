@@ -933,6 +933,36 @@ class MarketScanner:
             risk = abs(entry - sl)
             return abs(tp - entry) / risk if risk > 0 else 0
 
+        # ── Common blocks for both setup/no-setup ──
+        # RSI
+        rsi_val = None
+        rsi_line = ""
+        if "rsi" in ltf_df.columns and not ltf_df["rsi"].isna().all():
+            rsi_val = round(float(ltf_df["rsi"].iloc[-1]), 1)
+            rsi_label = "Aşırı Alım" if rsi_val > 70 else "Aşırı Satım" if rsi_val < 30 else "Nötr"
+            rsi_line = f"\U0001f4c8 RSI: <b>{rsi_val:.1f}</b> ({rsi_label})"
+
+        # Multi-TF trend display
+        trend_line = (
+            f"\U0001f4ca Eğilim: "
+            f"HTF {_trend_emoji(htf_df)} "
+            f"MTF {_trend_emoji(mtf_df)} "
+            f"LTF {_trend_emoji(ltf_df)}"
+        )
+
+        # Trend strength
+        trend_strength = "Güçlü" if htf_trend_int == mtf_trend_int == ltf_trend_int and htf_trend_int != 0 else (
+            "Orta" if htf_trend_int == mtf_trend_int and htf_trend_int != 0 else "Zayıf"
+        )
+
+        # Indicators line (RSI + trend strength)
+        indicators_line = ""
+        parts = []
+        if rsi_line:
+            parts.append(rsi_line)
+        parts.append(f"Trend Gücü: <b>{trend_strength}</b>")
+        indicators_line = " | ".join(parts)
+
         if has_setup:
             # ── SETUP VAR — Algola tarzı iki giriş formatı ──
             dir_emoji = "\U0001f7e2" if signal.direction == "long" else "\U0001f534"
@@ -988,6 +1018,9 @@ class MarketScanner:
                     f"{reason_line}"
                 )
 
+            # Risk management tip
+            risk_tip = "\U0001f4a1 <i>İlk hedefe ulaşınca: %50 kâr al, stopu başa çek.</i>"
+
             # AI commentary — clean
             ai_text = ""
             if ai_commentary:
@@ -997,21 +1030,31 @@ class MarketScanner:
                 ai_text = f"\n\U0001f4ac <i>{text}</i>\n"
 
             lines = [
-                f"{dir_emoji} Yön: <b>{dir_text}</b>",
+                f"{dir_emoji} <b>{pair_clean} {dir_text}</b>",
                 f"\u23f0 {tf_display} grafik",
                 f"{conf_label}",
-                f"Güven Skoru: <b>{score}/100</b>",
+                f"Güven Skoru: <b>{score}/100</b>{ai_score_display}",
                 f"",
                 f"\U0001f3af <b>Şimdi girmek istersen (Market Emir):</b> {market_emoji}",
                 f"  \u2022 Giriş: {_fmt_price(signal.entry_price)}",
                 f"  \u2022 Zarar Durdur: {_fmt_price(signal.stop_loss)}",
                 f"{market_tp_text}",
                 f"{limit_block}",
+                f"{risk_tip}",
+                f"",
+                f"\U0001f7e2 <b>Destek:</b>",
+                f"{sup_block}",
+                f"",
+                f"\U0001f534 <b>Direnç:</b>",
+                f"{res_block}",
+                f"",
+                f"{indicators_line}",
+                f"{trend_line}",
                 f"{ai_text}",
                 f"\u26a0\ufe0f <i>İşlem kararlarınızı kendi sorumluluğunuzda verin.</i>",
             ]
         else:
-            # ── SETUP YOK ──
+            # ── SETUP YOK — yine de detaylı analiz göster ──
             trends = [htf_trend_int, mtf_trend_int, ltf_trend_int]
             long_count = sum(1 for t in trends if t == 1)
             short_count = sum(1 for t in trends if t == -1)
@@ -1025,10 +1068,19 @@ class MarketScanner:
                 rec_dir = "BEKLE"
                 rec_emoji = "\u23f3"
 
+            # AI commentary even in no-setup
+            ai_text = ""
+            if ai_commentary:
+                text = ai_commentary[:300]
+                if len(ai_commentary) > 300:
+                    text += "..."
+                ai_text = f"\n\U0001f4ac <i>{text}</i>\n"
+
             lines = [
                 f"{rec_emoji} <b>{pair_clean} {rec_dir}</b>",
                 f"\u23f0 {tf_display} grafik",
                 f"Fiyat: {_fmt_price(current_price)}",
+                f"Güven Skoru: <b>{score}/100</b>",
                 f"",
                 f"\U0001f7e2 <b>Destek:</b>",
                 f"{sup_block}",
@@ -1036,9 +1088,11 @@ class MarketScanner:
                 f"\U0001f534 <b>Direnç:</b>",
                 f"{res_block}",
                 f"",
-                f"Eğilim: {_trend_str(htf_df)} | Momentum: {momentum}",
-                f"",
-                f"\u26a0\ufe0f <i>Uygun pozisyon bulunamadı.</i>",
+                f"{indicators_line}",
+                f"{trend_line}",
+                f"Momentum: <b>{momentum}</b>",
+                f"{ai_text}",
+                f"\u26a0\ufe0f <i>Uygun pozisyon bulunamadı. Fiyat önemli bir seviyeye geldiğinde sinyal verilecek.</i>",
             ]
 
         lines = [l for l in lines if l is not None]
