@@ -136,6 +136,7 @@ def _overlay_env_secrets(config: dict) -> None:
         # (env_var, config_path as tuple of keys)
         ("TELEGRAM_BOT_TOKEN", ("telegram", "bot_token")),
         ("TELEGRAM_CHAT_ID", ("telegram", "chat_id")),
+        ("AI_API_KEY", ("ai", "api_key")),
         ("GROK_API_KEY", ("ai", "api_key")),
         ("TWELVEDATA_API_KEY", ("markets", "forex", "api_key")),
     ]
@@ -169,7 +170,7 @@ def _generate_config_from_env(path: str) -> dict | None:
         # Main config — build from env vars
         bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
         chat_id = os.environ.get("TELEGRAM_CHAT_ID", "0")
-        grok_key = os.environ.get("GROK_API_KEY", "")
+        ai_key = os.environ.get("AI_API_KEY", "") or os.environ.get("GROK_API_KEY", "")
 
         if not bot_token:
             return None  # No env vars set — can't generate
@@ -202,7 +203,7 @@ def _generate_config_from_env(path: str) -> dict | None:
                 "approval_timeout_minutes": 30,
             },
             "ai": {
-                "enabled": bool(grok_key),
+                "enabled": bool(ai_key),
                 "ai_first_enabled": False,
                 "candidate_judge_enabled": True,
                 "trade_planner_enabled": True,
@@ -211,15 +212,15 @@ def _generate_config_from_env(path: str) -> dict | None:
                 "commentary_enabled": True,
                 "scoring_enabled": True,
                 "pre_threshold": 40,
-                "provider": "grok",
-                "api_key": grok_key,
-                "model": os.environ.get("AI_MODEL", "grok-4-1-fast-non-reasoning"),
+                "provider": os.environ.get("AI_PROVIDER", "deepseek"),
+                "api_key": ai_key,
+                "model": os.environ.get("AI_MODEL", "deepseek-chat"),
                 "commentary_language": "tr",
                 "max_tokens": 1000,
             },
             "pair_filter": {
                 "auto_fetch": True,
-                "min_daily_volume_usdt": 25_000_000,
+                "min_daily_volume_usdt": 10_000_000,
                 "max_pairs": 100,
                 "blacklist": [],
                 "always_include": ["BTC/USDT", "ETH/USDT", "SOL/USDT"],
