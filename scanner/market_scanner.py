@@ -351,7 +351,7 @@ class MarketScanner:
         ai_first_enabled = ai_cfg.get("ai_first_enabled", True)
         if ai_cfg.get("enabled", False) and ai_first_enabled:
             try:
-                from core.signal_engine import run_core_analysis, Signal, _compute_limit_entry
+                from core.signal_engine import run_core_analysis, Signal
                 from ai.llm_provider import get_provider
                 from ai.market_commentator import package_market_data, generate_ai_analysis
                 from core import fvg_detector, order_block, market_structure
@@ -485,10 +485,6 @@ class MarketScanner:
                             "recommendation": ai_result["trigger_reason"],
                         },
                     )
-                    try:
-                        _compute_limit_entry(signal, df_dict)
-                    except Exception:
-                        pass
                     return signal
             except Exception as e:
                 logger.error("AI-first scan failed for %s: %s", pair, e)

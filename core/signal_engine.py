@@ -343,12 +343,6 @@ async def generate_signal(
             )
             return None
 
-    # 6. Compute limit entry alternative
-    try:
-        _compute_limit_entry(best_signal, df_dict)
-    except Exception as e:
-        logger.debug("Limit entry computation failed for %s: %s", pair, e)
-
     # 6b. Optional AI trade planner: choose entry/SL/TP from constrained options.
     # AI cannot invent prices here; it selects among engine-generated alternatives.
     ai_trade_planner_active = (
@@ -397,11 +391,7 @@ async def generate_signal(
                     force_entry=force_entry,
                 )
                 if applied:
-                    try:
-                        # Recompute alternative limit after AI-modified main plan.
-                        _compute_limit_entry(best_signal, df_dict)
-                    except Exception:
-                        pass
+                    pass  # AI plan applied successfully
         except Exception as e:
             logger.error("AI trade planner failed for %s: %s — rule-based plan fallback", pair, e)
 
