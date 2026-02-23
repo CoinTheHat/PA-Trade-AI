@@ -31,6 +31,7 @@ _ENV_OVERLAY = {
     "TELEGRAM_CHAT_ID": "telegram.chat_id",
     "AI_API_KEY": "ai.api_key",
     "FOREX_API_KEY": "markets.forex.api_key",
+    "TWELVEDATA_API_KEY": "markets.forex.api_key",
 }
 
 logger = get_logger(__name__)

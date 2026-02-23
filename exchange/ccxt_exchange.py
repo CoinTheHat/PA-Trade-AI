@@ -5,6 +5,7 @@ Supports Binance, Bybit, Bitget, OKX through the CCXT library.
 Reads configuration from config/exchanges.json.
 """
 
+import os
 import time
 from datetime import datetime, timezone
 from typing import Optional
@@ -79,17 +80,25 @@ class CCXTExchange(BaseExchange):
         self._rate_limiter: Optional[RateLimiter] = None
 
     def _load_config(self) -> dict:
-        """Load exchange-specific config from exchanges.json."""
-        all_config = load_json_config(self.config_path)
-        exchanges = all_config.get("exchanges", {})
+        """Load exchange-specific config from exchanges.json (env vars override)."""
+        try:
+            all_config = load_json_config(self.config_path)
+            exchanges = all_config.get("exchanges", {})
+            if self.exchange_id in exchanges:
+                return exchanges[self.exchange_id]
+        except Exception:
+            pass
 
-        if self.exchange_id not in exchanges:
-            raise ValueError(
-                f"Exchange '{self.exchange_id}' not found in {self.config_path}. "
-                f"Available: {list(exchanges.keys())}"
-            )
+        # Fallback: env variables only (no config file needed)
+        _eid = self.exchange_id.upper()
+        if os.environ.get(f"{_eid}_API_KEY"):
+            logger.info("Using env variables for %s (no exchanges.json)", self.exchange_id)
+            return {"market_type": "swap", "sandbox": False}
 
-        return exchanges[self.exchange_id]
+        raise ValueError(
+            f"Exchange '{self.exchange_id}' not found in {self.config_path} "
+            f"and no {_eid}_API_KEY env variable set."
+        )
 
     async def connect(self) -> bool:
         """Connect to the exchange via CCXT."""
@@ -100,10 +109,11 @@ class CCXTExchange(BaseExchange):
             if exchange_class is None:
                 raise ValueError(f"CCXT does not support exchange: {self.exchange_id}")
 
-            # Build CCXT options
+            # Build CCXT options — env variables override config file
+            _eid = self.exchange_id.upper()
             options = {
-                "apiKey": self._config.get("api_key", ""),
-                "secret": self._config.get("api_secret", ""),
+                "apiKey": os.environ.get(f"{_eid}_API_KEY", self._config.get("api_key", "")),
+                "secret": os.environ.get(f"{_eid}_API_SECRET", self._config.get("api_secret", "")),
                 "enableRateLimit": True,
                 "options": {
                     "defaultType": self._config.get("market_type", "swap"),
@@ -114,9 +124,10 @@ class CCXTExchange(BaseExchange):
             if self._config.get("sandbox", True):
                 options["sandbox"] = True
 
-            # Password (for some exchanges like OKX)
-            if self._config.get("password"):
-                options["password"] = self._config["password"]
+            # Password (for some exchanges like OKX, Bitget)
+            _pw = os.environ.get(f"{_eid}_PASSWORD", self._config.get("password", ""))
+            if _pw:
+                options["password"] = _pw
 
             self.exchange = exchange_class(options)
 
