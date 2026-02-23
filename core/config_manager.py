@@ -8,9 +8,30 @@ import asyncio
 import json
 import os
 import time
+from pathlib import Path
 from typing import Callable, Optional
 
-from core.utils import get_logger, load_json_config
+from core.utils import get_logger
+
+# Load .env file if it exists (no external dependency needed)
+_env_path = Path(__file__).resolve().parent.parent / ".env"
+if _env_path.exists():
+    with open(_env_path) as _f:
+        for _line in _f:
+            _line = _line.strip()
+            if _line and not _line.startswith("#") and "=" in _line:
+                _key, _, _val = _line.partition("=")
+                _key, _val = _key.strip(), _val.strip()
+                if _val and _key not in os.environ:
+                    os.environ[_key] = _val
+
+# Env → config.json mapping: ENV_VAR → dot.notation.key
+_ENV_OVERLAY = {
+    "TELEGRAM_BOT_TOKEN": "telegram.bot_token",
+    "TELEGRAM_CHAT_ID": "telegram.chat_id",
+    "AI_API_KEY": "ai.api_key",
+    "FOREX_API_KEY": "markets.forex.api_key",
+}, load_json_config
 
 logger = get_logger(__name__)
 
@@ -62,6 +83,26 @@ class ConfigManager:
             except Exception as e:
                 logger.error("Failed to load config %s: %s", name, e)
                 self._configs[name] = {}
+
+        # Overlay environment variables onto config
+        config = self._configs.get("config", {})
+        for env_key, config_path in _ENV_OVERLAY.items():
+            val = os.environ.get(env_key, "")
+            if not val:
+                continue
+            parts = config_path.split(".")
+            target = config
+            for part in parts[:-1]:
+                if part not in target or not isinstance(target[part], dict):
+                    target[part] = {}
+                target = target[part]
+            # chat_id is int
+            if env_key == "TELEGRAM_CHAT_ID":
+                try:
+                    val = int(val)
+                except ValueError:
+                    continue
+            target[parts[-1]] = val
 
         logger.info("All configs loaded")
 
