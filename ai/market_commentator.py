@@ -1207,8 +1207,10 @@ async def generate_ai_analysis(
 
     # Validate
     try:
-        entry = float(response.get("entry_price", 0))
-        sl = float(response.get("stop_loss", 0))
+        raw_entry = response.get("entry_price")
+        raw_sl = response.get("stop_loss")
+        entry = float(raw_entry) if raw_entry is not None else 0.0
+        sl = float(raw_sl) if raw_sl is not None else 0.0
         tps = response.get("take_profit", [])
         direction = response.get("direction", "")
 
