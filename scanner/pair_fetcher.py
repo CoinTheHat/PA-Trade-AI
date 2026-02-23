@@ -16,8 +16,8 @@ logger = get_logger(__name__)
 
 DEFAULT_FILTER = {
     "auto_fetch": True,
-    "min_daily_volume_usdt": 25_000_000,
-    "max_pairs": 50,
+    "min_daily_volume_usdt": 10_000_000,
+    "max_pairs": 100,
     "blacklist": [],
     "always_include": ["BTC/USDT", "ETH/USDT", "SOL/USDT"],
 }
