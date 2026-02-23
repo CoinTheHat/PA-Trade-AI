@@ -747,6 +747,10 @@ CHECKLIST: Aşağıdaki her kriteri DİKKATLİCE değerlendir. true/false olarak
 - clean_structure: Piyasa yapısı temiz mi (choppy değilse true)?
 - good_rr_location: Giriş yeri R:R açısından ideal mi (S/R, FVG, OB yakınında)?
 
+ZAMANLAMA VE GİRİŞ KURALI (ŞART!): 
+Botun görevi gelecekteki bir seviyeye limit emir koymak DEĞİLDİR. Eğer belirlediğin ideal giriş bölgesi (OB veya FVG) şu anki piyasa fiyatından (current_price) uzaksa, SİNYAL ÜRETME (Wait/No Setup diyerek sessiz kal, entry_price'i 0 veya null ver).
+SADECE VE SADECE 'current_price' o belirlediğin ideal OB veya FVG bölgesinin İÇİNE GİRMİŞSE veya ÇOK YAKINSA (±%0.2) anlık market girişi için ('entry_price' as current_price) sinyal üret. Uzaktaki hedeflere önden tetiği çekme.
+
 Her zaman bir pozisyon öner — net değilse bile en olası yönü seç.
 Türkçe yaz. JSON formatında yanıt ver."""
 
@@ -780,6 +784,10 @@ CHECKLIST: Aşağıdaki her kriteri DİKKATLİCE değerlendir. true/false olarak
 - strong_momentum: Son mumlarda güçlü momentum var mı?
 - clean_structure: Piyasa yapısı temiz mi (choppy değilse true)?
 - good_rr_location: Giriş yeri R:R açısından ideal mi (S/R, FVG, OB yakınında)?
+
+ZAMANLAMA VE GİRİŞ KURALI (ŞART!): 
+Botun görevi gelecekteki bir seviyeye limit emir koymak DEĞİLDİR. Eğer belirlediğin ideal giriş bölgesi (OB veya FVG) şu anki piyasa fiyatından (current_price) uzaksa, SİNYAL ÜRETME (Wait/No Setup diyerek sessiz kal, entry_price'i 0 veya null ver).
+SADECE VE SADECE 'current_price' o belirlediğin ideal OB veya FVG bölgesinin İÇİNE GİRMİŞSE veya ÇOK YAKINSA (±%0.2) anlık market girişi için ('entry_price' as current_price) sinyal üret. Uzaktaki hedeflere önden tetiği çekme.
 
 Her zaman bir pozisyon öner — net değilse bile en olası yönü seç.
 Türkçe yaz. JSON formatında yanıt ver."""
@@ -888,8 +896,8 @@ CRYPTO_STRATEGY_RULES = """\
 4. Power of Three (65): Konsolidasyon range tespiti → fake breakout (manipulation sweep) → gerçek hareket yönünde giriş (distribution)
 5. OI Divergence (60): Fiyat-OI uyumsuzluğu (fiyat HH yaparken OI LH, veya fiyat LL yaparken OI HL) + CHoCH + FVG
 6. VPOC+FVG (58): Hacim profili yüksek hacim düğümü (HVN) + FVG overlap + fiyat discount/premium bölgede
-7. OB+FVG Confluence (55): 2/3 TF trend uyumu + Order Block ve FVG aynı bölgede overlap
-8. Trend Pullback (45): 2/3 TF trend (HTF zorunlu) + yakın OB veya FVG ile pullback girişi
+7. OB+FVG Confluence (55): 2/3 TF trend uyumu + Order Block ve FVG aynı bölgede overlap. Fiyat bu bölgenin İÇİNDE olmalı.
+8. Trend Pullback (45): 2/3 TF trend (HTF zorunlu) + yakın OB veya FVG ile anlık piyasa girişi (Fiyat OB/FVG İÇİNDEYKEN tetiklenir).
 
 Not: Crypto piyasasında session (Asya/Londra/NY) ve kill zone kavramları geçerli değildir. Tüm analizler saf price action'a dayanmalıdır."""
 
@@ -898,8 +906,8 @@ FOREX_STRATEGY_RULES = """\
 2. Sweep+MSS+FVG (75): Likidite sweep → yapısal kırılma (BOS/CHoCH) → FVG pullback girişi
 3. Power of Three (65): Asian session birikim (00:00-08:00 UTC) → London/NY açılışında manipulation sweep → distribution girişi
 4. Silver Bullet (60): Belirli kill zone saatlerinde (London 03:00-04:00, NY 10:00-11:00 EST) → sweep + MSS + taze FVG girişi
-5. OB+FVG Confluence (55): 2/3 TF trend uyumu + Order Block ve FVG aynı bölgede overlap
-6. Trend Pullback (45): 2/3 TF trend (HTF zorunlu) + yakın OB veya FVG ile pullback girişi
+5. OB+FVG Confluence (55): 2/3 TF trend uyumu + Order Block ve FVG aynı bölgede overlap. Fiyat bu bölgenin İÇİNDE olmalı.
+6. Trend Pullback (45): 2/3 TF trend (HTF zorunlu) + yakın OB veya FVG ile anlık piyasa girişi (Fiyat OB/FVG İÇİNDEYKEN tetiklenir).
 
 Not: Forex'te session ve kill zone önemlidir. London ve NY kill zone'larında sinyal güvenilirliği artar. Asian session konsolidasyon alanı olarak değerlendirilir."""
 
