@@ -540,29 +540,41 @@ def _run_single_strategy(
             logger.info("[%s] %s: ✅ setup valid but get_entry()=None (R:R or filter)", strategy.name, pair)
             return None
 
-    # Price proximity check — reject if price already moved past entry
-    # SHORT: price dropped below entry → too late.  LONG: price rose above entry → too late.
-    if not force_entry:
-        _ltf_df = df_dict.get(ltf, list(df_dict.values())[-1])
-        _current_price = float(_ltf_df["close"].iloc[-1])
-        _entry = entry_setup.entry_price
-        _tolerance_pct = 0.15  # 0.15% tolerance for minor slippage
-        _tolerance = _entry * _tolerance_pct / 100
+    # ── Market entry enforcement ──
+    # Strategies may set entry_price to a zone midpoint (historical level).
+    # For normal signals we always enter at current market price.
+    # 1. If price already moved PAST entry (wrong side) → reject as stale.
+    # 2. Otherwise → snap entry_price to current_price (market execution).
+    _ltf_df = df_dict.get(ltf, list(df_dict.values())[-1])
+    _current_price = float(_ltf_df["close"].iloc[-1])
 
-        if entry_setup.direction == "short" and _current_price < _entry - _tolerance:
-            _dist_pct = (_entry - _current_price) / _entry * 100
+    if not force_entry:
+        _zone_entry = entry_setup.entry_price
+        _stale_pct = 0.15  # 0.15% tolerance
+
+        if entry_setup.direction == "short" and _current_price < _zone_entry * (1 - _stale_pct / 100):
+            _dist = (_zone_entry - _current_price) / _zone_entry * 100
             logger.info(
-                "[%s] %s SHORT: price %.4f already %.2f%% below entry %.4f — stale signal rejected",
-                strategy.name, pair, _current_price, _dist_pct, _entry,
+                "[%s] %s SHORT: price %.6f already %.2f%% below zone %.6f — stale",
+                strategy.name, pair, _current_price, _dist, _zone_entry,
             )
             return None
-        if entry_setup.direction == "long" and _current_price > _entry + _tolerance:
-            _dist_pct = (_current_price - _entry) / _entry * 100
+        if entry_setup.direction == "long" and _current_price > _zone_entry * (1 + _stale_pct / 100):
+            _dist = (_current_price - _zone_entry) / _zone_entry * 100
             logger.info(
-                "[%s] %s LONG: price %.4f already %.2f%% above entry %.4f — stale signal rejected",
-                strategy.name, pair, _current_price, _dist_pct, _entry,
+                "[%s] %s LONG: price %.6f already %.2f%% above zone %.6f — stale",
+                strategy.name, pair, _current_price, _dist, _zone_entry,
             )
             return None
+
+        # Snap entry to current market price (no limit orders in signal pipeline)
+        if entry_setup.entry_price != _current_price:
+            logger.debug(
+                "[%s] %s: entry snapped from zone %.6f → market %.6f",
+                strategy.name, pair, entry_setup.entry_price, _current_price,
+            )
+            entry_setup.entry_price = _current_price
+            entry_setup.entry_type = "market"
 
     # Calculate R:R
     tp_list = entry_setup.take_profit if isinstance(entry_setup.take_profit, list) else [entry_setup.take_profit]
