@@ -1,0 +1,56 @@
+{
+  "mode": "signal_only",
+  "active_strategy": "sweep_mss_fvg",
+  "scan_interval": 60,
+  "auto_trade": {
+    "enabled": false,
+    "min_confidence": 85,
+    "max_leverage": 3,
+    "max_amount_pct": 10,
+    "allowed_pairs": ["BTC/USDT", "ETH/USDT"]
+  },
+  "markets": {
+    "crypto": {
+      "enabled": true,
+      "default_exchange": "bitget"
+    },
+    "forex": {
+      "enabled": false,
+      "server": "",
+      "login": 0,
+      "password": ""
+    }
+  },
+  "timeframes": {
+    "htf": "4h",
+    "mtf": "1h",
+    "ltf": "15m"
+  },
+  "telegram": {
+    "bot_token": "YOUR_TELEGRAM_BOT_TOKEN",
+    "chat_id": 0,
+    "approval_timeout_minutes": 30
+  },
+  "ai": {
+    "enabled": true,
+    "ai_first_enabled": false,
+    "candidate_judge_enabled": true,
+    "trade_planner_enabled": true,
+    "post_signal_scoring_enabled": true,
+    "post_signal_veto_enabled": true,
+    "commentary_enabled": true,
+    "provider": "grok",
+    "api_key": "YOUR_GROK_API_KEY",
+    "model": "grok-4-1-fast-non-reasoning",
+    "commentary_language": "tr",
+    "max_tokens": 1000
+  },
+  "pair_filter": {
+    "auto_fetch": true,
+    "min_daily_volume_usdt": 5000000,
+    "max_pairs": 100,
+    "blacklist": [],
+    "always_include": ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
+  },
+  "confidence_threshold": 75
+}

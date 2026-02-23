@@ -1,0 +1,456 @@
+"""
+System Backtester — replay the full signal engine (multi-strategy + AI roles).
+
+This module is intentionally separate from the existing single-strategy
+`Backtester` so the live system code path remains untouched.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from datetime import datetime
+from types import SimpleNamespace
+from typing import Awaitable, Callable, Optional
+
+import pandas as pd
+
+from backtest.backtester import Backtester, BacktestTrade, BacktestResult
+from core.signal_engine import Signal, generate_signal
+from core.risk_manager import calculate_rr
+from core.utils import get_logger
+
+logger = get_logger(__name__)
+
+
+SignalGenerator = Callable[..., Awaitable[Optional[Signal]]]
+
+
+@dataclass
+class SystemBacktestConfig:
+    """Runtime knobs for system replay backtests."""
+
+    window_size: int = 220
+    min_bars_per_tf: int = 80
+    max_bars_per_tf: int = 300
+    max_holding_candles: int = 100
+    one_position_only: bool = True
+    entry_latency_bars: int = 1  # signal on close -> execute next bar open
+    spread_bps: float = 2.0  # 0.02% baseline crypto spread proxy
+    use_limit_entries: bool = False  # MVP defaults to market-only execution
+    market_entry_only: bool = True
+
+
+def validate_ohlcv_df(df: pd.DataFrame) -> None:
+    """Validate a local OHLCV dataframe for replay suitability."""
+    required = {"open", "high", "low", "close", "volume"}
+    missing = required - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing OHLCV columns: {sorted(missing)}")
+    if not isinstance(df.index, pd.DatetimeIndex):
+        raise ValueError("OHLCV dataframe index must be DatetimeIndex")
+    if df.index.has_duplicates:
+        raise ValueError("OHLCV dataframe has duplicate timestamps")
+    if not df.index.is_monotonic_increasing:
+        raise ValueError("OHLCV dataframe index must be sorted ascending")
+    # Basic OHLC integrity
+    if ((df["low"] > df[["open", "high", "close"]].min(axis=1)) | (df["high"] < df[["open", "low", "close"]].max(axis=1))).any():
+        raise ValueError("OHLC integrity check failed for one or more rows")
+
+
+def resample_ohlcv(df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
+    """Resample OHLCV dataframe to a higher timeframe."""
+    rule_map = {
+        "15m": "15min",
+        "30m": "30min",
+        "1h": "1h",
+        "2h": "2h",
+        "4h": "4h",
+        "6h": "6h",
+        "12h": "12h",
+        "1d": "1d",
+    }
+    if timeframe not in rule_map:
+        raise ValueError(f"Unsupported resample timeframe: {timeframe}")
+    rule = rule_map[timeframe]
+
+    out = df.resample(rule, label="right", closed="right").agg(
+        {
+            "open": "first",
+            "high": "max",
+            "low": "min",
+            "close": "last",
+            "volume": "sum",
+        }
+    )
+    out = out.dropna(subset=["open", "high", "low", "close"])
+    return out
+
+
+def build_mtf_from_ltf(
+    ltf_df: pd.DataFrame,
+    ltf: str = "15m",
+    mtf: str = "1h",
+    htf: str = "4h",
+) -> dict[str, pd.DataFrame]:
+    """Build aligned MTF dataframe dict from a single LTF dataframe."""
+    df = ltf_df.copy()
+    validate_ohlcv_df(df)
+    if df.index.tz is None:
+        df.index = df.index.tz_localize("UTC")
+    else:
+        df.index = df.index.tz_convert("UTC")
+
+    if ltf != "15m":
+        # Caller may pass a different ltf name; no resample needed if data already in LTF.
+        pass
+
+    mtf_df = resample_ohlcv(df, mtf)
+    htf_df = resample_ohlcv(df, htf)
+    return {htf: htf_df, mtf: mtf_df, ltf: df}
+
+
+class SystemBacktester(Backtester):
+    """Replay the full signal engine in a backtest loop."""
+
+    def __init__(
+        self,
+        *args,
+        replay_config: SystemBacktestConfig | None = None,
+        signal_generator: SignalGenerator | None = None,
+        **kwargs,
+    ):
+        super().__init__(*args, **kwargs)
+        self.replay_config = replay_config or SystemBacktestConfig()
+        self.signal_generator = signal_generator or generate_signal
+
+    async def run_async(
+        self,
+        df_dict: dict[str, pd.DataFrame],
+        config: dict,
+        risk_config: dict | None = None,
+        ai_config: dict | None = None,
+        pair: str = "BTC/USDT",
+        result_name: str = "SystemReplay",
+    ) -> BacktestResult:
+        """Run a system-level replay backtest using `generate_signal()`."""
+        tf_cfg = config.get("timeframes", {})
+        htf_key = tf_cfg.get("htf", "4h")
+        mtf_key = tf_cfg.get("mtf", "1h")
+        ltf_key = tf_cfg.get("ltf", "15m")
+
+        if ltf_key not in df_dict:
+            raise ValueError(f"LTF '{ltf_key}' not found in df_dict")
+        ltf_df = df_dict[ltf_key]
+        validate_ohlcv_df(ltf_df)
+
+        for tf_name, df in df_dict.items():
+            validate_ohlcv_df(df)
+            if df.index.tz is None:
+                df.index = df.index.tz_localize("UTC")
+            else:
+                df.index = df.index.tz_convert("UTC")
+            df.sort_index(inplace=True)
+            df_dict[tf_name] = df
+
+        cfg = self.replay_config
+        total_bars = len(ltf_df)
+        if total_bars < cfg.window_size + cfg.entry_latency_bars + 10:
+            raise ValueError(f"Not enough bars for system replay: {total_bars}")
+
+        balance = self.initial_balance
+        equity_curve = [balance]
+        trades: list[BacktestTrade] = []
+        current_trade: dict | None = None
+        bars_in_trade = 0
+        peak_balance = balance
+        realized_daily_pnl: dict[str, float] = {}
+
+        for i in range(cfg.window_size, total_bars):
+            bar = ltf_df.iloc[i]
+            bar_time = ltf_df.index[i]
+
+            # Open trade management
+            if current_trade is not None:
+                bars_in_trade += 1
+                self._update_excursions(current_trade, bar)
+                exit_price, exit_reason = self._check_exit(
+                    current_trade, bar, bars_in_trade, cfg.max_holding_candles
+                )
+                if exit_price > 0:
+                    exit_price = self._apply_spread_and_slippage(
+                        exit_price, current_trade["direction"], closing=True, spread_bps=cfg.spread_bps
+                    )
+                    fee = exit_price * current_trade["amount"] * (self.fee_pct / 100)
+
+                    if current_trade["direction"] == "long":
+                        pnl = (exit_price - current_trade["entry_price"]) * current_trade["amount"]
+                    else:
+                        pnl = (current_trade["entry_price"] - exit_price) * current_trade["amount"]
+                    pnl -= fee
+                    pnl_pct = (pnl / (current_trade["entry_price"] * current_trade["amount"])) * 100
+                    self._finalize_excursion_metrics(current_trade, exit_price)
+
+                    trade = BacktestTrade(
+                        entry_time=current_trade["entry_time"],
+                        exit_time=bar_time,
+                        direction=current_trade["direction"],
+                        entry_price=current_trade["entry_price"],
+                        stop_loss=current_trade["initial_stop_loss"],
+                        take_profit=current_trade["take_profit"],
+                        exit_price=round(exit_price, 8),
+                        exit_reason=exit_reason,
+                        pnl=round(pnl, 4),
+                        pnl_pct=round(pnl_pct, 2),
+                        risk_reward=current_trade.get("rr", 0),
+                        confidence=current_trade.get("confidence", 0),
+                        fees=round(fee, 4),
+                        bars_held=bars_in_trade,
+                        mae_pct=current_trade.get("mae_pct", 0.0),
+                        mfe_pct=current_trade.get("mfe_pct", 0.0),
+                        mae_r=current_trade.get("mae_r", 0.0),
+                        mfe_r=current_trade.get("mfe_r", 0.0),
+                        mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
+                        ai_plan_applied=bool((current_trade.get("ai_trade_plan") or {}).get("applied", False)),
+                        ai_candidate_judge=current_trade.get("ai_candidate_judge"),
+                        ai_trade_plan=current_trade.get("ai_trade_plan"),
+                        ai_analysis=current_trade.get("ai_analysis"),
+                    )
+                    trades.append(trade)
+                    self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
+
+                    balance += pnl
+                    equity_curve.append(balance)
+                    peak_balance = max(peak_balance, balance)
+                    day_key = bar_time.strftime("%Y-%m-%d")
+                    realized_daily_pnl[day_key] = realized_daily_pnl.get(day_key, 0.0) + pnl
+                    current_trade = None
+                    bars_in_trade = 0
+
+            # Entry logic (1 position at a time in MVP)
+            if current_trade is not None and cfg.one_position_only:
+                continue
+
+            if i + cfg.entry_latency_bars >= total_bars:
+                break
+
+            windowed = self._build_windowed_df_dict(
+                df_dict=df_dict,
+                bar_time=bar_time,
+                min_bars_per_tf=cfg.min_bars_per_tf,
+                max_bars_per_tf=cfg.max_bars_per_tf,
+            )
+            if windowed is None:
+                continue
+
+            drawdown_pct = ((peak_balance - balance) / peak_balance * 100) if peak_balance > 0 else 0.0
+            day_key = bar_time.strftime("%Y-%m-%d")
+            daily_pnl = realized_daily_pnl.get(day_key, 0.0)
+            daily_pnl_pct = (daily_pnl / self.initial_balance * 100) if self.initial_balance > 0 else 0.0
+            account_state = {
+                "balance": balance,
+                "open_trades": 1 if current_trade else 0,
+                "daily_pnl_pct": daily_pnl_pct,
+                "drawdown_pct": drawdown_pct,
+            }
+
+            local_config = dict(config)
+            local_config["current_pair"] = pair
+
+            try:
+                signal = await self.signal_generator(
+                    df_dict=windowed,
+                    strategy=None,
+                    config=local_config,
+                    risk_config=risk_config,
+                    account_state=account_state,
+                    force_entry=False,
+                    ai_config=ai_config,
+                )
+            except Exception as e:
+                logger.debug("System signal generation error at %s: %s", bar_time, e)
+                continue
+
+            if signal is None:
+                continue
+
+            fill_bar = ltf_df.iloc[i + cfg.entry_latency_bars]
+            fill_time = ltf_df.index[i + cfg.entry_latency_bars]
+            entry_ref = float(fill_bar["open"])
+            entry_price = self._apply_spread_and_slippage(
+                entry_ref, signal.direction, closing=False, spread_bps=cfg.spread_bps
+            )
+
+            amount = self._calc_position_size(balance, entry_price, signal.stop_loss)
+            if amount <= 0:
+                continue
+
+            fee = entry_price * amount * (self.fee_pct / 100)
+            balance -= fee
+            equity_curve.append(balance)
+
+            tp_list = signal.take_profit[:] if isinstance(signal.take_profit, list) else [signal.take_profit]
+            rr = calculate_rr(entry_price, signal.stop_loss, tp_list[-1]) if tp_list else 0.0
+
+            current_trade = {
+                "direction": signal.direction,
+                "entry_price": round(entry_price, 8),
+                "stop_loss": float(signal.stop_loss),
+                "initial_stop_loss": float(signal.stop_loss),
+                "take_profit": [float(tp) for tp in tp_list],
+                "amount": amount,
+                "entry_time": fill_time,
+                "rr": round(rr, 2),
+                "confidence": int(signal.confidence_score),
+                "breakeven_moved": False,
+                "strategy_name": signal.strategy_name,
+                "ai_candidate_judge": signal.metadata.get("ai_candidate_judge"),
+                "ai_trade_plan": signal.metadata.get("ai_trade_plan"),
+                "ai_analysis": signal.ai_analysis,
+                "max_favorable_abs": 0.0,
+                "max_adverse_abs": 0.0,
+            }
+            bars_in_trade = 0
+
+        # EOD close
+        if current_trade is not None:
+            last_bar = ltf_df.iloc[-1]
+            exit_price = self._apply_spread_and_slippage(
+                float(last_bar["close"]), current_trade["direction"], closing=True, spread_bps=cfg.spread_bps
+            )
+            if current_trade["direction"] == "long":
+                pnl = (exit_price - current_trade["entry_price"]) * current_trade["amount"]
+            else:
+                pnl = (current_trade["entry_price"] - exit_price) * current_trade["amount"]
+            self._finalize_excursion_metrics(current_trade, exit_price)
+            trade = BacktestTrade(
+                entry_time=current_trade["entry_time"],
+                exit_time=ltf_df.index[-1],
+                direction=current_trade["direction"],
+                entry_price=current_trade["entry_price"],
+                stop_loss=current_trade["initial_stop_loss"],
+                take_profit=current_trade["take_profit"],
+                exit_price=round(exit_price, 8),
+                exit_reason="end_of_data",
+                pnl=round(pnl, 4),
+                pnl_pct=round((pnl / (current_trade["entry_price"] * current_trade["amount"])) * 100, 2),
+                risk_reward=current_trade.get("rr", 0),
+                confidence=current_trade.get("confidence", 0),
+                bars_held=bars_in_trade,
+                mae_pct=current_trade.get("mae_pct", 0.0),
+                mfe_pct=current_trade.get("mfe_pct", 0.0),
+                mae_r=current_trade.get("mae_r", 0.0),
+                mfe_r=current_trade.get("mfe_r", 0.0),
+                mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
+                ai_plan_applied=bool((current_trade.get("ai_trade_plan") or {}).get("applied", False)),
+                ai_candidate_judge=current_trade.get("ai_candidate_judge"),
+                ai_trade_plan=current_trade.get("ai_trade_plan"),
+                ai_analysis=current_trade.get("ai_analysis"),
+            )
+            trades.append(trade)
+            self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
+            balance += pnl
+            equity_curve.append(balance)
+
+        strategy_stub = SimpleNamespace(name=result_name)
+        return self._build_result(strategy_stub, pair, ltf_key, ltf_df, trades, equity_curve, balance)
+
+    def run(
+        self,
+        df_dict: dict[str, pd.DataFrame],
+        config: dict,
+        risk_config: dict | None = None,
+        ai_config: dict | None = None,
+        pair: str = "BTC/USDT",
+        result_name: str = "SystemReplay",
+    ) -> BacktestResult:
+        """Sync wrapper for `run_async`."""
+        return asyncio.run(
+            self.run_async(
+                df_dict=df_dict,
+                config=config,
+                risk_config=risk_config,
+                ai_config=ai_config,
+                pair=pair,
+                result_name=result_name,
+            )
+        )
+
+    def _build_windowed_df_dict(
+        self,
+        df_dict: dict[str, pd.DataFrame],
+        bar_time: datetime,
+        min_bars_per_tf: int,
+        max_bars_per_tf: int,
+    ) -> dict[str, pd.DataFrame] | None:
+        """Create lookahead-safe per-timeframe windows up to `bar_time`."""
+        out: dict[str, pd.DataFrame] = {}
+        for tf_name, df in df_dict.items():
+            mask = df.index <= bar_time
+            if int(mask.sum()) < min_bars_per_tf:
+                return None
+            out[tf_name] = df.loc[mask].iloc[-max_bars_per_tf:].copy()
+        return out
+
+    def _apply_spread_and_slippage(self, price: float, direction: str, closing: bool, spread_bps: float) -> float:
+        """Apply spread proxy + slippage to execution price."""
+        spread = price * (spread_bps / 10_000)
+        half = spread / 2.0
+        if direction == "long":
+            px = price + half if not closing else price - half
+        else:
+            px = price - half if not closing else price + half
+        return self._apply_slippage(px, direction=direction, closing=closing)
+
+
+def load_ohlcv_file(path: str) -> pd.DataFrame:
+    """Load OHLCV data from CSV or Parquet with flexible column naming."""
+    lower = path.lower()
+    if lower.endswith(".parquet"):
+        df = pd.read_parquet(path)
+    else:
+        df = pd.read_csv(path)
+
+    cols = {c.lower(): c for c in df.columns}
+    if "timestamp" in cols:
+        ts_col = cols["timestamp"]
+    elif "time" in cols:
+        ts_col = cols["time"]
+    elif "datetime" in cols:
+        ts_col = cols["datetime"]
+    else:
+        # Assume index is time-like
+        ts_col = None
+
+    if ts_col:
+        df[ts_col] = pd.to_datetime(df[ts_col], utc=True)
+        df = df.set_index(ts_col)
+    elif not isinstance(df.index, pd.DatetimeIndex):
+        raise ValueError("No timestamp column found (expected timestamp/time/datetime)")
+
+    # Normalize common column aliases
+    rename_map = {}
+    aliases = {
+        "open": ["open", "o"],
+        "high": ["high", "h"],
+        "low": ["low", "l"],
+        "close": ["close", "c"],
+        "volume": ["volume", "v", "vol"],
+    }
+    for target, names in aliases.items():
+        for name in names:
+            if name in cols:
+                rename_map[cols[name]] = target
+                break
+    df = df.rename(columns=rename_map)
+    df = df[["open", "high", "low", "close", "volume"]].copy()
+    for c in ["open", "high", "low", "close", "volume"]:
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    df = df.dropna()
+    df = df.sort_index()
+    if df.index.tz is None:
+        df.index = df.index.tz_localize("UTC")
+    else:
+        df.index = df.index.tz_convert("UTC")
+    validate_ohlcv_df(df)
+    return df

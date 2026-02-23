@@ -1,0 +1,460 @@
+"""
+Signal Tracker — records scan signals and monitors TP/SL outcomes.
+
+Uses 15m candle high/low data to determine if price hit TP or SL levels.
+Runs as a background loop alongside the scanner.
+"""
+
+import json
+from datetime import datetime, timezone, timedelta
+from typing import Optional
+
+from core.utils import get_logger
+
+logger = get_logger(__name__)
+
+# Expire signals after 7 days with no outcome
+SIGNAL_EXPIRY_DAYS = 7
+
+# Dedup: don't record same pair+direction within this window
+DEDUP_MINUTES = 30
+
+
+class SignalTracker:
+    """Track scan signals and monitor their TP/SL outcomes."""
+
+    def __init__(self, db, exchange):
+        self.db = db
+        self.exchange = exchange
+
+    async def record_signal(self, signal) -> None:
+        """Record a scan signal for tracking. Deduplicates within 30min window."""
+        if not self.db or not self.db.is_connected:
+            return
+
+        try:
+            # Dedup check
+            recent = await self.db.fetch_one(
+                """SELECT id FROM tracked_signals
+                   WHERE pair = $1 AND direction = $2
+                   AND signal_time > NOW() - INTERVAL '30 minutes'
+                   LIMIT 1""",
+                signal.pair, signal.direction,
+            )
+            if recent:
+                return
+
+            tp_json = json.dumps(signal.take_profit or [])
+            bd_json = json.dumps(signal.confidence_breakdown) if signal.confidence_breakdown else None
+            ai_json = json.dumps(signal.ai_analysis) if signal.ai_analysis else None
+            await self.db.execute(
+                """INSERT INTO tracked_signals
+                   (pair, direction, entry_price, stop_loss, take_profit,
+                    risk_reward, confidence, strategy_name, timeframe, signal_time,
+                    confidence_breakdown, ai_analysis)
+                   VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10,
+                           $11::jsonb, $12::jsonb)""",
+                signal.pair,
+                signal.direction,
+                signal.entry_price,
+                signal.stop_loss,
+                tp_json,
+                signal.risk_reward,
+                signal.confidence_score,
+                signal.strategy_name,
+                signal.timeframe,
+                signal.timestamp or datetime.now(timezone.utc),
+                bd_json,
+                ai_json,
+            )
+            logger.info("Tracked signal: %s %s (conf=%d)", signal.pair, signal.direction, signal.confidence_score)
+        except Exception as e:
+            logger.error("Failed to record tracked signal: %s", e)
+
+    async def check_outcomes(self) -> None:
+        """Check all active signals against candle data for TP/SL hits."""
+        if not self.db or not self.db.is_connected or not self.exchange:
+            return
+
+        try:
+            active = await self.db.fetch(
+                "SELECT * FROM tracked_signals WHERE status IN ('active', 'tp1_hit') ORDER BY signal_time DESC"
+            )
+        except Exception as e:
+            logger.error("Failed to fetch active signals: %s", e)
+            return
+
+        if not active:
+            return
+
+        # Group by pair to minimize OHLCV calls
+        pair_signals: dict[str, list] = {}
+        for sig in active:
+            pair = sig["pair"]
+            if pair not in pair_signals:
+                pair_signals[pair] = []
+            pair_signals[pair].append(sig)
+
+        for pair, signals in pair_signals.items():
+            try:
+                df = await self.exchange.get_ohlcv(pair, "1m", limit=120)
+                if df is None or df.empty:
+                    continue
+
+                for sig in signals:
+                    await self._check_signal(sig, df)
+            except Exception as e:
+                logger.error("Outcome check failed for %s: %s", pair, e)
+
+    async def _check_signal(self, sig: dict, df) -> None:
+        """Check a single signal against candle data."""
+        signal_time = sig["signal_time"]
+        if signal_time.tzinfo is None:
+            signal_time = signal_time.replace(tzinfo=timezone.utc)
+
+        direction = sig["direction"]
+        sl = sig["stop_loss"]
+        entry = sig["entry_price"]
+        risk = abs(entry - sl)
+
+        tp_raw = sig["take_profit"]
+        tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
+
+        # Filter candles after signal time
+        if hasattr(df.index, "tz") and df.index.tz is None:
+            import pandas as pd
+            df = df.copy()
+            df.index = df.index.tz_localize("UTC")
+
+        recent = df[df.index >= signal_time]
+        if recent.empty:
+            # Check expiry
+            age = datetime.now(timezone.utc) - signal_time
+            if age.days >= SIGNAL_EXPIRY_DAYS:
+                await self._expire_signal(sig)
+            return
+
+        # Track highest favorable R:R
+        best_rr = sig.get("highest_rr", 0) or 0
+
+        # Once any TP is hit, original SL is no longer valid
+        # (in real trading, stop moves to breakeven after TP1)
+        any_tp_hit = any(sig.get(f"tp{i+1}_hit_at") is not None for i in range(len(tp_list)))
+
+        for _, candle in recent.iterrows():
+            high = float(candle["high"])
+            low = float(candle["low"])
+            candle_time = candle.name
+            if hasattr(candle_time, "to_pydatetime"):
+                candle_time = candle_time.to_pydatetime()
+            if candle_time.tzinfo is None:
+                candle_time = candle_time.replace(tzinfo=timezone.utc)
+
+            if direction == "long":
+                # SL check: original SL if no TP hit, breakeven (entry) after TP1
+                if any_tp_hit:
+                    if low <= entry:
+                        await self._mark_breakeven(sig, candle_time)
+                        return
+                elif low <= sl:
+                    await self._mark_sl_hit(sig, candle_time, sl)
+                    return
+
+                # TP checks
+                for i, tp in enumerate(tp_list):
+                    col = f"tp{i+1}_hit_at"
+                    if sig.get(col) is None and high >= tp:
+                        await self._mark_tp_hit(sig, i + 1, candle_time, tp)
+                        sig = dict(sig)
+                        sig[col] = candle_time
+                        any_tp_hit = True
+
+                # Track best R:R
+                favorable = high - entry
+                rr = favorable / risk if risk > 0 else 0
+                if rr > best_rr:
+                    best_rr = rr
+
+            else:  # short
+                if any_tp_hit:
+                    if high >= entry:
+                        await self._mark_breakeven(sig, candle_time)
+                        return
+                elif high >= sl:
+                    await self._mark_sl_hit(sig, candle_time, sl)
+                    return
+
+                for i, tp in enumerate(tp_list):
+                    col = f"tp{i+1}_hit_at"
+                    if sig.get(col) is None and low <= tp:
+                        await self._mark_tp_hit(sig, i + 1, candle_time, tp)
+                        sig = dict(sig)
+                        sig[col] = candle_time
+                        any_tp_hit = True
+
+                favorable = entry - low
+                rr = favorable / risk if risk > 0 else 0
+                if rr > best_rr:
+                    best_rr = rr
+
+        # Update highest R:R
+        if best_rr > (sig.get("highest_rr", 0) or 0):
+            try:
+                await self.db.execute(
+                    "UPDATE tracked_signals SET highest_rr = $1 WHERE id = $2",
+                    round(best_rr, 2), sig["id"],
+                )
+            except Exception:
+                pass
+
+        # Check expiry
+        age = datetime.now(timezone.utc) - signal_time
+        if age.days >= SIGNAL_EXPIRY_DAYS:
+            await self._expire_signal(sig)
+
+    async def _mark_tp_hit(self, sig: dict, tp_num: int, hit_time, tp_price: float) -> None:
+        """Mark a TP level as hit (half-position logic).
+
+        TP1: half position closed at TP1 price. PnL = TP1 profit (both halves at same level).
+        TP2: half was closed at TP1, half now at TP2. PnL = (TP1% + TP2%) / 2.
+        """
+        entry = sig["entry_price"]
+        direction = sig["direction"]
+
+        if direction == "long":
+            this_tp_pnl = (tp_price - entry) / entry * 100
+        else:
+            this_tp_pnl = (entry - tp_price) / entry * 100
+
+        if tp_num == 1:
+            # TP1: both halves at TP1 level → full TP1 profit
+            pnl_pct = round(this_tp_pnl, 2)
+        else:
+            # TP2+: half closed at TP1, half at this TP → blended
+            tp_raw = sig["take_profit"]
+            tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
+            if tp_list:
+                tp1_price = tp_list[0]
+                if direction == "long":
+                    tp1_pnl = (tp1_price - entry) / entry * 100
+                else:
+                    tp1_pnl = (entry - tp1_price) / entry * 100
+                pnl_pct = round((tp1_pnl + this_tp_pnl) / 2, 2)
+            else:
+                pnl_pct = round(this_tp_pnl, 2)
+
+        col = f"tp{tp_num}_hit_at"
+        try:
+            await self.db.execute(
+                f"""UPDATE tracked_signals
+                    SET {col} = $1, status = $2, pnl_pct = $3, exit_price = $4
+                    WHERE id = $5""",
+                hit_time, f"tp{tp_num}_hit", pnl_pct, tp_price, sig["id"],
+            )
+            logger.info(
+                "Signal #%d %s: TP%d hit at %s (PnL: %.2f%%)",
+                sig["id"], sig["pair"], tp_num, tp_price, pnl_pct,
+            )
+        except Exception as e:
+            logger.error("Failed to mark TP hit: %s", e)
+
+    async def _mark_breakeven(self, sig: dict, hit_time) -> None:
+        """Mark signal as breakeven — TP1 profit is kept, remaining closed at entry."""
+        entry = sig["entry_price"]
+        tp_raw = sig["take_profit"]
+        tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
+
+        # Half closed at TP1 (profit locked), half closed at entry (0)
+        # → PnL = TP1 profit / 2
+        pnl_pct = 0.0
+        if tp_list and sig.get("tp1_hit_at") is not None:
+            tp1 = tp_list[0]
+            if sig["direction"] == "long":
+                tp1_pnl = (tp1 - entry) / entry * 100
+            else:
+                tp1_pnl = (entry - tp1) / entry * 100
+            pnl_pct = round(tp1_pnl / 2, 2)
+
+        try:
+            await self.db.execute(
+                """UPDATE tracked_signals
+                   SET status = 'breakeven', pnl_pct = $1, exit_price = $2
+                   WHERE id = $3""",
+                pnl_pct, entry, sig["id"],
+            )
+            logger.info(
+                "Signal #%d %s: Breakeven at entry (TP1 profit kept: %.2f%%)",
+                sig["id"], sig["pair"], pnl_pct,
+            )
+        except Exception as e:
+            logger.error("Failed to mark breakeven: %s", e)
+
+    async def _mark_sl_hit(self, sig: dict, hit_time, sl_price: float) -> None:
+        """Mark signal as stopped out."""
+        entry = sig["entry_price"]
+        direction = sig["direction"]
+
+        if direction == "long":
+            pnl_pct = round((sl_price - entry) / entry * 100, 2)
+        else:
+            pnl_pct = round((entry - sl_price) / entry * 100, 2)
+
+        try:
+            await self.db.execute(
+                """UPDATE tracked_signals
+                   SET sl_hit_at = $1, status = 'sl_hit', pnl_pct = $2, exit_price = $3
+                   WHERE id = $4""",
+                hit_time, pnl_pct, sl_price, sig["id"],
+            )
+            logger.info(
+                "Signal #%d %s: SL hit at %s (PnL: %.2f%%)",
+                sig["id"], sig["pair"], sl_price, pnl_pct,
+            )
+        except Exception as e:
+            logger.error("Failed to mark SL hit: %s", e)
+
+    async def _expire_signal(self, sig: dict) -> None:
+        """Expire an old signal with no outcome."""
+        try:
+            # Get current price for PnL calc
+            current_price = None
+            if self.exchange:
+                try:
+                    ticker = await self.exchange.exchange.fetch_ticker(sig["pair"])
+                    current_price = ticker.get("last")
+                except Exception:
+                    pass
+
+            pnl = 0.0
+            if current_price:
+                entry = sig["entry_price"]
+                if sig["direction"] == "long":
+                    pnl = round((current_price - entry) / entry * 100, 2)
+                else:
+                    pnl = round((entry - current_price) / entry * 100, 2)
+
+            await self.db.execute(
+                """UPDATE tracked_signals
+                   SET status = 'expired', pnl_pct = $1, exit_price = $2
+                   WHERE id = $3""",
+                pnl, current_price, sig["id"],
+            )
+            logger.info("Signal #%d %s expired", sig["id"], sig["pair"])
+        except Exception as e:
+            logger.error("Failed to expire signal: %s", e)
+
+    # ── API helpers ──────────────────────────────────────────────────
+
+    async def get_signals(self, status: Optional[str] = None, limit: int = 50, offset: int = 0) -> list[dict]:
+        """Get tracked signals for dashboard API."""
+        if not self.db or not self.db.is_connected:
+            return []
+
+        try:
+            if status and status != "all":
+                if status == "tp_hit":
+                    rows = await self.db.fetch(
+                        """SELECT * FROM tracked_signals
+                           WHERE status LIKE 'tp%'
+                           ORDER BY signal_time DESC LIMIT $1 OFFSET $2""",
+                        limit, offset,
+                    )
+                else:
+                    rows = await self.db.fetch(
+                        """SELECT * FROM tracked_signals
+                           WHERE status = $1
+                           ORDER BY signal_time DESC LIMIT $2 OFFSET $3""",
+                        status, limit, offset,
+                    )
+            else:
+                rows = await self.db.fetch(
+                    "SELECT * FROM tracked_signals ORDER BY signal_time DESC LIMIT $1 OFFSET $2",
+                    limit, offset,
+                )
+
+            return [self._row_to_dict(r) for r in rows]
+        except Exception as e:
+            logger.error("Failed to get signals: %s", e)
+            return []
+
+    async def get_signal_count(self, status: Optional[str] = None) -> int:
+        """Get total signal count."""
+        if not self.db or not self.db.is_connected:
+            return 0
+        try:
+            if status and status != "all":
+                if status == "tp_hit":
+                    return await self.db.fetch_val(
+                        "SELECT COUNT(*) FROM tracked_signals WHERE status LIKE 'tp%'"
+                    )
+                return await self.db.fetch_val(
+                    "SELECT COUNT(*) FROM tracked_signals WHERE status = $1", status
+                )
+            return await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals")
+        except Exception:
+            return 0
+
+    async def get_stats(self) -> dict:
+        """Get overall signal performance statistics."""
+        if not self.db or not self.db.is_connected:
+            return {"total": 0}
+
+        try:
+            total = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals") or 0
+            active = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'active'") or 0
+            tp1 = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE tp1_hit_at IS NOT NULL") or 0
+            tp2 = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE tp2_hit_at IS NOT NULL") or 0
+            sl = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'sl_hit'") or 0
+            expired = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'expired'") or 0
+
+            resolved = total - active
+            tp1_rate = round(tp1 / resolved * 100, 1) if resolved > 0 else 0
+            tp2_rate = round(tp2 / resolved * 100, 1) if resolved > 0 else 0
+            sl_rate = round(sl / resolved * 100, 1) if resolved > 0 else 0
+
+            avg_pnl = await self.db.fetch_val(
+                "SELECT AVG(pnl_pct) FROM tracked_signals WHERE pnl_pct IS NOT NULL"
+            )
+            total_pnl = await self.db.fetch_val(
+                "SELECT SUM(pnl_pct) FROM tracked_signals WHERE pnl_pct IS NOT NULL"
+            )
+            avg_rr = await self.db.fetch_val(
+                "SELECT AVG(highest_rr) FROM tracked_signals WHERE highest_rr > 0"
+            )
+            # Total PnL in R (pnl% * entry / |entry - sl| / 100)
+            total_pnl_r = await self.db.fetch_val(
+                """SELECT SUM(
+                    CASE WHEN ABS(entry_price - stop_loss) > 0
+                    THEN pnl_pct / 100 * entry_price / ABS(entry_price - stop_loss)
+                    ELSE 0 END
+                ) FROM tracked_signals WHERE pnl_pct IS NOT NULL"""
+            )
+
+            return {
+                "total": total,
+                "active": active,
+                "tp1_hits": tp1,
+                "tp2_hits": tp2,
+                "sl_hits": sl,
+                "expired": expired,
+                "tp1_rate": tp1_rate,
+                "tp2_rate": tp2_rate,
+                "sl_rate": sl_rate,
+                "avg_pnl": round(float(avg_pnl or 0), 2),
+                "total_pnl": round(float(total_pnl or 0), 2),
+                "total_pnl_r": round(float(total_pnl_r or 0), 1),
+                "avg_rr": round(float(avg_rr or 0), 2),
+            }
+        except Exception as e:
+            logger.error("Failed to get stats: %s", e)
+            return {"total": 0}
+
+    def _row_to_dict(self, row) -> dict:
+        """Convert asyncpg Record to JSON-serializable dict."""
+        d = dict(row)
+        for key, val in d.items():
+            if isinstance(val, datetime):
+                d[key] = val.isoformat()
+            elif key == "take_profit" and isinstance(val, str):
+                d[key] = json.loads(val)
+        return d

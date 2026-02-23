@@ -1,0 +1,649 @@
+"""
+CCXT Exchange Connector — unified crypto exchange interface.
+
+Supports Binance, Bybit, Bitget, OKX through the CCXT library.
+Reads configuration from config/exchanges.json.
+"""
+
+import time
+from datetime import datetime, timezone
+from typing import Optional
+
+import ccxt.async_support as ccxt
+import pandas as pd
+
+from core.utils import get_logger, load_json_config
+from core.rate_limiter import create_exchange_limiter, RateLimiter
+from exchange.base_exchange import BaseExchange, OrderResult, Position, Ticker
+
+logger = get_logger(__name__)
+
+# ── OHLCV cache with TTL ──
+_ohlcv_cache: dict[str, tuple[float, pd.DataFrame]] = {}  # key → (timestamp, df)
+OHLCV_CACHE_TTL = 300  # 5 minutes (default)
+# Per-timeframe cache TTL — shorter for small candles (outcome checks use 1m)
+_OHLCV_CACHE_TTL_BY_TF = {
+    "1m": 10,
+    "5m": 60,
+}
+
+# ── Balance / Position cache with TTL ──
+_balance_cache: tuple[float, dict] = (0.0, {})
+_positions_cache: tuple[float, list] = (0.0, [])
+ACCOUNT_CACHE_TTL = 15  # 15 seconds
+
+# ── Derivatives data cache ──
+_funding_cache: dict[str, tuple[float, dict]] = {}
+FUNDING_CACHE_TTL = 60  # 1 minute
+
+_oi_cache: dict[str, tuple[float, "pd.DataFrame"]] = {}
+OI_CACHE_TTL = 300  # 5 minutes
+
+# ── OHLCV limits per TF (reduce payload for higher TFs) ──
+OHLCV_LIMITS = {
+    "1m": 500, "5m": 500, "15m": 500, "30m": 300,
+    "1h": 300, "4h": 200, "1d": 150, "1w": 100,
+}
+
+# CCXT timeframe mapping
+TIMEFRAME_MAP = {
+    "1m": "1m",
+    "5m": "5m",
+    "15m": "15m",
+    "30m": "30m",
+    "1h": "1h",
+    "4h": "4h",
+    "1d": "1d",
+    "1w": "1w",
+}
+
+
+class CCXTExchange(BaseExchange):
+    """CCXT-based exchange connector for crypto trading.
+
+    Supports futures/swap markets with leverage, SL/TP orders.
+    """
+
+    name = "CCXTExchange"
+    exchange_type = "crypto"
+
+    def __init__(
+        self,
+        exchange_id: str = "binance",
+        config_path: str = "config/exchanges.json",
+    ):
+        self.exchange_id = exchange_id.lower()
+        self.config_path = config_path
+        self.exchange: Optional[ccxt.Exchange] = None
+        self._config: dict = {}
+        self._rate_limiter: Optional[RateLimiter] = None
+
+    def _load_config(self) -> dict:
+        """Load exchange-specific config from exchanges.json."""
+        all_config = load_json_config(self.config_path)
+        exchanges = all_config.get("exchanges", {})
+
+        if self.exchange_id not in exchanges:
+            raise ValueError(
+                f"Exchange '{self.exchange_id}' not found in {self.config_path}. "
+                f"Available: {list(exchanges.keys())}"
+            )
+
+        return exchanges[self.exchange_id]
+
+    async def connect(self) -> bool:
+        """Connect to the exchange via CCXT."""
+        try:
+            self._config = self._load_config()
+
+            exchange_class = getattr(ccxt, self.exchange_id, None)
+            if exchange_class is None:
+                raise ValueError(f"CCXT does not support exchange: {self.exchange_id}")
+
+            # Build CCXT options
+            options = {
+                "apiKey": self._config.get("api_key", ""),
+                "secret": self._config.get("api_secret", ""),
+                "enableRateLimit": True,
+                "options": {
+                    "defaultType": self._config.get("market_type", "swap"),
+                },
+            }
+
+            # Sandbox mode
+            if self._config.get("sandbox", True):
+                options["sandbox"] = True
+
+            # Password (for some exchanges like OKX)
+            if self._config.get("password"):
+                options["password"] = self._config["password"]
+
+            self.exchange = exchange_class(options)
+
+            # Load markets
+            await self.exchange.load_markets()
+
+            # Initialize rate limiter
+            self._rate_limiter = create_exchange_limiter(self.exchange_id)
+
+            logger.info(
+                "Connected to %s (%s) | sandbox=%s | markets=%d | rate_limit=%d/%ds",
+                self.exchange_id,
+                self._config.get("market_type", "swap"),
+                self._config.get("sandbox", True),
+                len(self.exchange.markets),
+                self._rate_limiter.max_requests,
+                int(self._rate_limiter.time_window),
+            )
+            return True
+
+        except Exception as e:
+            logger.error("Failed to connect to %s: %s", self.exchange_id, e)
+            return False
+
+    async def disconnect(self) -> None:
+        """Close the CCXT exchange connection."""
+        if self.exchange:
+            await self.exchange.close()
+            logger.info("Disconnected from %s", self.exchange_id)
+            self.exchange = None
+
+    def _ensure_connected(self) -> None:
+        """Raise if not connected."""
+        if self.exchange is None:
+            raise ConnectionError(
+                f"Not connected to {self.exchange_id}. Call connect() first."
+            )
+
+    def _resolve_symbol(self, symbol: str) -> str:
+        """Resolve a clean symbol to exchange market symbol.
+
+        Handles swap market suffix (e.g., BTC/USDT → BTC/USDT:USDT on Bitget).
+        """
+        if symbol in self.exchange.markets:
+            return symbol
+
+        # Try swap format: SYMBOL:QUOTE
+        if "/" in symbol and ":" not in symbol:
+            quote = symbol.split("/")[1]
+            swap_symbol = f"{symbol}:{quote}"
+            if swap_symbol in self.exchange.markets:
+                return swap_symbol
+
+        return symbol
+
+    async def get_ohlcv(
+        self, symbol: str, timeframe: str, limit: int = 0
+    ) -> pd.DataFrame:
+        """Fetch OHLCV data from exchange with caching and rate limiting.
+
+        Args:
+            symbol: Trading pair
+            timeframe: Candle timeframe
+            limit: Number of candles. 0 = use smart default per TF.
+        """
+        self._ensure_connected()
+
+        # Smart limit: use optimized defaults per TF if not specified
+        if limit == 0:
+            limit = OHLCV_LIMITS.get(timeframe, 300)
+
+        # ── Cache check ──
+        cache_key = f"{symbol}:{timeframe}:{limit}"
+        now = time.time()
+        if cache_key in _ohlcv_cache:
+            cached_time, cached_df = _ohlcv_cache[cache_key]
+            ttl = _OHLCV_CACHE_TTL_BY_TF.get(timeframe, OHLCV_CACHE_TTL)
+            if now - cached_time < ttl:
+                return cached_df.copy()
+
+        # ── Rate limit ──
+        if self._rate_limiter:
+            await self._rate_limiter.acquire()
+
+        tf = TIMEFRAME_MAP.get(timeframe, timeframe)
+        resolved = self._resolve_symbol(symbol)
+
+        try:
+            ohlcv = await self.exchange.fetch_ohlcv(resolved, tf, limit=limit)
+        except Exception as e:
+            logger.error("Failed to fetch OHLCV %s %s: %s", symbol, timeframe, e)
+            raise
+
+        if not ohlcv:
+            raise ValueError(f"No OHLCV data returned for {symbol} {timeframe}")
+
+        df = pd.DataFrame(
+            ohlcv, columns=["timestamp", "open", "high", "low", "close", "volume"]
+        )
+        df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
+        df.set_index("timestamp", inplace=True)
+
+        # ── Store in cache ──
+        _ohlcv_cache[cache_key] = (now, df)
+
+        # ── Evict old cache entries (prevent memory leak) ──
+        if len(_ohlcv_cache) > 500:
+            expired_keys = [k for k, (t, _) in _ohlcv_cache.items() if now - t > OHLCV_CACHE_TTL]
+            for k in expired_keys:
+                del _ohlcv_cache[k]
+
+        logger.debug(
+            "Fetched %d candles for %s %s (cache=%d entries)",
+            len(df), symbol, timeframe, len(_ohlcv_cache),
+        )
+        return df
+
+    async def get_balance(self) -> dict:
+        """Get account balance (USDT) with caching."""
+        global _balance_cache
+        self._ensure_connected()
+
+        # Cache check
+        now = time.time()
+        cached_time, cached_data = _balance_cache
+        if cached_data and now - cached_time < ACCOUNT_CACHE_TTL:
+            return cached_data
+
+        if self._rate_limiter:
+            await self._rate_limiter.acquire()
+
+        try:
+            balance = await self.exchange.fetch_balance()
+        except Exception as e:
+            logger.error("Failed to fetch balance from %s: %s", self.exchange_id, e)
+            raise
+
+        usdt = balance.get("USDT", balance.get("total", {}))
+
+        result = {
+            "total": float(usdt.get("total", 0) if isinstance(usdt, dict) else 0),
+            "free": float(usdt.get("free", 0) if isinstance(usdt, dict) else 0),
+            "used": float(usdt.get("used", 0) if isinstance(usdt, dict) else 0),
+            "currency": "USDT",
+        }
+
+        _balance_cache = (now, result)
+        return result
+
+    async def create_order(
+        self,
+        symbol: str,
+        side: str,
+        order_type: str,
+        amount: float,
+        price: Optional[float] = None,
+        params: Optional[dict] = None,
+    ) -> OrderResult:
+        """Place an order on the exchange."""
+        self._ensure_connected()
+
+        params = params or {}
+
+        if self._rate_limiter:
+            await self._rate_limiter.acquire()
+
+        try:
+            result = await self.exchange.create_order(
+                symbol=symbol,
+                type=order_type,
+                side=side,
+                amount=amount,
+                price=price,
+                params=params,
+            )
+        except Exception as e:
+            logger.error(
+                "Failed to create order %s %s %s: %s", symbol, side, order_type, e
+            )
+            return OrderResult(
+                order_id="",
+                symbol=symbol,
+                side=side,
+                order_type=order_type,
+                price=price or 0.0,
+                amount=amount,
+                status="failed",
+                raw={"error": str(e)},
+            )
+
+        order_result = OrderResult(
+            order_id=str(result.get("id", "")),
+            symbol=symbol,
+            side=side,
+            order_type=order_type,
+            price=float(result.get("price", 0) or price or 0),
+            amount=float(result.get("amount", amount)),
+            status=result.get("status", "open"),
+            fee=float(result.get("fee", {}).get("cost", 0) if result.get("fee") else 0),
+            timestamp=result.get("datetime", ""),
+            raw=result,
+        )
+
+        logger.info(
+            "Order placed: %s %s %s %.4f @ %.4f | id=%s | status=%s",
+            symbol,
+            side,
+            order_type,
+            amount,
+            order_result.price,
+            order_result.order_id,
+            order_result.status,
+        )
+
+        return order_result
+
+    async def create_order_with_sl_tp(
+        self,
+        symbol: str,
+        side: str,
+        order_type: str,
+        amount: float,
+        price: Optional[float] = None,
+        stop_loss: Optional[float] = None,
+        take_profit: Optional[float] = None,
+    ) -> OrderResult:
+        """Place an order with stop-loss and take-profit.
+
+        Exchange-specific SL/TP parameter handling.
+        """
+        params = {}
+
+        # Exchange-specific SL/TP params
+        if self.exchange_id == "binance":
+            if stop_loss:
+                params["stopLoss"] = {"triggerPrice": stop_loss}
+            if take_profit:
+                params["takeProfit"] = {"triggerPrice": take_profit}
+
+        elif self.exchange_id == "bybit":
+            if stop_loss:
+                params["stopLoss"] = str(stop_loss)
+            if take_profit:
+                params["takeProfit"] = str(take_profit)
+
+        elif self.exchange_id == "bitget":
+            if stop_loss:
+                params["stopLossPrice"] = stop_loss
+            if take_profit:
+                params["takeProfitPrice"] = take_profit
+
+        elif self.exchange_id == "okx":
+            if stop_loss:
+                params["stopLossPrice"] = stop_loss
+            if take_profit:
+                params["takeProfitPrice"] = take_profit
+
+        else:
+            # Generic fallback
+            if stop_loss:
+                params["stopLoss"] = stop_loss
+            if take_profit:
+                params["takeProfit"] = take_profit
+
+        return await self.create_order(symbol, side, order_type, amount, price, params)
+
+    async def cancel_order(self, order_id: str, symbol: str) -> bool:
+        """Cancel an open order."""
+        self._ensure_connected()
+
+        try:
+            await self.exchange.cancel_order(order_id, symbol)
+            logger.info("Order cancelled: %s %s", order_id, symbol)
+            return True
+        except Exception as e:
+            logger.error("Failed to cancel order %s %s: %s", order_id, symbol, e)
+            return False
+
+    async def get_open_positions(
+        self, symbol: Optional[str] = None
+    ) -> list[Position]:
+        """Get open futures/swap positions with caching."""
+        global _positions_cache
+        self._ensure_connected()
+
+        # Cache check (only for all-positions call, not symbol-specific)
+        now = time.time()
+        if not symbol:
+            cached_time, cached_data = _positions_cache
+            if cached_data is not None and now - cached_time < ACCOUNT_CACHE_TTL:
+                return cached_data
+
+        if self._rate_limiter:
+            await self._rate_limiter.acquire()
+
+        try:
+            if symbol:
+                positions = await self.exchange.fetch_positions([symbol])
+            else:
+                positions = await self.exchange.fetch_positions()
+        except Exception as e:
+            logger.error("Failed to fetch positions: %s", e)
+            return []
+
+        result = []
+        for pos in positions:
+            # Skip positions with zero size
+            contracts = float(pos.get("contracts", 0) or 0)
+            notional = float(pos.get("notional", 0) or 0)
+            if contracts == 0 and notional == 0:
+                continue
+
+            side = pos.get("side", "long")
+            entry = float(pos.get("entryPrice", 0) or 0)
+            amount = contracts if contracts > 0 else abs(notional)
+
+            result.append(
+                Position(
+                    symbol=pos.get("symbol", ""),
+                    side=side,
+                    entry_price=entry,
+                    amount=amount,
+                    unrealized_pnl=float(pos.get("unrealizedPnl", 0) or 0),
+                    leverage=int(pos.get("leverage", 1) or 1),
+                    liquidation_price=float(pos.get("liquidationPrice", 0) or 0),
+                    stop_loss=float(pos.get("stopLossPrice", 0) or 0) or None,
+                    take_profit=float(pos.get("takeProfitPrice", 0) or 0) or None,
+                    timestamp=pos.get("datetime", ""),
+                    raw=pos,
+                )
+            )
+
+        # Cache all-positions result
+        if not symbol:
+            _positions_cache = (time.time(), result)
+
+        logger.debug("Found %d open positions", len(result))
+        return result
+
+    async def close_position(
+        self, symbol: str, amount_pct: float = 100.0
+    ) -> OrderResult:
+        """Close an open position (full or partial)."""
+        self._ensure_connected()
+
+        # Find the position
+        positions = await self.get_open_positions(symbol)
+        if not positions:
+            logger.warning("No open position found for %s", symbol)
+            return OrderResult(
+                order_id="",
+                symbol=symbol,
+                side="",
+                order_type="market",
+                price=0.0,
+                amount=0.0,
+                status="failed",
+                raw={"error": "No position found"},
+            )
+
+        pos = positions[0]
+        close_amount = pos.amount * (amount_pct / 100.0)
+        close_side = "sell" if pos.side == "long" else "buy"
+
+        params = {"reduceOnly": True}
+
+        return await self.create_order(
+            symbol=symbol,
+            side=close_side,
+            order_type="market",
+            amount=close_amount,
+            params=params,
+        )
+
+    async def set_leverage(self, symbol: str, leverage: int) -> bool:
+        """Set leverage for a symbol."""
+        self._ensure_connected()
+
+        try:
+            await self.exchange.set_leverage(leverage, symbol)
+            logger.info("Leverage set: %s = %dx", symbol, leverage)
+            return True
+        except Exception as e:
+            logger.error("Failed to set leverage %s %dx: %s", symbol, leverage, e)
+            return False
+
+    async def get_ticker(self, symbol: str) -> Ticker:
+        """Get current ticker data."""
+        self._ensure_connected()
+
+        if self._rate_limiter:
+            await self._rate_limiter.acquire()
+
+        try:
+            ticker = await self.exchange.fetch_ticker(symbol)
+        except Exception as e:
+            logger.error("Failed to fetch ticker %s: %s", symbol, e)
+            raise
+
+        return Ticker(
+            symbol=symbol,
+            last=float(ticker.get("last", 0) or 0),
+            bid=float(ticker.get("bid", 0) or 0),
+            ask=float(ticker.get("ask", 0) or 0),
+            high=float(ticker.get("high", 0) or 0),
+            low=float(ticker.get("low", 0) or 0),
+            volume=float(ticker.get("baseVolume", 0) or 0),
+            timestamp=ticker.get("datetime", ""),
+        )
+
+    # ── Derivatives data (crypto only) ────────────────────────────
+
+    async def get_funding_rate(self, symbol: str) -> dict:
+        """Get current funding rate via ccxt fetchFundingRate."""
+        self._ensure_connected()
+
+        cache_key = symbol
+        now = time.time()
+        if cache_key in _funding_cache:
+            cached_time, cached_data = _funding_cache[cache_key]
+            if now - cached_time < FUNDING_CACHE_TTL:
+                return cached_data
+
+        if self._rate_limiter:
+            await self._rate_limiter.acquire()
+
+        resolved = self._resolve_symbol(symbol)
+        try:
+            result = await self.exchange.fetch_funding_rate(resolved)
+        except Exception as e:
+            logger.debug("Failed to fetch funding rate %s: %s", symbol, e)
+            raise
+
+        data = {
+            "symbol": symbol,
+            "funding_rate": float(result.get("fundingRate", 0) or 0),
+            "funding_timestamp": result.get("fundingDatetime", ""),
+            "estimated_rate": float(result.get("fundingRate", 0) or 0),
+        }
+
+        _funding_cache[cache_key] = (now, data)
+        return data
+
+    async def get_funding_rate_history(
+        self, symbol: str, limit: int = 100
+    ) -> pd.DataFrame:
+        """Get historical funding rates via ccxt fetchFundingRateHistory."""
+        self._ensure_connected()
+
+        if self._rate_limiter:
+            await self._rate_limiter.acquire()
+
+        resolved = self._resolve_symbol(symbol)
+        try:
+            history = await self.exchange.fetch_funding_rate_history(
+                resolved, limit=limit
+            )
+        except Exception as e:
+            logger.debug("Failed to fetch funding history %s: %s", symbol, e)
+            raise
+
+        if not history:
+            return pd.DataFrame(columns=["funding_rate"])
+
+        rows = []
+        for item in history:
+            ts = item.get("timestamp", 0)
+            rate = float(item.get("fundingRate", 0) or 0)
+            rows.append({"timestamp": ts, "funding_rate": rate})
+
+        df = pd.DataFrame(rows)
+        df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
+        df.set_index("timestamp", inplace=True)
+        return df
+
+    async def get_open_interest_history(
+        self, symbol: str, timeframe: str = "1h", limit: int = 100
+    ) -> pd.DataFrame:
+        """Get historical open interest via ccxt fetchOpenInterestHistory."""
+        self._ensure_connected()
+
+        cache_key = f"{symbol}:{timeframe}:{limit}"
+        now = time.time()
+        if cache_key in _oi_cache:
+            cached_time, cached_df = _oi_cache[cache_key]
+            if now - cached_time < OI_CACHE_TTL:
+                return cached_df.copy()
+
+        if self._rate_limiter:
+            await self._rate_limiter.acquire()
+
+        resolved = self._resolve_symbol(symbol)
+        tf = TIMEFRAME_MAP.get(timeframe, timeframe)
+        try:
+            history = await self.exchange.fetch_open_interest_history(
+                resolved, tf, limit=limit
+            )
+        except Exception as e:
+            logger.debug("Failed to fetch OI history %s: %s", symbol, e)
+            raise
+
+        if not history:
+            return pd.DataFrame(columns=["open_interest"])
+
+        rows = []
+        for item in history:
+            oi = float(
+                item.get("openInterestAmount", 0)
+                or item.get("openInterestValue", 0)
+                or 0
+            )
+            rows.append({"timestamp": item.get("timestamp", 0), "open_interest": oi})
+
+        df = pd.DataFrame(rows)
+        df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
+        df.set_index("timestamp", inplace=True)
+
+        _oi_cache[cache_key] = (now, df)
+        return df
+
+    # ── Health ─────────────────────────────────────────────────────
+
+    async def health_check(self) -> bool:
+        """Check exchange connectivity."""
+        try:
+            self._ensure_connected()
+            await self.exchange.fetch_time()
+            return True
+        except Exception:
+            return False

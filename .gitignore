@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.eggs/
+.venv/
+
+# Config - HASSAS BILGILER (API key, bot token, exchange password)
+config/config.json
+config/exchanges.json
+
+# Logs
+logs/*.log
+logs/trade_journal.json
+!logs/.gitkeep
+
+# Coverage & Test
+.coverage
+htmlcov/
+.pytest_cache/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+nul
+
+# Claude
+.claude/

@@ -1,0 +1,798 @@
+"""
+Chart Generator — professional candlestick charts with ICT/SMC levels.
+
+Uses mplfinance to generate dark-themed candlestick charts with:
+- FVG zones (semi-transparent blue rectangles)
+- OB zones (semi-transparent orange rectangles)
+- Support/Resistance lines (green/red)
+- Liquidity levels (dashed purple/yellow)
+- Entry/SL/TP lines + risk/reward zones when signal exists
+- Range High/Low always drawn as fallback
+- Current price line always drawn
+- Title with pair, strategy, and score
+
+Outputs PNG files for Telegram.
+"""
+
+import os
+import tempfile
+from typing import Optional
+
+import matplotlib
+matplotlib.use("Agg")  # non-interactive backend
+
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+import mplfinance as mpf
+import numpy as np
+import pandas as pd
+
+from core.utils import get_logger
+
+logger = get_logger(__name__)
+
+# ── Dark theme (Algola-inspired) ──────────────────────────────────────────
+
+_MC = mpf.make_marketcolors(
+    up="#26a69a",       # green candle
+    down="#ef5350",     # red candle
+    edge="inherit",
+    wick="inherit",
+    volume="in",
+    ohlc="i",
+)
+
+DARK_STYLE = mpf.make_mpf_style(
+    marketcolors=_MC,
+    figcolor="#0d1117",
+    facecolor="#0d1117",
+    edgecolor="#0d1117",
+    gridcolor="#1e2a3a",
+    gridstyle="--",
+    gridaxis="horizontal",
+    y_on_right=True,
+    rc={
+        "font.size": 12,
+        "axes.labelcolor": "#d1d4dc",
+        "xtick.color": "#d1d4dc",
+        "ytick.color": "#d1d4dc",
+        "axes.labelsize": 12,
+        "xtick.labelsize": 11,
+        "ytick.labelsize": 11,
+    },
+)
+
+# Colors
+CLR_SUPPORT = "#4CAF50"
+CLR_RESISTANCE = "#f44336"
+CLR_FVG = "#2196F3"
+CLR_OB = "#FF9800"
+CLR_SELLSIDE_LIQ = "#9C27B0"
+CLR_BUYSIDE_LIQ = "#FFEB3B"
+CLR_ENTRY = "#ffffff"
+CLR_SL = "#f44336"
+CLR_TP = "#4CAF50"
+CLR_TEXT = "#d1d4dc"
+CLR_CURRENT = "#888888"
+CLR_RANGE = "#607D8B"
+
+# Max levels to draw (prevent clutter)
+MAX_LEVELS = 4
+
+
+def generate_chart(
+    pair: str,
+    df_ltf: pd.DataFrame,
+    analysis_data: dict,
+    signal=None,
+    last_n: int = 60,
+) -> Optional[str]:
+    """Generate a professional candlestick chart with ICT/SMC levels.
+
+    Args:
+        pair: Trading pair name (e.g. "BTC/USDT")
+        df_ltf: LTF (15m) OHLCV DataFrame with analysis columns
+        analysis_data: Dict with extracted supports, resistances, fvgs, obs, etc.
+        signal: Optional Signal object (adds entry/SL/TP lines)
+        last_n: Number of candles to show
+
+    Returns:
+        Path to saved PNG file, or None on error.
+    """
+    try:
+        df = df_ltf.copy()
+
+        # Ensure proper index and take last_n candles
+        if len(df) > last_n:
+            df = df.iloc[-last_n:]
+
+        # mplfinance needs specific column names
+        required = {"open", "high", "low", "close", "volume"}
+        if not required.issubset(set(c.lower() for c in df.columns)):
+            logger.error("DataFrame missing OHLCV columns")
+            return None
+
+        # Rename to capitalized if needed
+        col_map = {}
+        for c in df.columns:
+            if c.lower() in required:
+                col_map[c] = c.capitalize() if c.islower() else c
+        if col_map:
+            df = df.rename(columns=col_map)
+
+        # ── Build the chart ──────────────────────────────────────────
+        fig, axes = mpf.plot(
+            df,
+            type="candle",
+            style=DARK_STYLE,
+            volume=True,
+            returnfig=True,
+            figsize=(16, 9),
+            tight_layout=True,
+            warn_too_much_data=9999,
+            scale_width_adjustment=dict(candle=1.2, volume=0.7),
+        )
+
+        ax = axes[0]  # price axis
+
+        n_bars = len(df)
+        price_min = float(df["Low"].min())
+        price_max = float(df["High"].max())
+        price_range = price_max - price_min
+        current_price = analysis_data.get("current_price", float(df["Close"].iloc[-1]))
+
+        # Track drawn levels to avoid overlap
+        drawn_levels = []
+
+        def _level_too_close(level):
+            """Check if level is too close to already drawn level."""
+            for dl in drawn_levels:
+                if price_range > 0 and abs(level - dl) / price_range < 0.015:
+                    return True
+            return False
+
+        # ── 1. Current price line (ALWAYS) ───────────────────────────
+        ax.axhline(
+            y=current_price, color=CLR_CURRENT, linestyle="-",
+            linewidth=1.0, alpha=0.6, zorder=1,
+        )
+        ax.text(
+            n_bars + 0.5, current_price,
+            f" ${current_price:,.{_decimals(current_price)}f}",
+            color=CLR_CURRENT, fontsize=11, va="center", fontweight="bold",
+        )
+        drawn_levels.append(current_price)
+
+        # ── 2. Range High/Low (ALWAYS — last 50 candles) ─────────────
+        range_high = analysis_data.get("range_high", price_max)
+        range_low = analysis_data.get("range_low", price_min)
+
+        if range_high and range_high > 0 and not _level_too_close(range_high):
+            ax.axhline(
+                y=range_high, color=CLR_RANGE, linestyle="--",
+                linewidth=1.0, alpha=0.6, zorder=1,
+            )
+            ax.text(
+                n_bars + 0.5, range_high,
+                f" Range H ${range_high:,.{_decimals(range_high)}f}",
+                color=CLR_RANGE, fontsize=10, va="center",
+            )
+            drawn_levels.append(range_high)
+
+        if range_low and range_low > 0 and not _level_too_close(range_low):
+            ax.axhline(
+                y=range_low, color=CLR_RANGE, linestyle="--",
+                linewidth=1.0, alpha=0.6, zorder=1,
+            )
+            ax.text(
+                n_bars + 0.5, range_low,
+                f" Range L ${range_low:,.{_decimals(range_low)}f}",
+                color=CLR_RANGE, fontsize=10, va="center",
+            )
+            drawn_levels.append(range_low)
+
+        # ── 3. FVG zones ─────────────────────────────────────────────
+        fvgs = analysis_data.get("fvgs", [])
+        for fvg in fvgs[:MAX_LEVELS]:
+            bottom = fvg.get("bottom", 0)
+            top = fvg.get("top", 0)
+            if bottom > 0 and top > 0 and _in_view(bottom, top, price_min, price_max):
+                ax.axhspan(bottom, top, alpha=0.15, color=CLR_FVG, zorder=1)
+                mid = (bottom + top) / 2
+                ax.text(
+                    n_bars + 0.5, mid,
+                    f" FVG",
+                    color=CLR_FVG, fontsize=10, va="center", alpha=0.9, fontweight="bold",
+                )
+
+        # ── 4. OB zones ──────────────────────────────────────────────
+        obs = analysis_data.get("obs", [])
+        for ob in obs[:MAX_LEVELS]:
+            bottom = ob.get("bottom", 0)
+            top = ob.get("top", 0)
+            if bottom > 0 and top > 0 and _in_view(bottom, top, price_min, price_max):
+                ax.axhspan(bottom, top, alpha=0.15, color=CLR_OB, zorder=1)
+                mid = (bottom + top) / 2
+                ax.text(
+                    n_bars + 0.5, mid,
+                    " OB",
+                    color=CLR_OB, fontsize=10, va="center", alpha=0.9, fontweight="bold",
+                )
+
+        # ── 5 & 6. Support & Resistance levels ──────────────────────
+        # SAFETY NET: re-classify ALL levels by price vs current_price
+        # regardless of how they were originally classified.
+        # Below current price = Support (green), Above = Resistance (red)
+        raw_supports = analysis_data.get("supports", [])
+        raw_resistances = analysis_data.get("resistances", [])
+        all_sr_levels = raw_supports + raw_resistances
+
+        supports = []
+        resistances = []
+        for lv in all_sr_levels:
+            p = lv.get("price", 0)
+            if p > 0:
+                if p < current_price:
+                    supports.append(lv)
+                else:
+                    resistances.append(lv)
+
+        logger.debug(
+            "Chart S/R re-classify: price=%.2f, %d supports, %d resistances (from %d raw)",
+            current_price, len(supports), len(resistances), len(all_sr_levels),
+        )
+
+        for s in supports[:3]:
+            level = s.get("price", 0)
+            score = s.get("score", 0)
+            if level > 0 and _in_view(level, level, price_min, price_max) and not _level_too_close(level):
+                ax.axhline(
+                    y=level, color=CLR_SUPPORT, linestyle="-",
+                    linewidth=1.2, alpha=0.8, zorder=2,
+                )
+                score_label = f" ({score})" if score > 0 else ""
+                ax.text(
+                    n_bars + 0.5, level,
+                    f" S: ${level:,.{_decimals(level)}f}{score_label}",
+                    color=CLR_SUPPORT, fontsize=11, va="center", fontweight="bold",
+                )
+                drawn_levels.append(level)
+
+        for r in resistances[:3]:
+            level = r.get("price", 0)
+            score = r.get("score", 0)
+            if level > 0 and _in_view(level, level, price_min, price_max) and not _level_too_close(level):
+                ax.axhline(
+                    y=level, color=CLR_RESISTANCE, linestyle="-",
+                    linewidth=1.2, alpha=0.8, zorder=2,
+                )
+                score_label = f" ({score})" if score > 0 else ""
+                ax.text(
+                    n_bars + 0.5, level,
+                    f" R: ${level:,.{_decimals(level)}f}{score_label}",
+                    color=CLR_RESISTANCE, fontsize=11, va="center", fontweight="bold",
+                )
+                drawn_levels.append(level)
+
+        # ── 7. Liquidity levels ──────────────────────────────────────
+        sellside_liq = analysis_data.get("sellside_liq")
+        buyside_liq = analysis_data.get("buyside_liq")
+
+        if sellside_liq and sellside_liq > 0 and _in_view(sellside_liq, sellside_liq, price_min, price_max) and not _level_too_close(sellside_liq):
+            ax.axhline(
+                y=sellside_liq, color=CLR_SELLSIDE_LIQ, linestyle="--",
+                linewidth=1.0, alpha=0.7, zorder=2,
+            )
+            ax.text(
+                n_bars + 0.5, sellside_liq,
+                f" SSL ${sellside_liq:,.{_decimals(sellside_liq)}f}",
+                color=CLR_SELLSIDE_LIQ, fontsize=10, va="center", fontweight="bold",
+            )
+            drawn_levels.append(sellside_liq)
+
+        if buyside_liq and buyside_liq > 0 and _in_view(buyside_liq, buyside_liq, price_min, price_max) and not _level_too_close(buyside_liq):
+            ax.axhline(
+                y=buyside_liq, color=CLR_BUYSIDE_LIQ, linestyle="--",
+                linewidth=1.0, alpha=0.7, zorder=2,
+            )
+            ax.text(
+                n_bars + 0.5, buyside_liq,
+                f" BSL ${buyside_liq:,.{_decimals(buyside_liq)}f}",
+                color=CLR_BUYSIDE_LIQ, fontsize=10, va="center", fontweight="bold",
+            )
+            drawn_levels.append(buyside_liq)
+
+        # ── 7b. Swing point markers (triangles) ─────────────────────
+        try:
+            if "swing_high" in df_ltf.columns and "swing_low" in df_ltf.columns:
+                plot_df = df_ltf.iloc[-last_n:] if len(df_ltf) > last_n else df_ltf
+                for i in range(len(plot_df)):
+                    if plot_df["swing_high"].iloc[i]:
+                        ax.annotate(
+                            "▼", xy=(i, float(plot_df["high"].iloc[i])),
+                            fontsize=8, color=CLR_RESISTANCE, ha="center", va="bottom",
+                        )
+                    if plot_df["swing_low"].iloc[i]:
+                        ax.annotate(
+                            "▲", xy=(i, float(plot_df["low"].iloc[i])),
+                            fontsize=8, color=CLR_SUPPORT, ha="center", va="top",
+                        )
+        except Exception:
+            pass
+
+        # ── 7c. Trend lines (linear regression on swing points) ────
+        try:
+            if "swing_high" in df_ltf.columns and "swing_low" in df_ltf.columns:
+                plot_df = df_ltf.iloc[-last_n:] if len(df_ltf) > last_n else df_ltf
+
+                # Resistance trend line from swing highs
+                sh_indices = [i for i in range(len(plot_df)) if plot_df["swing_high"].iloc[i]]
+                if len(sh_indices) >= 2:
+                    sh_prices = [float(plot_df["high"].iloc[i]) for i in sh_indices]
+                    coeffs = np.polyfit(sh_indices, sh_prices, 1)
+                    r_squared = 1 - np.sum((np.array(sh_prices) - np.polyval(coeffs, sh_indices))**2) / np.sum((np.array(sh_prices) - np.mean(sh_prices))**2) if np.var(sh_prices) > 0 else 0
+                    if r_squared >= 0.5:  # R² threshold (relaxed from 0.8)
+                        x_range = np.array([sh_indices[0], n_bars - 1])
+                        y_range = np.polyval(coeffs, x_range)
+                        ax.plot(x_range, y_range, color=CLR_RESISTANCE, linewidth=1.2, alpha=0.6, linestyle="--")
+
+                # Support trend line from swing lows
+                sl_indices = [i for i in range(len(plot_df)) if plot_df["swing_low"].iloc[i]]
+                if len(sl_indices) >= 2:
+                    sl_prices = [float(plot_df["low"].iloc[i]) for i in sl_indices]
+                    coeffs = np.polyfit(sl_indices, sl_prices, 1)
+                    r_squared = 1 - np.sum((np.array(sl_prices) - np.polyval(coeffs, sl_indices))**2) / np.sum((np.array(sl_prices) - np.mean(sl_prices))**2) if np.var(sl_prices) > 0 else 0
+                    if r_squared >= 0.5:
+                        x_range = np.array([sl_indices[0], n_bars - 1])
+                        y_range = np.polyval(coeffs, x_range)
+                        ax.plot(x_range, y_range, color=CLR_SUPPORT, linewidth=1.2, alpha=0.6, linestyle="--")
+        except Exception:
+            pass
+
+        # ── 7d. BOS/CHoCH annotations ──────────────────────────────
+        try:
+            plot_df = df_ltf.iloc[-last_n:] if len(df_ltf) > last_n else df_ltf
+            if "bos" in plot_df.columns:
+                for i in range(len(plot_df)):
+                    bos_val = plot_df["bos"].iloc[i]
+                    if bos_val == 1:
+                        ax.annotate(
+                            "BOS", xy=(i, float(plot_df["high"].iloc[i])),
+                            fontsize=8, color="#4CAF50", ha="center", va="bottom", alpha=0.8,
+                        )
+                    elif bos_val == -1:
+                        ax.annotate(
+                            "BOS", xy=(i, float(plot_df["low"].iloc[i])),
+                            fontsize=8, color="#f44336", ha="center", va="top", alpha=0.8,
+                        )
+            if "choch" in plot_df.columns:
+                for i in range(len(plot_df)):
+                    choch_val = plot_df["choch"].iloc[i]
+                    if choch_val == 1:
+                        ax.annotate(
+                            "CHoCH", xy=(i, float(plot_df["high"].iloc[i])),
+                            fontsize=9, color="#4CAF50", ha="center", va="bottom",
+                            alpha=0.9, fontweight="bold",
+                        )
+                    elif choch_val == -1:
+                        ax.annotate(
+                            "CHoCH", xy=(i, float(plot_df["low"].iloc[i])),
+                            fontsize=9, color="#f44336", ha="center", va="top",
+                            alpha=0.9, fontweight="bold",
+                        )
+        except Exception:
+            pass
+
+        # ── 8. Entry / SL / TP lines + risk/reward zones ─────────────
+        if signal:
+            entry = signal.entry_price
+            sl = signal.stop_loss
+            tps = signal.take_profit or []
+
+            # Risk zone (Entry ↔ SL) — red semi-transparent
+            if entry > 0 and sl > 0:
+                zone_bottom = min(entry, sl)
+                zone_top = max(entry, sl)
+                ax.axhspan(zone_bottom, zone_top, alpha=0.08, color="#f44336", zorder=1)
+
+            # Reward zone (Entry ↔ TP1) — green semi-transparent
+            if entry > 0 and tps:
+                tp1 = tps[0]
+                rw_bottom = min(entry, tp1)
+                rw_top = max(entry, tp1)
+                ax.axhspan(rw_bottom, rw_top, alpha=0.08, color="#4CAF50", zorder=1)
+
+            # Entry line
+            if entry > 0:
+                ax.axhline(
+                    y=entry, color=CLR_ENTRY, linestyle="--",
+                    linewidth=2.0, alpha=0.95, zorder=4,
+                )
+                ax.text(
+                    n_bars + 0.5, entry,
+                    f" GİRİŞ ${entry:,.{_decimals(entry)}f}",
+                    color=CLR_ENTRY, fontsize=12, va="center", fontweight="bold",
+                )
+
+            # SL line
+            if sl > 0:
+                ax.axhline(
+                    y=sl, color=CLR_SL, linestyle="--",
+                    linewidth=2.0, alpha=0.95, zorder=4,
+                )
+                ax.text(
+                    n_bars + 0.5, sl,
+                    f" STOP ${sl:,.{_decimals(sl)}f}",
+                    color=CLR_SL, fontsize=12, va="center", fontweight="bold",
+                )
+
+            # TP lines with R:R labels
+            risk_dist = abs(entry - sl) if entry > 0 and sl > 0 else 0
+            for i, tp in enumerate(tps[:3], 1):
+                if tp > 0:
+                    rr_val = abs(tp - entry) / risk_dist if risk_dist > 0 else 0
+                    ax.axhline(
+                        y=tp, color=CLR_TP, linestyle="--",
+                        linewidth=1.5, alpha=0.9, zorder=4,
+                    )
+                    ax.text(
+                        n_bars + 0.5, tp,
+                        f" TP{i} ${tp:,.{_decimals(tp)}f} ({rr_val:.1f}R)",
+                        color=CLR_TP, fontsize=11, va="center", fontweight="bold",
+                    )
+
+        # ── Title bar ────────────────────────────────────────────────
+        strategy_name = analysis_data.get("strategy_name", "")
+        direction_text = analysis_data.get("direction", "")
+        score = analysis_data.get("score", 0)
+        timeframe = analysis_data.get("timeframe", "15M")
+
+        title_left = f"{pair} {timeframe}"
+        if strategy_name and direction_text:
+            title_left += f" | {strategy_name} | {direction_text.upper()}"
+
+        title_right = ""
+        if score > 0:
+            title_right = f"Skor: {score}/100"
+
+        ax.set_title(
+            title_left,
+            loc="left", fontsize=16, color=CLR_TEXT, fontweight="bold",
+            pad=14,
+        )
+        if title_right:
+            ax.set_title(
+                title_right,
+                loc="right", fontsize=16, color=CLR_TEXT, fontweight="bold",
+                pad=14,
+            )
+
+        # ── Legend ───────────────────────────────────────────────────
+        legend_patches = []
+        if fvgs:
+            legend_patches.append(mpatches.Patch(color=CLR_FVG, alpha=0.3, label="FVG"))
+        if obs:
+            legend_patches.append(mpatches.Patch(color=CLR_OB, alpha=0.3, label="OB"))
+        if supports:
+            legend_patches.append(mpatches.Patch(color=CLR_SUPPORT, alpha=0.7, label="Destek"))
+        if resistances:
+            legend_patches.append(mpatches.Patch(color=CLR_RESISTANCE, alpha=0.7, label="Direnç"))
+        if signal:
+            legend_patches.append(mpatches.Patch(color=CLR_ENTRY, alpha=0.7, label="Entry"))
+        # Always show range
+        legend_patches.append(mpatches.Patch(color=CLR_RANGE, alpha=0.5, label="Range"))
+
+        ax.legend(
+            handles=legend_patches, loc="upper left",
+            fontsize=11, framealpha=0.3,
+            facecolor="#0d1117", edgecolor="#1e2a3a",
+            labelcolor=CLR_TEXT,
+        )
+
+        # ── Expand y-axis to include signal levels (Entry/SL/TP) ─────
+        if signal:
+            all_signal_prices = []
+            if signal.entry_price > 0:
+                all_signal_prices.append(signal.entry_price)
+            if signal.stop_loss > 0:
+                all_signal_prices.append(signal.stop_loss)
+            for tp in (signal.take_profit or [])[:3]:
+                if tp > 0:
+                    all_signal_prices.append(tp)
+
+            if all_signal_prices:
+                sig_min = min(all_signal_prices)
+                sig_max = max(all_signal_prices)
+                # Expand to include signal levels + 5% padding
+                new_min = min(price_min, sig_min)
+                new_max = max(price_max, sig_max)
+                padding = (new_max - new_min) * 0.05
+                ax.set_ylim(new_min - padding, new_max + padding)
+
+        # ── Expand right margin for labels ───────────────────────────
+        x_max = n_bars + 18
+        ax.set_xlim(right=x_max)
+
+        # ── Save ─────────────────────────────────────────────────────
+        safe_pair = pair.replace("/", "").replace(":", "")
+        chart_dir = os.path.join(tempfile.gettempdir(), "tradeai_charts")
+        os.makedirs(chart_dir, exist_ok=True)
+        path = os.path.join(chart_dir, f"{safe_pair}_chart.png")
+
+        fig.savefig(path, dpi=200, bbox_inches="tight", facecolor="#0d1117")
+        plt.close(fig)
+
+        logger.info("Chart saved: %s", path)
+        return path
+
+    except Exception as e:
+        logger.error("Chart generation failed for %s: %s", pair, e, exc_info=True)
+        plt.close("all")
+        return None
+
+
+# ── Helper functions ──────────────────────────────────────────────────────
+
+
+def _in_view(bottom: float, top: float, price_min: float, price_max: float) -> bool:
+    """Check if a level/zone is within the visible price range (with margin)."""
+    margin = (price_max - price_min) * 0.15
+    return top >= (price_min - margin) and bottom <= (price_max + margin)
+
+
+def _decimals(price: float) -> int:
+    """Auto-detect number of decimal places based on price magnitude."""
+    if price >= 10000:
+        return 1
+    elif price >= 100:
+        return 2
+    elif price >= 1:
+        return 2
+    elif price >= 0.01:
+        return 4
+    else:
+        return 6
+
+
+def extract_analysis_data(
+    pair: str,
+    df_dict: dict,
+    config: dict,
+    signal=None,
+) -> dict:
+    """Extract chart-friendly analysis data from DataFrames.
+
+    Collects supports, resistances, FVGs, OBs, liquidity levels,
+    swing levels, and range high/low from analyzed DataFrames.
+
+    ALWAYS provides at least range high/low and swing levels so
+    the chart is never empty.
+
+    Returns dict suitable for generate_chart()'s analysis_data parameter.
+    """
+    from core import fvg_detector, order_block, liquidity, market_structure
+    from core.level_scorer import score_level
+
+    tf_config = config.get("timeframes", {})
+    htf = tf_config.get("htf", "4h")
+    mtf = tf_config.get("mtf", "1h")
+    ltf = tf_config.get("ltf", "15m")
+
+    ltf_df = df_dict.get(ltf, list(df_dict.values())[-1])
+    mtf_df = df_dict.get(mtf, list(df_dict.values())[1] if len(df_dict) > 1 else ltf_df)
+    htf_df = df_dict.get(htf, list(df_dict.values())[0])
+
+    current_price = float(ltf_df["close"].iloc[-1])
+
+    # Range high/low from last 50 LTF candles (ALWAYS available)
+    last_50 = ltf_df.iloc[-50:] if len(ltf_df) >= 50 else ltf_df
+    range_high = float(last_50["high"].max())
+    range_low = float(last_50["low"].min())
+
+    data = {
+        "pair": pair,
+        "timeframe": ltf.upper(),
+        "current_price": current_price,
+        "range_high": range_high,
+        "range_low": range_low,
+        "fvgs": [],
+        "obs": [],
+        "supports": [],
+        "resistances": [],
+        "sellside_liq": None,
+        "buyside_liq": None,
+        "strategy_name": "",
+        "direction": "",
+        "score": 0,
+    }
+
+    # ── Collect FVGs ──────────────────────────────────────────────
+    for search_tf, search_df in [(ltf, ltf_df), (mtf, mtf_df)]:
+        try:
+            fvgs = fvg_detector.get_active_fvgs(search_df, lookback=100)
+            for fvg in fvgs[:3]:
+                data["fvgs"].append({
+                    "bottom": fvg["bottom"],
+                    "top": fvg["top"],
+                    "direction": fvg["direction"],
+                    "tf": search_tf,
+                })
+        except Exception:
+            pass
+        if data["fvgs"]:
+            break
+
+    # ── Collect OBs ───────────────────────────────────────────────
+    for search_tf, search_df in [(ltf, ltf_df), (mtf, mtf_df), (htf, htf_df)]:
+        try:
+            obs = order_block.get_active_obs(search_df, lookback=150)
+            for ob in obs[:3]:
+                data["obs"].append({
+                    "bottom": ob["bottom"],
+                    "top": ob["top"],
+                    "direction": ob["direction"],
+                    "strength": ob.get("strength", 0),
+                    "tf": search_tf,
+                })
+        except Exception:
+            pass
+        if data["obs"]:
+            break
+
+    # ── Supports & Resistances ────────────────────────────────────
+
+    # From OBs
+    for ob in data["obs"]:
+        level_entry = {
+            "price": ob["bottom"] if ob["direction"] == 1 else ob["top"],
+            "label": f"OB ({ob.get('tf', '')})",
+        }
+        if ob["direction"] == 1:
+            data["supports"].append(level_entry)
+        else:
+            data["resistances"].append(level_entry)
+
+    # From FVGs
+    for fvg in data["fvgs"]:
+        mid = (fvg["bottom"] + fvg["top"]) / 2
+        level_entry = {
+            "price": mid,
+            "label": f"FVG ({fvg.get('tf', '')})",
+        }
+        if fvg["direction"] == 1:
+            data["supports"].append(level_entry)
+        else:
+            data["resistances"].append(level_entry)
+
+    # From swing highs/lows (ALWAYS try — these are the fallback)
+    for search_tf, search_df in [(mtf, mtf_df), (ltf, ltf_df)]:
+        try:
+            swing_data = market_structure.get_swing_levels(search_df, lookback=50)
+            swing_highs = swing_data.get("swing_highs", [])
+            swing_lows = swing_data.get("swing_lows", [])
+
+            for sh in swing_highs[:3]:
+                # get_swing_levels returns (index, price) tuples
+                if isinstance(sh, (list, tuple)):
+                    level = float(sh[1])
+                elif isinstance(sh, dict):
+                    level = float(sh.get("level", 0))
+                else:
+                    level = float(sh)
+                if level > 0:
+                    data["resistances"].append({
+                        "price": level,
+                        "label": f"Swing High ({search_tf})",
+                    })
+
+            for sl_level in swing_lows[:3]:
+                if isinstance(sl_level, (list, tuple)):
+                    level = float(sl_level[1])
+                elif isinstance(sl_level, dict):
+                    level = float(sl_level.get("level", 0))
+                else:
+                    level = float(sl_level)
+                if level > 0:
+                    data["supports"].append({
+                        "price": level,
+                        "label": f"Swing Low ({search_tf})",
+                    })
+        except Exception:
+            pass
+        # Keep trying both TFs — don't break, collect from both
+
+    # Re-classify by PRICE relative to current price (not smc direction)
+    # Fiyatın altı = Destek, Fiyatın üstü = Direnç
+    all_levels = data["supports"] + data["resistances"]
+    pre_s = len(data["supports"])
+    pre_r = len(data["resistances"])
+    data["supports"] = []
+    data["resistances"] = []
+    for lv in all_levels:
+        if lv["price"] < current_price:
+            data["supports"].append(lv)
+        else:
+            data["resistances"].append(lv)
+
+    logger.info(
+        "extract_analysis_data re-classify: price=%.2f | before: %d S, %d R | after: %d S, %d R | levels: %s",
+        current_price, pre_s, pre_r,
+        len(data["supports"]), len(data["resistances"]),
+        [(lv["price"], "S" if lv["price"] < current_price else "R") for lv in all_levels],
+    )
+
+    # Score each level (Algola-style 0-500 scoring)
+    for lv in data["supports"] + data["resistances"]:
+        source = lv.get("label", "swing").lower()
+        if "ob" in source and "4h" in source:
+            src_type = "htf_ob"
+        elif "ob" in source and "1h" in source:
+            src_type = "mtf_ob"
+        elif "ob" in source:
+            src_type = "ob"
+        elif "fvg" in source:
+            src_type = "fvg"
+        else:
+            src_type = "swing"
+        # Use the most relevant df for scoring
+        if "4h" in source:
+            score_df = htf_df
+            tf_key = htf
+        elif "1h" in source:
+            score_df = mtf_df
+            tf_key = mtf
+        else:
+            score_df = ltf_df
+            tf_key = ltf
+        lv["score"] = score_level(score_df, lv["price"], src_type, tf_key)
+
+    # Sort by score (highest first) and deduplicate
+    data["supports"] = _dedupe_levels(
+        sorted(data["supports"], key=lambda x: x.get("score", 0), reverse=True)
+    )[:3]
+    data["resistances"] = _dedupe_levels(
+        sorted(data["resistances"], key=lambda x: x.get("score", 0), reverse=True)
+    )[:3]
+
+    # ── Liquidity levels ──────────────────────────────────────────
+    try:
+        if "liquidity_level" in mtf_df.columns and "liquidity_pool" in mtf_df.columns:
+            liq_mask = mtf_df["liquidity_pool"] != 0
+            if liq_mask.any():
+                liq_rows = mtf_df.loc[liq_mask]
+                sell_rows = liq_rows[liq_rows["liquidity_pool"] == -1]
+                buy_rows = liq_rows[liq_rows["liquidity_pool"] == 1]
+                if len(sell_rows) > 0:
+                    data["sellside_liq"] = float(sell_rows["liquidity_level"].iloc[-1])
+                if len(buy_rows) > 0:
+                    data["buyside_liq"] = float(buy_rows["liquidity_level"].iloc[-1])
+    except Exception:
+        pass
+
+    # ── Signal data ───────────────────────────────────────────────
+    if signal:
+        data["strategy_name"] = getattr(signal, "strategy_name", "")
+        data["direction"] = getattr(signal, "direction", "")
+        data["score"] = getattr(signal, "confidence_score", 0)
+
+    return data
+
+
+def _dedupe_levels(levels: list[dict], min_gap_pct: float = 0.3) -> list[dict]:
+    """Remove levels too close to each other (within min_gap_pct %)."""
+    if not levels:
+        return []
+
+    result = [levels[0]]
+    for lv in levels[1:]:
+        too_close = False
+        for existing in result:
+            if existing["price"] > 0:
+                gap_pct = abs(lv["price"] - existing["price"]) / existing["price"] * 100
+                if gap_pct < min_gap_pct:
+                    too_close = True
+                    break
+        if not too_close:
+            result.append(lv)
+
+    return result

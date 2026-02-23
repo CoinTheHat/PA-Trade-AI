@@ -1,0 +1,17 @@
+{
+  "risk_per_trade_pct": 1.0,
+  "max_open_trades": 5,
+  "max_daily_loss_pct": 3.0,
+  "min_risk_reward": 2.0,
+  "max_correlated_trades": 2,
+  "max_drawdown_pct": 10.0,
+  "leverage_options": [1, 2, 3, 5, 10, 15, 20, 25, 50],
+  "default_leverage": 3,
+  "amount_options_pct": [5, 10, 15, 25, 50, 100],
+  "trailing_stop": {
+    "enabled": true,
+    "breakeven_at_rr": 1.0,
+    "trail_start_rr": 1.5,
+    "trail_offset_pct": 0.5
+  }
+}

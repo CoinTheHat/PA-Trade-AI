@@ -1,0 +1,1846 @@
+"""
+Market Scanner — main async loop that scans pairs and generates signals.
+
+Orchestrates: fetch data → core analysis → strategy → signal → notify/execute.
+Also monitors positions, connections, and config changes.
+"""
+
+import asyncio
+import os
+from typing import Optional
+
+from core.utils import get_logger, load_json_config
+from core.signal_engine import generate_signal, generate_all_strategy_statuses, load_strategy, Signal
+from exchange.base_exchange import BaseExchange
+from execution.order_manager import OrderManager
+from execution.position_manager import PositionManager
+from execution.trade_journal import TradeJournal
+from notifications.telegram_bot import TelegramBot
+from notifications.approval_handler import ApprovalHandler
+from scanner.pair_fetcher import PairFetcher
+
+logger = get_logger(__name__)
+
+# ── TF hierarchies: selected TF → HTF/MTF/LTF mapping ──
+TF_HIERARCHIES = {
+    "15m": {"htf": "4h", "mtf": "1h", "ltf": "15m"},
+    "1h":  {"htf": "1d", "mtf": "4h", "ltf": "1h"},
+    "4h":  {"htf": "1w", "mtf": "1d", "ltf": "4h"},
+}
+
+# Scan loop: iterate these hierarchies per pair (order = priority)
+# Each hierarchy has a cooldown (seconds) based on LTF — no point rescanning
+# before a new candle forms.
+SCAN_HIERARCHIES = [
+    {"htf": "4h", "mtf": "1h", "ltf": "15m", "cooldown": 300},    # 5 min
+    {"htf": "1d", "mtf": "4h", "ltf": "1h",  "cooldown": 900},    # 15 min
+    {"htf": "1w", "mtf": "1d", "ltf": "4h",  "cooldown": 3600},   # 1 hour
+]
+
+# After sending a signal for a pair, don't send another for this many seconds.
+# Prevents spam when price doesn't move and same setup keeps triggering.
+SIGNAL_PAIR_COOLDOWN = 7200  # 2 hours
+
+# Same pair + same strategy + same direction + similar SL zone = duplicate.
+# If SL moved significantly (>2x risk), it's a new setup — allow it.
+DUPLICATE_MEMORY_HOURS = 12  # Remember last signal for 12 hours
+
+# All unique TFs needed for multi-hierarchy scanning
+ALL_SCAN_TFS = ["15m", "1h", "4h", "1d", "1w"]
+
+# Forex: separate TF hierarchies (5m/15m/1h)
+FOREX_SCAN_HIERARCHIES = [
+    {"htf": "1h", "mtf": "15m", "ltf": "5m", "cooldown": 300},  # 5 min
+]
+FOREX_ALL_SCAN_TFS = ["5m", "15m", "1h"]
+
+# Trade style parameters (for /analyze command)
+TRADE_STYLE_CONFIG = {
+    "scalp": {
+        "label": "Scalp",
+        "description": "Hızlı işlemler, dar stop",
+        "sl_multiplier": 0.8,
+        "tp_ratios": [1.0, 1.5, 2.0],
+    },
+    "daily": {
+        "label": "Günlük",
+        "description": "Gün içi işlemler, geniş stop",
+        "sl_multiplier": 1.2,
+        "tp_ratios": [1.5, 2.5, 3.5],
+    },
+}
+
+# TF display names for Telegram messages
+TF_DISPLAY_NAMES = {
+    "15m": "15 Dakika",
+    "1h": "1 Saat",
+    "4h": "4 Saat",
+    "1d": "1 Gün",
+    "1w": "1 Hafta",
+}
+
+
+class MarketScanner:
+    """Main scanner that ties everything together."""
+
+    def __init__(
+        self,
+        config_path: str = "config/config.json",
+        pairs_path: str = "config/pairs.json",
+        risk_path: str = "config/risk_config.json",
+    ):
+        self.config_path = config_path
+        self.pairs_path = pairs_path
+        self.risk_path = risk_path
+
+        # Will be initialized in start()
+        self.config: dict = {}
+        self.pairs_config: dict = {}
+        self.risk_config: dict = {}
+        self.strategy = None
+        self.db = None  # DatabaseManager
+        self.exchange: Optional[BaseExchange] = None  # crypto
+        self.forex_exchange: Optional[BaseExchange] = None  # forex (MT5)
+        self.telegram: Optional[TelegramBot] = None
+        self.journal: Optional[TradeJournal] = None
+        self.order_manager: Optional[OrderManager] = None
+        self.position_manager: Optional[PositionManager] = None
+        self.approval_handler: Optional[ApprovalHandler] = None
+        self.pair_fetcher: Optional[PairFetcher] = None
+        self.signal_tracker = None
+        self.dashboard_server = None
+
+        self._running = False
+        self._scan_count = 0
+        # Per-pair signal cooldown: {pair: last_signal_timestamp}
+        self._signal_cooldowns: dict[str, float] = {}
+        # Per-pair last signal levels: {pair: {"entry": float, "sl": float, "tp": list, "time": float}}
+        self._last_signal_levels: dict[str, dict] = {}
+
+    def _load_configs(self) -> None:
+        """Load all configuration files."""
+        self.config = load_json_config(self.config_path)
+        self.pairs_config = load_json_config(self.pairs_path)
+        self.risk_config = load_json_config(self.risk_path)
+        logger.info("Configs loaded")
+
+    async def _init_exchange(self) -> None:
+        """Initialize exchange connections (crypto + forex)."""
+        markets = self.config.get("markets", {})
+
+        # Crypto exchange (CCXT)
+        crypto_config = markets.get("crypto", {})
+        if crypto_config.get("enabled", True):
+            from exchange.ccxt_exchange import CCXTExchange
+
+            exchange_id = crypto_config.get("default_exchange", "binance")
+            self.exchange = CCXTExchange(exchange_id=exchange_id)
+            connected = await self.exchange.connect()
+
+            if not connected:
+                logger.error("Failed to connect to crypto exchange")
+                self.exchange = None
+
+        # Forex exchange (Twelve Data REST API)
+        forex_config = markets.get("forex", {})
+        if forex_config.get("enabled", False):
+            try:
+                from exchange.twelvedata_exchange import TwelveDataExchange
+
+                self.forex_exchange = TwelveDataExchange(config=forex_config)
+                connected = await self.forex_exchange.connect()
+
+                if not connected:
+                    logger.error("Failed to connect to Twelve Data")
+                    self.forex_exchange = None
+                else:
+                    logger.info("Twelve Data forex exchange connected")
+            except ImportError:
+                logger.warning("aiohttp not installed — forex disabled")
+                self.forex_exchange = None
+            except Exception as e:
+                logger.error("Twelve Data init failed: %s", e)
+                self.forex_exchange = None
+
+    async def _init_telegram(self) -> None:
+        """Initialize the Telegram bot."""
+        tg_config = self.config.get("telegram", {})
+        token = tg_config.get("bot_token", "")
+        chat_id = tg_config.get("chat_id", 0)
+
+        if not token or not chat_id:
+            logger.warning("Telegram not configured (missing token/chat_id)")
+            return
+
+        self.approval_handler = ApprovalHandler(
+            order_manager=self.order_manager,
+            journal=self.journal,
+            timeout_minutes=tg_config.get("approval_timeout_minutes", 30),
+        )
+
+        self.telegram = TelegramBot(
+            token=token,
+            chat_id=chat_id,
+            approval_handler=self.approval_handler,
+            exchange=self.exchange,
+            journal=self.journal,
+            scanner=self,
+            config=self.config,
+        )
+
+        await self.telegram.start()
+
+    def _init_execution(self) -> None:
+        """Initialize execution components."""
+        self.journal = TradeJournal(db=self.db)
+
+        if self.exchange:
+            # Notifier that sends to Telegram
+            async def _notify(msg):
+                if self.telegram:
+                    await self.telegram.send_message(msg)
+
+            self.order_manager = OrderManager(
+                exchange=self.exchange,
+                journal=self.journal,
+                notifier=_notify,
+            )
+
+            self.position_manager = PositionManager(
+                exchange=self.exchange,
+                risk_config=self.risk_config,
+                journal=self.journal,
+                notifier=_notify,
+            )
+
+    def _get_pairs(self) -> list[tuple[str, str]]:
+        """Get list of (pair, market_type) tuples to scan."""
+        pairs: list[tuple[str, str]] = []
+
+        if self.exchange:
+            for p in self.pairs_config.get("crypto", []):
+                pairs.append((p, "crypto"))
+
+        if self.forex_exchange:
+            for p in self.pairs_config.get("forex", []):
+                pairs.append((p, "forex"))
+
+        # Fallback: if no exchange, still load crypto pairs
+        if not pairs:
+            for p in self.pairs_config.get("crypto", []):
+                pairs.append((p, "crypto"))
+
+        return pairs
+
+    def _get_exchange_for(self, market_type: str):
+        """Return the correct exchange for a market type."""
+        if market_type == "forex":
+            return self.forex_exchange
+        return self.exchange
+
+    async def scan_pair(
+        self,
+        pair: str,
+        tf_hierarchy: dict | None = None,
+        df_dict: dict | None = None,
+        force_entry: bool = False,
+        market_type: str | None = None,
+    ) -> Optional[Signal]:
+        """Scan a single pair for trading signals.
+
+        Args:
+            pair: Trading pair (e.g. "BTC/USDT")
+            tf_hierarchy: Optional {"htf": "4h", "mtf": "1h", "ltf": "15m"} override.
+                          If None, uses config defaults.
+            df_dict: Optional pre-fetched OHLCV data. If None, fetches from exchange.
+            force_entry: If True, bypass R:R filters (for /analyze display).
+            market_type: "crypto" or "forex". If None, auto-detect from exchange.
+
+        Returns:
+            Signal if found, None otherwise.
+        """
+        # Use correct exchange for market type (crypto → Bitget, forex → TwelveData)
+        pair_exchange = self._get_exchange_for(market_type) if market_type else self.exchange
+        if not pair_exchange:
+            logger.warning("No %s exchange connected for %s", market_type or "crypto", pair)
+            return None
+
+        # Determine TF hierarchy
+        if tf_hierarchy:
+            htf = tf_hierarchy["htf"]
+            mtf = tf_hierarchy["mtf"]
+            ltf = tf_hierarchy["ltf"]
+        else:
+            tf_config = self.config.get("timeframes", {})
+            htf = tf_config.get("htf", "4h")
+            mtf = tf_config.get("mtf", "1h")
+            ltf = tf_config.get("ltf", "15m")
+
+        # Fetch data if not provided
+        if df_dict is None:
+            try:
+                df_dict = {}
+                for tf in [htf, mtf, ltf]:
+                    df = await pair_exchange.get_ohlcv(pair, tf)
+                    df_dict[tf] = df
+            except Exception as e:
+                logger.error("Failed to fetch data for %s: %s", pair, e)
+                return None
+        else:
+            # Build df_dict from pre-fetched data for this hierarchy
+            df_dict = {
+                htf: df_dict.get(htf),
+                mtf: df_dict.get(mtf),
+                ltf: df_dict.get(ltf),
+            }
+            # Check all TFs are available
+            if any(v is None for v in df_dict.values()):
+                logger.debug("Missing TF data for %s hierarchy %s/%s/%s", pair, htf, mtf, ltf)
+                return None
+
+        # Get account state — use cached version from scan loop if available
+        account_state = getattr(self, "_cached_account_state", None)
+        if account_state is None:
+            try:
+                if self.exchange:
+                    balance = await self.exchange.get_balance()
+                    positions = await self.exchange.get_open_positions()
+                    daily_pnl = 0.0
+                    if self.journal:
+                        stats = await self.journal.get_daily_stats()
+                        daily_pnl = stats.get("total_pnl", 0)
+                        balance_total = balance.get("total", 1)
+                        daily_pnl = (daily_pnl / balance_total * 100) if balance_total > 0 else 0
+                    account_state = {
+                        "balance": balance.get("total", 0),
+                        "open_trades": len(positions),
+                        "daily_pnl_pct": daily_pnl,
+                        "drawdown_pct": 0.0,
+                    }
+            except Exception as e:
+                logger.debug("Account state fetch failed: %s", e)
+
+        # Override config timeframes
+        config = dict(self.config)
+        config["current_pair"] = pair
+        config["timeframes"] = {"htf": htf, "mtf": mtf, "ltf": ltf}
+        if market_type:
+            config["market_type"] = market_type
+        elif self.exchange:
+            config["market_type"] = getattr(self.exchange, "exchange_type", "crypto")
+        else:
+            config["market_type"] = "crypto"
+
+        # Fetch crypto-specific derivatives data for new strategies
+        if config.get("market_type") == "crypto" and self.exchange:
+            try:
+                config["funding_rate"] = await self.exchange.get_funding_rate(pair)
+            except Exception:
+                config["funding_rate"] = None
+            try:
+                config["funding_rate_history"] = await self.exchange.get_funding_rate_history(pair)
+            except Exception:
+                config["funding_rate_history"] = None
+            try:
+                config["oi_history"] = await self.exchange.get_open_interest_history(pair)
+            except Exception:
+                config["oi_history"] = None
+
+        # AI-First: try AI analysis first (optional role; can be disabled while keeping AI judge/veto)
+        ai_cfg = self.config.get("ai", {})
+        ai_first_enabled = ai_cfg.get("ai_first_enabled", True)
+        if ai_cfg.get("enabled", False) and ai_first_enabled:
+            try:
+                from core.signal_engine import run_core_analysis, Signal, _compute_limit_entry
+                from ai.llm_provider import get_provider
+                from ai.market_commentator import package_market_data, generate_ai_analysis
+                from core import fvg_detector, order_block, market_structure
+                from core.level_scorer import score_level
+                from datetime import datetime, timezone
+
+                # Run core analysis on each TF
+                for tf_key, tf_df in df_dict.items():
+                    run_core_analysis(tf_df)
+
+                ltf_df = df_dict[ltf]
+                mtf_df = df_dict[mtf]
+                htf_df = df_dict[htf]
+                current_price = float(ltf_df["close"].iloc[-1])
+
+                # Extract S/R levels (simplified version of analyze_pair's extraction)
+                supports_raw = []
+                resistances_raw = []
+                for search_tf, search_df in [(mtf, mtf_df), (ltf, ltf_df)]:
+                    try:
+                        obs = order_block.get_active_obs(search_df, lookback=150)
+                        for ob in obs[:3]:
+                            lv = {"price": ob["bottom"] if ob["direction"] == 1 else ob["top"], "label": f"OB ({search_tf})"}
+                            (supports_raw if ob["direction"] == 1 else resistances_raw).append(lv)
+                    except Exception:
+                        pass
+                    try:
+                        swings = market_structure.get_swing_levels(search_df, lookback=50)
+                        for sh in swings.get("swing_highs", [])[:3]:
+                            level = float(sh[1]) if isinstance(sh, (list, tuple)) else float(sh)
+                            if level > 0:
+                                resistances_raw.append({"price": level, "label": f"Swing ({search_tf})"})
+                        for sl_lv in swings.get("swing_lows", [])[:3]:
+                            level = float(sl_lv[1]) if isinstance(sl_lv, (list, tuple)) else float(sl_lv)
+                            if level > 0:
+                                supports_raw.append({"price": level, "label": f"Swing ({search_tf})"})
+                    except Exception:
+                        pass
+
+                # Re-classify by price
+                all_levels = supports_raw + resistances_raw
+                supports = [lv for lv in all_levels if lv["price"] < current_price]
+                resistances = [lv for lv in all_levels if lv["price"] >= current_price]
+
+                # Liquidity
+                sellside_liq = None
+                buyside_liq = None
+                if "liquidity_level" in mtf_df.columns and "liquidity_pool" in mtf_df.columns:
+                    liq_mask = mtf_df["liquidity_pool"] != 0
+                    if liq_mask.any():
+                        sell_rows = mtf_df.loc[liq_mask & (mtf_df["liquidity_pool"] == -1)]
+                        buy_rows = mtf_df.loc[liq_mask & (mtf_df["liquidity_pool"] == 1)]
+                        if len(sell_rows) > 0:
+                            sellside_liq = float(sell_rows["liquidity_level"].iloc[-1])
+                        if len(buy_rows) > 0:
+                            buyside_liq = float(buy_rows["liquidity_level"].iloc[-1])
+
+                # Kill zone
+                kz = ""
+                if "kill_zone" in ltf_df.columns:
+                    kz_val = ltf_df["kill_zone"].iloc[-1]
+                    if kz_val and str(kz_val) not in ("0", "nan", "None", ""):
+                        kz = str(kz_val)
+
+                # Momentum
+                try:
+                    pct = (float(ltf_df["close"].iloc[-1]) - float(ltf_df["close"].iloc[-6])) / float(ltf_df["close"].iloc[-6]) * 100
+                    momentum = "Guclu" if abs(pct) > 0.5 else "Zayif"
+                except Exception:
+                    momentum = "N/A"
+
+                llm = get_provider(ai_cfg)
+                market_data = package_market_data(
+                    pair=pair,
+                    df_dict=df_dict,
+                    config=config,
+                    supports=supports,
+                    resistances=resistances,
+                    sellside_liq=sellside_liq,
+                    buyside_liq=buyside_liq,
+                    kill_zone=kz,
+                    momentum=momentum,
+                )
+
+                ai_result = await generate_ai_analysis(llm, pair, market_data)
+
+                if ai_result and ai_result["confidence"] >= self.config.get("confidence_threshold", 75):
+                    # Apply hard filters on AI-first signals (same as rule-based)
+                    ai_entry = ai_result["entry_price"]
+                    ai_sl = ai_result["stop_loss"]
+                    ai_rr = ai_result["risk_reward"]
+
+                    # R:R filter
+                    min_rr = self.risk_config.get("min_rr", self.risk_config.get("min_risk_reward", 2.0)) if self.risk_config else 2.0
+                    if ai_rr < min_rr:
+                        logger.info(
+                            "[AI] %s: R:R %.2f < min %.1f — rejected",
+                            pair, ai_rr, min_rr,
+                        )
+                        return None
+
+                    # Minimum stop distance filter (slippage protection)
+                    stop_dist_pct = abs(ai_entry - ai_sl) / ai_entry * 100
+                    min_stop_pct = 0.1 if market_type == "forex" else 0.5
+                    if stop_dist_pct < min_stop_pct:
+                        logger.info(
+                            "[AI] %s: stop distance %.3f%% < min %.1f%% — rejected (slippage risk)",
+                            pair, stop_dist_pct, min_stop_pct,
+                        )
+                        return None
+
+                    signal = Signal(
+                        pair=pair,
+                        direction=ai_result["direction"],
+                        entry_price=ai_entry,
+                        stop_loss=ai_sl,
+                        take_profit=ai_result["take_profit"],
+                        risk_reward=ai_rr,
+                        confidence_score=ai_result["confidence"],
+                        confidence_breakdown={"ai_first": True},
+                        strategy_name=f"AI ({ai_result['strategy_type']})",
+                        trigger_reason=ai_result["trigger_reason"],
+                        timeframe=ltf,
+                        timestamp=datetime.now(timezone.utc),
+                        metadata={"ai_first": True, "risk_assessment": ai_result["risk_assessment"]},
+                        ai_analysis={
+                            "analysis": ai_result["analysis"],
+                            "risk_assessment": ai_result["risk_assessment"],
+                            "key_levels": ai_result["key_levels"],
+                            "red_flags": ai_result["red_flags"],
+                            "recommendation": ai_result["trigger_reason"],
+                        },
+                    )
+                    try:
+                        _compute_limit_entry(signal, df_dict)
+                    except Exception:
+                        pass
+                    return signal
+            except Exception as e:
+                logger.error("AI-first scan failed for %s: %s", pair, e)
+
+        # Fallback: strategy-based signal generation
+        signal = await generate_signal(
+            df_dict=df_dict,
+            strategy=self.strategy,
+            config=config,
+            risk_config=self.risk_config,
+            account_state=account_state,
+            force_entry=force_entry,
+            ai_config=self.config.get("ai"),
+        )
+
+        return signal
+
+    async def analyze_pair(
+        self,
+        pair: str,
+        timeframe: str | None = None,
+        trade_style: str | None = None,
+    ) -> dict:
+        """Analyze a pair — professional Algola-style output with chart.
+
+        Always returns detailed analysis regardless of whether a setup exists.
+        Used by /analyze Telegram command.
+
+        Args:
+            pair: Trading pair (e.g. "BTC/USDT")
+            timeframe: Optional selected TF (e.g. "15m", "1h", "4h").
+                       Determines HTF/MTF/LTF hierarchy via TF_HIERARCHIES.
+            trade_style: Optional "scalp" or "daily". Affects message display.
+
+        Returns:
+            dict with keys: analysis_text, signal, has_setup, chart_path, df_dict
+        """
+        empty = {"analysis_text": "", "signal": None, "has_setup": False, "chart_path": None, "df_dict": None}
+
+        if not self.exchange:
+            empty["analysis_text"] = "\u274c Exchange bagli degil."
+            return empty
+
+        # Determine TF hierarchy based on user selection or config
+        if timeframe and timeframe in TF_HIERARCHIES:
+            hierarchy = TF_HIERARCHIES[timeframe]
+            htf = hierarchy["htf"]
+            mtf = hierarchy["mtf"]
+            ltf = hierarchy["ltf"]
+        else:
+            tf_config = self.config.get("timeframes", {})
+            htf = tf_config.get("htf", "4h")
+            mtf = tf_config.get("mtf", "1h")
+            ltf = tf_config.get("ltf", "15m")
+
+        # Trade style info
+        style_config = TRADE_STYLE_CONFIG.get(trade_style or "daily", TRADE_STYLE_CONFIG["daily"])
+        style_label = style_config["label"]
+
+        # 1. Fetch multi-TF data (smart limits per TF)
+        try:
+            df_dict = {}
+            for tf in [htf, mtf, ltf]:
+                df = await self.exchange.get_ohlcv(pair, tf)
+                df_dict[tf] = df
+        except Exception as e:
+            empty["analysis_text"] = f"\u274c Veri cekilemedi: {e}"
+            return empty
+
+        # 2. Run core analysis on each TF
+        from core.signal_engine import run_core_analysis
+        from core import market_structure, fvg_detector, order_block, liquidity, session_tracker
+        from core.confidence_scorer import get_score_breakdown
+
+        swing_lengths = {"4h": 5, "1h": 3, "15m": 2, "1d": 7, "1w": 10}
+        for tf_name, df_tf in df_dict.items():
+            sl = swing_lengths.get(tf_name, 5)
+            try:
+                run_core_analysis(df_tf, sl)
+            except Exception as e:
+                logger.error("Core analysis failed for %s %s: %s", pair, tf_name, e)
+
+        # 3. Helper functions
+        def _trend_str(df):
+            if "trend" not in df.columns:
+                return "N/A"
+            t = int(df["trend"].iloc[-1])
+            return {1: "BULLISH", -1: "BEARISH", 0: "RANGING"}.get(t, "N/A")
+
+        def _trend_emoji(df):
+            if "trend" not in df.columns:
+                return "\u2753"
+            t = int(df["trend"].iloc[-1])
+            return {1: "\u2705", -1: "\u274c", 0: "\u26a0\ufe0f"}.get(t, "\u2753")
+
+        def _trend_int(df):
+            if "trend" not in df.columns:
+                return 0
+            return int(df["trend"].iloc[-1])
+
+        def _fmt_price(price):
+            """Smart price formatting — dynamic decimals for micro-cap coins."""
+            if price >= 10000:
+                return f"${price:,.0f}"
+            elif price >= 100:
+                return f"${price:,.1f}"
+            elif price >= 1:
+                return f"${price:,.2f}"
+            elif price >= 0.01:
+                return f"${price:,.4f}"
+            elif price > 0:
+                import math
+                sig = -int(math.floor(math.log10(price))) + 1
+                return f"${price:,.{sig}f}"
+            else:
+                return f"${price:,.6f}"
+
+        htf_df = df_dict.get(htf, list(df_dict.values())[0])
+        mtf_df = df_dict.get(mtf, list(df_dict.values())[1] if len(df_dict) > 1 else htf_df)
+        ltf_df = df_dict.get(ltf, list(df_dict.values())[-1])
+
+        current_price = float(ltf_df["close"].iloc[-1])
+        htf_trend_int = _trend_int(htf_df)
+        mtf_trend_int = _trend_int(mtf_df)
+        ltf_trend_int = _trend_int(ltf_df)
+
+        # 4. Collect supports & resistances
+        supports = []  # list of {"price": float, "label": str}
+        resistances = []
+
+        # From OBs
+        for search_tf, search_df in [(ltf, ltf_df), (mtf, mtf_df), (htf, htf_df)]:
+            try:
+                obs = order_block.get_active_obs(search_df, lookback=150)
+                for ob in obs[:3]:
+                    entry = {
+                        "price": float(ob["bottom"] if ob["direction"] == 1 else ob["top"]),
+                        "label": f"OB ({search_tf})" if ob["strength"] < 0.5 else f"OB \u26a1 ({search_tf})",
+                    }
+                    if ob["direction"] == 1:
+                        supports.append(entry)
+                    else:
+                        resistances.append(entry)
+            except Exception:
+                pass
+
+        # From FVGs
+        for search_tf, search_df in [(ltf, ltf_df), (mtf, mtf_df)]:
+            try:
+                fvgs = fvg_detector.get_active_fvgs(search_df, lookback=100)
+                for fvg in fvgs[:3]:
+                    mid = (fvg["bottom"] + fvg["top"]) / 2
+                    entry = {"price": float(mid), "label": f"FVG ({search_tf})"}
+                    if fvg["direction"] == 1:
+                        supports.append(entry)
+                    else:
+                        resistances.append(entry)
+            except Exception:
+                pass
+
+        # From swing highs/lows
+        try:
+            swing_data = market_structure.get_swing_levels(mtf_df, lookback=50)
+            for sh in swing_data.get("swing_highs", [])[:2]:
+                # get_swing_levels returns (index, price) tuples
+                if isinstance(sh, (list, tuple)):
+                    level = float(sh[1])
+                elif isinstance(sh, dict):
+                    level = float(sh.get("level", 0))
+                else:
+                    level = float(sh)
+                if level > 0:
+                    resistances.append({"price": level, "label": "Swing High"})
+            for sl_val in swing_data.get("swing_lows", [])[:2]:
+                if isinstance(sl_val, (list, tuple)):
+                    level = float(sl_val[1])
+                elif isinstance(sl_val, dict):
+                    level = float(sl_val.get("level", 0))
+                else:
+                    level = float(sl_val)
+                if level > 0:
+                    supports.append({"price": level, "label": "Swing Low"})
+        except Exception:
+            pass
+
+        # Re-classify by PRICE relative to current price (not smc direction)
+        # Fiyatın altı = Destek, Fiyatın üstü = Direnç
+        all_levels = supports + resistances
+        supports = []
+        resistances = []
+        for lv in all_levels:
+            if lv["price"] < current_price:
+                supports.append(lv)
+            else:
+                resistances.append(lv)
+
+        # Score levels (Algola-style 0-500)
+        from core.level_scorer import score_level
+        for lv in supports + resistances:
+            source = lv.get("label", "swing").lower()
+            if "ob" in source and htf in source:
+                src_type = "htf_ob"
+            elif "ob" in source and mtf in source:
+                src_type = "mtf_ob"
+            elif "ob" in source:
+                src_type = "ob"
+            elif "fvg" in source:
+                src_type = "fvg"
+            else:
+                src_type = "swing"
+            if htf in source:
+                score_df, tf_key = htf_df, htf
+            elif mtf in source:
+                score_df, tf_key = mtf_df, mtf
+            else:
+                score_df, tf_key = ltf_df, ltf
+            lv["score"] = score_level(score_df, lv["price"], src_type, tf_key)
+
+        # Deduplicate and sort by score (highest first)
+        supports = _dedupe_levels(
+            sorted(supports, key=lambda x: x.get("score", 0), reverse=True)
+        )[:2]
+        resistances = _dedupe_levels(
+            sorted(resistances, key=lambda x: x.get("score", 0), reverse=True)
+        )[:2]
+
+        # Liquidity
+        sellside_liq = None
+        buyside_liq = None
+        try:
+            if "liquidity_level" in mtf_df.columns and "liquidity_pool" in mtf_df.columns:
+                liq_mask = mtf_df["liquidity_pool"] != 0
+                if liq_mask.any():
+                    liq_rows = mtf_df.loc[liq_mask]
+                    sell_rows = liq_rows[liq_rows["liquidity_pool"] == -1]
+                    buy_rows = liq_rows[liq_rows["liquidity_pool"] == 1]
+                    if len(sell_rows) > 0:
+                        sellside_liq = float(sell_rows["liquidity_level"].iloc[-1])
+                    if len(buy_rows) > 0:
+                        buyside_liq = float(buy_rows["liquidity_level"].iloc[-1])
+        except Exception:
+            pass
+
+        # Kill zone / Session — ONLY for Forex markets
+        is_crypto = self.exchange and getattr(self.exchange, "exchange_type", "crypto") == "crypto"
+        kz_text = ""
+        in_kz = False
+        kz_name_raw = ""
+        if not is_crypto:
+            try:
+                if "kill_zone" in ltf_df.columns:
+                    last_kz = ltf_df["kill_zone"].iloc[-1]
+                    if last_kz and str(last_kz) not in ("", "0", "nan", "None"):
+                        kz_map = {"asian": "Asian KZ", "london": "London KZ", "new_york": "NY KZ", "london_close": "LDN Close"}
+                        kz_text = kz_map.get(str(last_kz), str(last_kz))
+                        in_kz = True
+                        kz_name_raw = str(last_kz)
+                if "in_kill_zone" in ltf_df.columns:
+                    in_kz = bool(ltf_df["in_kill_zone"].iloc[-1])
+            except Exception:
+                pass
+
+        # Momentum (simple: based on last 5 candles direction)
+        try:
+            last5 = ltf_df["close"].iloc[-5:]
+            pct_change = (last5.iloc[-1] - last5.iloc[0]) / last5.iloc[0] * 100
+            if abs(pct_change) > 0.5:
+                momentum = "Guclu" if pct_change > 0 else "Guclu (Dusus)"
+            else:
+                momentum = "Zayif"
+        except Exception:
+            momentum = "N/A"
+
+        # 5. AI-First Analysis (/analyze view) — optional role
+        analyze_config = dict(self.config)
+        analyze_config["timeframes"] = {"htf": htf, "mtf": mtf, "ltf": ltf}
+        if self.exchange:
+            analyze_config["market_type"] = getattr(self.exchange, "exchange_type", "crypto")
+        else:
+            analyze_config["market_type"] = "crypto"
+
+        signal = None
+        has_setup = False
+        score = 0
+        ai_commentary = ""
+        ai_score_display = ""
+
+        try:
+            ai_cfg = self.config.get("ai", {})
+            if ai_cfg.get("enabled", False) and ai_cfg.get("ai_first_enabled", True):
+                from ai.llm_provider import get_provider
+                from ai.market_commentator import package_market_data, generate_ai_analysis
+
+                llm = get_provider(ai_cfg)
+                market_data = package_market_data(
+                    pair=pair,
+                    df_dict=df_dict,
+                    config=analyze_config,
+                    supports=supports,
+                    resistances=resistances,
+                    sellside_liq=sellside_liq,
+                    buyside_liq=buyside_liq,
+                    kill_zone=kz_name_raw,
+                    momentum=momentum,
+                )
+
+                ai_result = await generate_ai_analysis(llm, pair, market_data, mode="analyze")
+
+                if ai_result:
+                    from core.signal_engine import Signal, _compute_limit_entry
+                    from datetime import datetime, timezone
+
+                    signal = Signal(
+                        pair=pair,
+                        direction=ai_result["direction"],
+                        entry_price=ai_result["entry_price"],
+                        stop_loss=ai_result["stop_loss"],
+                        take_profit=ai_result["take_profit"],
+                        risk_reward=ai_result["risk_reward"],
+                        confidence_score=ai_result["confidence"],
+                        confidence_breakdown={"ai_first": True},
+                        strategy_name=f"AI ({ai_result['strategy_type']})",
+                        trigger_reason=ai_result["trigger_reason"],
+                        timeframe=ltf,
+                        timestamp=datetime.now(timezone.utc),
+                        metadata={
+                            "ai_first": True,
+                            "risk_assessment": ai_result["risk_assessment"],
+                        },
+                        ai_analysis={
+                            "analysis": ai_result["analysis"],
+                            "risk_assessment": ai_result["risk_assessment"],
+                            "key_levels": ai_result["key_levels"],
+                            "red_flags": ai_result["red_flags"],
+                            "recommendation": ai_result["trigger_reason"],
+                        },
+                    )
+
+                    # Compute limit entry alternative
+                    try:
+                        _compute_limit_entry(signal, df_dict)
+                    except Exception:
+                        pass
+
+                    # Analyze fallback: if no structural level found, suggest
+                    # a limit entry at midpoint between entry and SL
+                    if not signal.limit_entry_price:
+                        risk = abs(signal.entry_price - signal.stop_loss)
+                        if signal.direction == "short":
+                            fallback = round(signal.entry_price + risk * 0.5, 8)
+                        else:
+                            fallback = round(signal.entry_price - risk * 0.5, 8)
+                        signal.limit_entry_price = fallback
+                        signal.limit_stop_loss = signal.stop_loss
+                        signal.limit_take_profit = signal.take_profit[:]
+                        signal.limit_reason = "Giriş-SL ortası (yapısal seviye bulunamadı)"
+
+                    has_setup = True
+                    score = ai_result["confidence"]
+                    ai_commentary = ai_result["analysis"]
+
+                    # Red flags
+                    red_flags = ai_result.get("red_flags", [])
+                    if red_flags:
+                        flags_text = ", ".join(str(f) for f in red_flags[:3])
+                        ai_score_display = f"\n  \u26a0\ufe0f {flags_text}"
+        except Exception as e:
+            logger.error("AI-first analysis failed for %s: %s", pair, e)
+
+        # Fallback: run strategies if AI failed or disabled
+        if not has_setup:
+            try:
+                signal = await self.scan_pair(
+                    pair,
+                    tf_hierarchy={"htf": htf, "mtf": mtf, "ltf": ltf},
+                    df_dict=df_dict,
+                    force_entry=True,
+                )
+                has_setup = signal is not None
+                if has_setup:
+                    score = signal.confidence_score
+                    if signal.ai_analysis:
+                        ai_commentary = signal.ai_analysis.get("analysis", "")
+                else:
+                    sweep_occurred = (mtf_df["sweep"] != 0).any() if "sweep" in mtf_df.columns else False
+                    score_data = {
+                        "base_score": 50,
+                        "in_kill_zone": in_kz,
+                        "kill_zone_name": kz_name_raw if kz_name_raw not in ("", "0", "nan", "None") else "",
+                        "market_type": "forex" if not is_crypto else "crypto",
+                        "htf_trend": htf_trend_int,
+                        "mtf_trend": mtf_trend_int,
+                        "ltf_trend": ltf_trend_int,
+                        "signal_direction": htf_trend_int if htf_trend_int != 0 else 1,
+                        "recent_sweep": sweep_occurred,
+                    }
+                    breakdown = get_score_breakdown(score_data)
+                    score = breakdown.total
+            except Exception as e:
+                logger.error("Fallback strategy scan failed for %s: %s", pair, e)
+
+        # Score emoji
+        if score >= 85:
+            score_emoji = "\u2705"
+        elif score >= 75:
+            score_emoji = "\u2705"
+        elif score >= 50:
+            score_emoji = "\u26a0\ufe0f"
+        else:
+            score_emoji = "\u274c"
+
+        # 6. Build chart
+        from notifications.chart_generator import extract_analysis_data, generate_chart
+        chart_analysis = extract_analysis_data(pair, df_dict, analyze_config, signal)
+        chart_analysis["score"] = score
+        chart_path = generate_chart(pair, ltf_df, chart_analysis, signal=signal)
+
+        # 10. Build message — Algola-style professional format
+        pair_clean = pair.replace("/", "")
+        tf_display = TF_DISPLAY_NAMES.get(ltf, ltf.upper())
+        style_icon = "\u26a1" if trade_style == "scalp" else "\U0001f4ca"
+        if trade_style and kz_text:
+            style_line = f"{style_icon} {style_label} Modu | {kz_text}"
+        elif trade_style:
+            style_line = f"{style_icon} {style_label} Modu"
+        elif kz_text:
+            style_line = kz_text
+        else:
+            style_line = ""
+
+        # Format supports/resistances with scores
+        def _fmt_sr(levels):
+            if not levels:
+                return "  - N/A"
+            lines_sr = []
+            for lv in levels:
+                score_txt = f" (Skor: {lv.get('score', 0)})" if lv.get("score", 0) > 0 else ""
+                lines_sr.append(f"  • {_fmt_price(lv['price'])}{score_txt}")
+            return "\n".join(lines_sr)
+
+        sup_block = _fmt_sr(supports)
+        res_block = _fmt_sr(resistances)
+
+        # ── Helper ──
+        def _rr(entry, sl, tp):
+            risk = abs(entry - sl)
+            return abs(tp - entry) / risk if risk > 0 else 0
+
+        if has_setup:
+            # ── SETUP VAR — Algola tarzı iki giriş formatı ──
+            dir_emoji = "\U0001f7e2" if signal.direction == "long" else "\U0001f534"
+            dir_text = "LONG (Alış)" if signal.direction == "long" else "SHORT (Satış)"
+
+            # Confidence warning
+            conf_emoji = "\u2705" if score >= 80 else "\u26a0\ufe0f"
+            conf_label = "" if score >= 80 else "\n\u26a0\ufe0f\u26a0\ufe0f DİKKATLİ OLUN"
+
+            # Risk for R value calculation
+            entry_risk = abs(signal.entry_price - signal.stop_loss)
+
+            # Main (market) entry TPs with R values
+            market_rr = _rr(signal.entry_price, signal.stop_loss, signal.take_profit[0]) if signal.take_profit else 0
+            market_tp_lines = []
+            for i, tp in enumerate(signal.take_profit[:2], 1):
+                tp_r = abs(tp - signal.entry_price) / entry_risk if entry_risk > 0 else 0
+                market_tp_lines.append(f"  \u2022 Hedef {i}: {_fmt_price(tp)} ({tp_r:.2f}R)")
+            market_tp_text = "\n".join(market_tp_lines)
+
+            # Limit entry section
+            limit_block = ""
+            market_emoji = conf_emoji
+            if signal.limit_entry_price and signal.limit_entry_price != signal.entry_price:
+                l_sl = signal.limit_stop_loss or signal.stop_loss
+                l_tps = signal.limit_take_profit or signal.take_profit
+                limit_rr = _rr(signal.limit_entry_price, l_sl, l_tps[0]) if l_tps else 0
+                limit_risk = abs(signal.limit_entry_price - l_sl)
+
+                # Better R:R gets check, worse gets warning
+                if limit_rr > market_rr:
+                    market_emoji = "\u26a0\ufe0f"
+                    limit_emoji = "\u2705"
+                else:
+                    market_emoji = "\u2705"
+                    limit_emoji = "\u26a0\ufe0f"
+
+                limit_tp_lines = []
+                for i, tp in enumerate(l_tps[:2], 1):
+                    tp_r = abs(tp - signal.limit_entry_price) / limit_risk if limit_risk > 0 else 0
+                    limit_tp_lines.append(f"  \u2022 Hedef {i}: {_fmt_price(tp)} ({tp_r:.2f}R)")
+                limit_tp_text = "\n".join(limit_tp_lines)
+
+                reason_line = ""
+                if signal.limit_reason:
+                    reason_line = f"\U0001f4cd <i>Bu seviye neden önemli: {signal.limit_reason}</i>\n"
+
+                limit_block = (
+                    f"\n\U0001f3af <b>Daha iyi fiyat beklemek istersen (Limit Emir):</b> {limit_emoji}\n"
+                    f"  \u2022 Limit Giriş: {_fmt_price(signal.limit_entry_price)}\n"
+                    f"  \u2022 Zarar Durdur: {_fmt_price(l_sl)}\n"
+                    f"{limit_tp_text}\n"
+                    f"{reason_line}"
+                )
+
+            # AI commentary — clean
+            ai_text = ""
+            if ai_commentary:
+                text = ai_commentary[:300]
+                if len(ai_commentary) > 300:
+                    text += "..."
+                ai_text = f"\n\U0001f4ac <i>{text}</i>\n"
+
+            lines = [
+                f"{dir_emoji} Yön: <b>{dir_text}</b>",
+                f"\u23f0 {tf_display} grafik",
+                f"{conf_label}",
+                f"Güven Skoru: <b>{score}/100</b>",
+                f"",
+                f"\U0001f3af <b>Şimdi girmek istersen (Market Emir):</b> {market_emoji}",
+                f"  \u2022 Giriş: {_fmt_price(signal.entry_price)}",
+                f"  \u2022 Zarar Durdur: {_fmt_price(signal.stop_loss)}",
+                f"{market_tp_text}",
+                f"{limit_block}",
+                f"{ai_text}",
+                f"\u26a0\ufe0f <i>İşlem kararlarınızı kendi sorumluluğunuzda verin.</i>",
+            ]
+        else:
+            # ── SETUP YOK ──
+            trends = [htf_trend_int, mtf_trend_int, ltf_trend_int]
+            long_count = sum(1 for t in trends if t == 1)
+            short_count = sum(1 for t in trends if t == -1)
+            if long_count >= 2:
+                rec_dir = "LONG (Alış)"
+                rec_emoji = "\U0001f7e2"
+            elif short_count >= 2:
+                rec_dir = "SHORT (Satış)"
+                rec_emoji = "\U0001f534"
+            else:
+                rec_dir = "BEKLE"
+                rec_emoji = "\u23f3"
+
+            lines = [
+                f"{rec_emoji} <b>{pair_clean} {rec_dir}</b>",
+                f"\u23f0 {tf_display} grafik",
+                f"Fiyat: {_fmt_price(current_price)}",
+                f"",
+                f"\U0001f7e2 <b>Destek:</b>",
+                f"{sup_block}",
+                f"",
+                f"\U0001f534 <b>Direnç:</b>",
+                f"{res_block}",
+                f"",
+                f"Eğilim: {_trend_str(htf_df)} | Momentum: {momentum}",
+                f"",
+                f"\u26a0\ufe0f <i>Uygun pozisyon bulunamadı.</i>",
+            ]
+
+        lines = [l for l in lines if l is not None]
+        analysis_text = "\n".join(lines)
+
+        return {
+            "analysis_text": analysis_text,
+            "signal": signal,
+            "has_setup": has_setup,
+            "chart_path": chart_path,
+            "df_dict": df_dict,
+        }
+
+    async def _scan_pairs_batch(
+        self,
+        pairs: list[tuple[str, str]],
+        hierarchies: list[tuple[int, dict]],
+        scan_tfs: list[str],
+        now: float,
+    ) -> int:
+        """Scan a batch of pairs with given hierarchies. Returns signal count."""
+        if pairs:
+            mtype = pairs[0][1]
+            pair_names = [p for p, _ in pairs]
+            logger.info("Scanning %d %s pairs: %s", len(pairs), mtype, pair_names)
+
+        signals_found = 0
+
+        for pair, market_type in pairs:
+            if not self._running:
+                break
+
+            pair_exchange = self._get_exchange_for(market_type)
+            if pair_exchange is None:
+                continue
+
+            # Fetch all unique TFs once per pair
+            all_data = {}
+            try:
+                for tf in scan_tfs:
+                    all_data[tf] = await pair_exchange.get_ohlcv(pair, tf)
+            except Exception as e:
+                logger.error("Failed to fetch multi-TF data for %s: %s", pair, e)
+                continue
+
+            # Try only the active (due) hierarchies, stop at first signal
+            for idx, hierarchy in hierarchies:
+                if not self._running:
+                    break
+
+                try:
+                    signal = await self.scan_pair(
+                        pair,
+                        tf_hierarchy=hierarchy,
+                        df_dict=all_data,
+                        market_type=market_type,
+                    )
+                except Exception as e:
+                    logger.error(
+                        "Scan failed for %s (%s/%s/%s): %s",
+                        pair, hierarchy["htf"], hierarchy["mtf"], hierarchy["ltf"], e,
+                    )
+                    continue
+
+                if signal is not None:
+                    # Per-pair signal cooldown
+                    last_sent = self._signal_cooldowns.get(signal.pair, 0)
+                    if now - last_sent < SIGNAL_PAIR_COOLDOWN:
+                        remaining = int(SIGNAL_PAIR_COOLDOWN - (now - last_sent))
+                        logger.info(
+                            "Signal cooldown: %s skipped (%ds remaining)",
+                            signal.pair, remaining,
+                        )
+                        break
+
+                    # Duplicate check
+                    last_sig = self._last_signal_levels.get(signal.pair)
+                    if last_sig and (now - last_sig["time"]) < DUPLICATE_MEMORY_HOURS * 3600:
+                        same_direction = last_sig.get("direction") == signal.direction
+
+                        # Direction cooldown: same pair + same direction → 4h minimum
+                        if same_direction:
+                            hours_since = (now - last_sig["time"]) / 3600
+                            if hours_since < 4:
+                                logger.info(
+                                    "Direction cooldown: %s %s skipped (%.1fh < 4h)",
+                                    signal.pair, signal.direction, hours_since,
+                                )
+                                break
+
+                        same_strategy = last_sig.get("strategy") == signal.strategy_name
+                        if same_strategy and same_direction:
+                            old_risk = abs(last_sig["entry"] - last_sig["sl"])
+                            sl_shift = abs(signal.stop_loss - last_sig["sl"])
+                            if old_risk == 0 or sl_shift < old_risk * 3:
+                                hours_ago = (now - last_sig["time"]) / 3600
+                                logger.info(
+                                    "Duplicate signal skipped: %s %s %s (same setup as %.1fh ago, SL shift=%.4f < 3x risk=%.4f)",
+                                    signal.pair, signal.strategy_name, signal.direction,
+                                    hours_ago, sl_shift, old_risk * 3,
+                                )
+                                break
+
+                    signal.metadata["scan_hierarchy"] = hierarchy["ltf"]
+                    signal.metadata["scan_htf"] = hierarchy["htf"]
+                    signal.metadata["scan_mtf"] = hierarchy["mtf"]
+                    signal.metadata["scan_ltf"] = hierarchy["ltf"]
+
+                    signals_found += 1
+                    logger.info(
+                        "SIGNAL FOUND: %s %s %s conf=%d strategy=%s tf=%s/%s/%s",
+                        signal.pair, signal.direction, signal.entry_price,
+                        signal.confidence_score, signal.strategy_name,
+                        hierarchy["htf"], hierarchy["mtf"], hierarchy["ltf"],
+                    )
+
+                    await self._handle_signal(signal)
+                    self._signal_cooldowns[signal.pair] = now
+                    self._last_signal_levels[signal.pair] = {
+                        "strategy": signal.strategy_name,
+                        "direction": signal.direction,
+                        "entry": signal.entry_price,
+                        "sl": signal.stop_loss,
+                        "time": now,
+                    }
+                    break
+
+        return signals_found
+
+    async def _scan_loop(self) -> None:
+        """Main scanning loop — scans crypto and forex with separate TF hierarchies.
+
+        Crypto: 15m/1h/4h hierarchies (SCAN_HIERARCHIES)
+        Forex:  5m/15m/1h hierarchy (FOREX_SCAN_HIERARCHIES), separate interval
+        """
+        import time
+
+        interval = self.config.get("scan_interval", 60)
+        forex_scan_interval = self.config.get("forex_scan_interval", 900)
+
+        # Track last scan time per hierarchy index
+        _hierarchy_last_scan: dict[int, float] = {}
+        _forex_hierarchy_last_scan: dict[int, float] = {}
+        _last_forex_scan: float = 0.0
+
+        while self._running:
+            pairs = self._get_pairs()
+            crypto_pairs = [(p, t) for p, t in pairs if t == "crypto"]
+            forex_pairs = [(p, t) for p, t in pairs if t == "forex"]
+
+            if self._scan_count == 0:
+                crypto_count = len(crypto_pairs)
+                forex_count = len(forex_pairs)
+                logger.info(
+                    "Scanner started | %d pairs (%d crypto, %d forex) | "
+                    "Crypto: %d hierarchies | Forex: %s (interval=%ds)",
+                    len(pairs), crypto_count, forex_count,
+                    len(SCAN_HIERARCHIES),
+                    "1h/15m/5m" if forex_count > 0 else "disabled",
+                    forex_scan_interval if forex_count > 0 else 0,
+                )
+
+            self._scan_count += 1
+            now = time.time()
+
+            # ── Determine active crypto hierarchies ──
+            crypto_active = []
+            for idx, hierarchy in enumerate(SCAN_HIERARCHIES):
+                cooldown = hierarchy.get("cooldown", 900)
+                last = _hierarchy_last_scan.get(idx, 0)
+                if now - last >= cooldown:
+                    crypto_active.append((idx, hierarchy))
+
+            # ── Determine active forex hierarchies ──
+            forex_active = []
+            forex_due = now - _last_forex_scan >= forex_scan_interval
+            if forex_due and forex_pairs:
+                for idx, hierarchy in enumerate(FOREX_SCAN_HIERARCHIES):
+                    cooldown = hierarchy.get("cooldown", 300)
+                    last = _forex_hierarchy_last_scan.get(idx, 0)
+                    if now - last >= cooldown:
+                        forex_active.append((idx, hierarchy))
+
+            if not crypto_active and not forex_active:
+                await asyncio.sleep(interval)
+                continue
+
+            # Log what's being scanned
+            labels = []
+            if crypto_active:
+                labels.append(f"crypto({len(crypto_pairs)}p)")
+            if forex_active:
+                labels.append(f"forex({len(forex_pairs)}p)")
+            logger.info("Scan cycle #%d — %s", self._scan_count, " + ".join(labels))
+
+            signals_found = 0
+
+            # Pre-fetch account state once per scan cycle
+            self._cached_account_state = None
+            try:
+                if self.exchange:
+                    balance = await self.exchange.get_balance()
+                    positions = await self.exchange.get_open_positions()
+                    daily_pnl = 0.0
+                    if self.journal:
+                        stats = await self.journal.get_daily_stats()
+                        daily_pnl = stats.get("total_pnl", 0)
+                        balance_total = balance.get("total", 1)
+                        daily_pnl = (daily_pnl / balance_total * 100) if balance_total > 0 else 0
+                    self._cached_account_state = {
+                        "balance": balance.get("total", 0),
+                        "open_trades": len(positions),
+                        "daily_pnl_pct": daily_pnl,
+                        "drawdown_pct": 0.0,
+                    }
+            except Exception as e:
+                logger.debug("Account state pre-fetch failed: %s", e)
+
+            # ── Scan crypto pairs ──
+            if crypto_active and crypto_pairs:
+                signals_found += await self._scan_pairs_batch(
+                    crypto_pairs, crypto_active, ALL_SCAN_TFS, now,
+                )
+                for idx, _ in crypto_active:
+                    _hierarchy_last_scan[idx] = now
+
+            # ── Scan forex pairs ──
+            if forex_active and forex_pairs:
+                signals_found += await self._scan_pairs_batch(
+                    forex_pairs, forex_active, FOREX_ALL_SCAN_TFS, now,
+                )
+                for idx, _ in forex_active:
+                    _forex_hierarchy_last_scan[idx] = now
+                _last_forex_scan = now
+
+            logger.info("Scan cycle #%d complete — %d signals", self._scan_count, signals_found)
+
+            await asyncio.sleep(interval)
+
+    async def _signal_outcome_loop(self) -> None:
+        """Periodically check active signals for TP/SL outcomes."""
+        while self._running:
+            if self.signal_tracker:
+                try:
+                    await self.signal_tracker.check_outcomes()
+                except Exception as e:
+                    logger.error("Signal outcome check error: %s", e)
+            await asyncio.sleep(15)
+
+    async def _handle_signal(self, signal: Signal) -> None:
+        """Handle a generated signal based on operating mode."""
+        # Record for dashboard tracking
+        if self.signal_tracker:
+            try:
+                await self.signal_tracker.record_signal(signal)
+            except Exception as e:
+                logger.error("Signal tracking failed: %s", e)
+
+        auto_config = self.config.get("auto_trade", {})
+        auto_enabled = auto_config.get("enabled", False)
+        auto_min_conf = auto_config.get("min_confidence", 85)
+        auto_max_lev = auto_config.get("max_leverage", 3)
+        auto_max_amt = auto_config.get("max_amount_pct", 10)
+        auto_pairs = auto_config.get("allowed_pairs", [])
+
+        # Auto-trade mode: high confidence signals execute automatically
+        if (
+            auto_enabled
+            and signal.confidence_score >= auto_min_conf
+            and (not auto_pairs or signal.pair in auto_pairs)
+        ):
+            logger.info(
+                "Auto-executing signal: %s %s (conf=%d >= %d)",
+                signal.pair, signal.direction, signal.confidence_score, auto_min_conf,
+            )
+
+            if self.order_manager:
+                try:
+                    # Get balance for sizing
+                    balance = await self.exchange.get_balance()
+                    amount_usdt = balance.get("free", 0) * (auto_max_amt / 100)
+
+                    result = await self.order_manager.execute_signal(
+                        signal=signal,
+                        leverage=auto_max_lev,
+                        amount_usdt=amount_usdt,
+                    )
+
+                    if self.telegram and result:
+                        await self.telegram.send_message(
+                            f"\U0001f916 <b>Oto-Trade İşlemi</b>\n\n"
+                            f"Pair: {signal.pair}\n"
+                            f"Yon: {signal.direction.upper()}\n"
+                            f"Güven: {signal.confidence_score}/100\n"
+                            f"Leverage: {auto_max_lev}x\n"
+                            f"Order: {result.order_id if result else 'FAIL'}"
+                        )
+                except Exception as e:
+                    logger.error("Auto-trade failed for %s: %s", signal.pair, e)
+
+            return
+
+        # Normal mode: send signal for approval via Telegram
+        if self.telegram:
+            await self.telegram.send_signal(signal)
+        else:
+            logger.info(
+                "Signal (no Telegram): %s %s @ %.4f | conf=%d",
+                signal.pair, signal.direction, signal.entry_price, signal.confidence_score,
+            )
+
+    async def _position_monitor_loop(self) -> None:
+        """Monitor open positions for trailing stop, exit conditions."""
+        while self._running:
+            if self.position_manager:
+                try:
+                    await self.position_manager.check_positions()
+                except Exception as e:
+                    logger.error("Position monitor error: %s", e)
+
+            # Also check strategy exit conditions
+            if self.exchange and self.strategy and self.journal:
+                for trade in await self.journal.get_open_trades():
+                    try:
+                        await self._check_strategy_exit(trade)
+                    except Exception as e:
+                        logger.debug("Strategy exit check error: %s", e)
+
+            await asyncio.sleep(30)
+
+    async def _check_strategy_exit(self, trade: dict) -> None:
+        """Check strategy exit conditions for an open trade.
+
+        Loads the correct strategy that opened the trade (from metadata),
+        runs a fresh analyze(), and passes the result to get_exit().
+        Falls back to self.strategy if the original strategy can't be loaded.
+        """
+        pair = trade.get("pair", "")
+        if not pair:
+            return
+
+        # Determine which TF hierarchy was used when the signal was generated
+        trade_meta = trade.get("metadata", {})
+        scan_htf = trade_meta.get("scan_htf")
+        scan_mtf = trade_meta.get("scan_mtf")
+        scan_ltf = trade_meta.get("scan_ltf")
+
+        tf_config = self.config.get("timeframes", {})
+        htf = scan_htf or tf_config.get("htf", "4h")
+        mtf = scan_mtf or tf_config.get("mtf", "1h")
+        ltf = scan_ltf or tf_config.get("ltf", "15m")
+
+        try:
+            df_dict = {}
+            for tf in [htf, mtf, ltf]:
+                df = await self.exchange.get_ohlcv(pair, tf, limit=100)
+                df_dict[tf] = df
+        except Exception:
+            return
+
+        from core.signal_engine import run_core_analysis
+        for tf_name, df in df_dict.items():
+            try:
+                run_core_analysis(df)
+            except Exception:
+                return
+
+        # Load the strategy that originally opened this trade
+        strategy_name = trade_meta.get("strategy") or trade.get("strategy_name", "")
+        exit_strategy = self.strategy  # fallback
+        if strategy_name:
+            try:
+                exit_strategy = load_strategy(strategy_name)
+            except (ImportError, Exception) as e:
+                logger.debug(
+                    "Could not load strategy '%s' for exit check on %s, using fallback: %s",
+                    strategy_name, pair, e,
+                )
+
+        position = {
+            "direction": trade.get("direction", "long"),
+            "entry_price": trade.get("fill_price", trade.get("entry_price", 0)),
+        }
+
+        # Run fresh analyze() so get_exit() receives proper analysis data
+        config_for_exit = dict(self.config)
+        config_for_exit["current_pair"] = pair
+        config_for_exit["timeframes"] = {"htf": htf, "mtf": mtf, "ltf": ltf}
+
+        analysis = None
+        try:
+            analysis = exit_strategy.analyze(df_dict, config_for_exit)
+        except Exception as e:
+            logger.debug("Exit analyze() failed for %s (%s): %s", pair, strategy_name, e)
+
+        exit_result = exit_strategy.get_exit(df_dict, position, analysis or {})
+
+        if exit_result and exit_result.get("action") == "close":
+            reason = exit_result.get("reason", "Strategy exit")
+            logger.info("Strategy exit signal for %s (%s): %s", pair, exit_strategy.name, reason)
+
+            if self.position_manager:
+                await self.position_manager.close_position(pair, 100.0, reason)
+
+    async def _connection_monitor_loop(self) -> None:
+        """Monitor exchange and Telegram connections."""
+        while self._running:
+            # Check exchange health
+            if self.exchange:
+                try:
+                    healthy = await self.exchange.health_check()
+                    if not healthy:
+                        logger.warning("Exchange connection unhealthy, reconnecting...")
+                        await self.exchange.connect()
+                except Exception as e:
+                    logger.error("Exchange health check failed: %s", e)
+
+            await asyncio.sleep(60)
+
+    async def _approval_cleanup_loop(self) -> None:
+        """Clean up expired pending signals."""
+        while self._running:
+            if self.approval_handler:
+                expired = self.approval_handler.cleanup_expired()
+                if expired:
+                    logger.info("Expired %d pending signals: %s", len(expired), ", ".join(expired))
+
+            await asyncio.sleep(15)  # Check every 15s instead of 60s
+
+    async def _init_pair_fetcher(self) -> None:
+        """Initialize pair fetcher and do initial fetch if auto_fetch enabled."""
+        pair_filter = self.config.get("pair_filter", {})
+
+        if not pair_filter.get("auto_fetch", False):
+            logger.info("Pair auto-fetch disabled")
+            return
+
+        if not self.exchange:
+            logger.warning("Cannot auto-fetch pairs: no exchange connected")
+            return
+
+        self.pair_fetcher = PairFetcher(
+            exchange=self.exchange,
+            config=self.config,
+            pairs_path=self.pairs_path,
+        )
+
+        # Initial fetch
+        try:
+            pairs = await self.pair_fetcher.fetch_and_update()
+            if pairs:
+                # Reload pairs config
+                self.pairs_config = load_json_config(self.pairs_path)
+                logger.info("Auto-fetched %d pairs from exchange", len(pairs))
+
+                # Log only — no Telegram spam for pair updates
+        except Exception as e:
+            logger.error("Initial pair fetch failed: %s", e)
+
+    async def _pair_fetch_loop(self) -> None:
+        """Periodic pair refresh loop (every 6 hours)."""
+        if not self.pair_fetcher:
+            return
+
+        while self._running:
+            await asyncio.sleep(6 * 3600)  # 6 hours
+
+            if not self._running:
+                break
+
+            try:
+                pairs = await self.pair_fetcher.fetch_and_update()
+                if pairs:
+                    self.pairs_config = load_json_config(self.pairs_path)
+                    logger.info("Pair refresh: %d pairs updated", len(pairs))
+
+                    # Log only — no Telegram spam for pair refresh
+            except Exception as e:
+                logger.error("Pair refresh failed: %s", e)
+
+    async def _daily_summary_loop(self) -> None:
+        """Send a daily market overview at 09:00 UTC+3 (Istanbul)."""
+        from datetime import datetime, timedelta, timezone
+
+        tz_istanbul = timezone(timedelta(hours=3))
+
+        while self._running:
+            now = datetime.now(tz_istanbul)
+            # Calculate next 09:00
+            target = now.replace(hour=9, minute=0, second=0, microsecond=0)
+            if now >= target:
+                target += timedelta(days=1)
+
+            wait_seconds = (target - now).total_seconds()
+            logger.info("Daily summary scheduled at 09:00 Istanbul (in %.0f min)", wait_seconds / 60)
+
+            # Sleep until target time (check every 60s so we can stop)
+            while wait_seconds > 0 and self._running:
+                sleep_chunk = min(wait_seconds, 60)
+                await asyncio.sleep(sleep_chunk)
+                wait_seconds -= sleep_chunk
+
+            if not self._running:
+                break
+
+            # Generate and send market overview
+            try:
+                await self._generate_daily_market_summary()
+            except Exception as e:
+                logger.error("Daily market summary failed: %s", e)
+
+    async def _generate_daily_market_summary(self) -> None:
+        """Fetch ticker data for all pairs and generate AI market overview."""
+        if not self.exchange or not self.telegram:
+            return
+
+        pairs = self._get_pairs()
+        if not pairs:
+            return
+
+        # Fetch tickers for top pairs (BTC first, then rest)
+        tickers = []
+        for pair, mtype in pairs[:30]:  # Limit to 30 to avoid rate limits
+            try:
+                ex = self._get_exchange_for(mtype)
+                if ex is None:
+                    continue
+                ticker = await ex.get_ticker(pair)
+                # Calculate 24h change %
+                if ticker.high > 0 and ticker.low > 0 and ticker.last > 0:
+                    # Approximate: use (last - low) / ((high+low)/2) as rough change
+                    # Better: ccxt ticker often has 'percentage' but our Ticker doesn't store it
+                    # Use a simple heuristic: fetch from exchange raw if possible
+                    mid = (ticker.high + ticker.low) / 2
+                    change_pct = ((ticker.last - mid) / mid * 100) if mid > 0 else 0
+                else:
+                    change_pct = 0
+
+                tickers.append({
+                    "symbol": pair,
+                    "last": ticker.last,
+                    "high": ticker.high,
+                    "low": ticker.low,
+                    "volume_usdt": ticker.volume * ticker.last,  # baseVolume * price
+                    "change_pct": change_pct,
+                })
+                await asyncio.sleep(0.1)  # Rate limit spacing
+            except Exception as e:
+                logger.debug("Ticker fetch failed for %s: %s", pair, e)
+
+        if len(tickers) < 3:
+            logger.warning("Too few tickers for daily summary (%d)", len(tickers))
+            return
+
+        # Generate AI overview
+        ai_cfg = self.config.get("ai", {})
+        if not ai_cfg.get("enabled", False):
+            return
+        if not ai_cfg.get("commentary_enabled", True):
+            return
+
+        try:
+            from ai.llm_provider import get_provider
+            from ai.market_commentator import generate_market_overview
+
+            llm = get_provider(ai_cfg)
+            overview_text = await generate_market_overview(llm, tickers)
+
+            if not overview_text:
+                return
+
+            # Find BTC for header
+            btc = next((t for t in tickers if "BTC" in t["symbol"]), None)
+            btc_line = ""
+            if btc:
+                btc_chg = btc["change_pct"]
+                btc_emoji = "\U0001f7e2" if btc_chg >= 0 else "\U0001f534"
+                btc_line = f"{btc_emoji} BTC: ${btc['last']:,.1f} ({btc_chg:+.1f}%)\n\n"
+
+            # Count rising/falling
+            rising = sum(1 for t in tickers if t["change_pct"] > 0)
+            falling = len(tickers) - rising
+
+            message = (
+                f"\U0001f4ca <b>Günlük Piyasa Özeti</b>\n"
+                f"{'=' * 28}\n\n"
+                f"{btc_line}"
+                f"\U0001f4c8 Yukselen: {rising} | \U0001f4c9 Dusen: {falling}\n\n"
+                f"<i>{overview_text}</i>\n\n"
+                f"\u23f0 <i>Sonraki ozet: yarin 09:00</i>"
+            )
+
+            await self.telegram.send_message(message)
+            logger.info("Daily market summary sent (%d pairs analyzed)", len(tickers))
+
+        except Exception as e:
+            logger.error("Daily market overview generation failed: %s", e)
+
+    async def warm_up(self) -> None:
+        """Warm-up: load state, check positions, first scan notification."""
+        logger.info("Warming up...")
+
+        # Load existing positions
+        if self.exchange:
+            try:
+                positions = await self.exchange.get_open_positions()
+                logger.info("Found %d existing positions", len(positions))
+            except Exception as e:
+                logger.error("Warm-up position fetch failed: %s", e)
+
+        # Auto-fetch pairs
+        await self._init_pair_fetcher()
+
+        # Startup info — log only, no Telegram spam
+        pairs = self._get_pairs()
+        crypto_count = sum(1 for _, m in pairs if m == "crypto")
+        forex_count = sum(1 for _, m in pairs if m == "forex")
+        logger.info(
+            "Bot started: %d pairs (%d crypto, %d forex) | mode=%s",
+            len(pairs), crypto_count, forex_count,
+            self.config.get("mode", "signal_only"),
+        )
+
+    async def _restore_signal_memory(self) -> None:
+        """Restore signal cooldowns and duplicate detection from DB.
+
+        Queries tracked_signals from the last DUPLICATE_MEMORY_HOURS so
+        the bot remembers what it sent before a restart.
+        """
+        if not self.db or not self.db.is_connected:
+            return
+
+        try:
+            rows = await self.db.fetch(
+                """SELECT pair, direction, entry_price, stop_loss, strategy_name,
+                          EXTRACT(EPOCH FROM signal_time) AS signal_epoch
+                   FROM tracked_signals
+                   WHERE signal_time > NOW() - INTERVAL '%s hours'
+                   ORDER BY signal_time DESC""" % int(DUPLICATE_MEMORY_HOURS),
+            )
+
+            if not rows:
+                return
+
+            import time
+            now = time.time()
+            restored = 0
+
+            for row in rows:
+                pair = row["pair"]
+                epoch = float(row["signal_epoch"])
+
+                # Only set if we don't already have a more recent entry for this pair
+                if pair not in self._signal_cooldowns or epoch > self._signal_cooldowns[pair]:
+                    self._signal_cooldowns[pair] = epoch
+                    self._last_signal_levels[pair] = {
+                        "strategy": row["strategy_name"],
+                        "direction": row["direction"],
+                        "entry": float(row["entry_price"]),
+                        "sl": float(row["stop_loss"]),
+                        "time": epoch,
+                    }
+                    restored += 1
+
+            if restored:
+                logger.info(
+                    "Restored signal memory: %d pairs from DB (last %dh)",
+                    restored, DUPLICATE_MEMORY_HOURS,
+                )
+        except Exception as e:
+            logger.warning("Failed to restore signal memory: %s", e)
+
+    async def start(self) -> None:
+        """Start the full scanner system."""
+        logger.info("Starting MarketScanner...")
+
+        # 1. Load configs
+        self._load_configs()
+
+        # 2. Load strategy
+        strategy_name = self.config.get("active_strategy", "liquidity_sweep_bos_fvg")
+        self.strategy = load_strategy(strategy_name)
+
+        # 3. Init database (optional — falls back to JSON if no DATABASE_URL)
+        try:
+            from core.database import DatabaseManager
+            self.db = DatabaseManager()
+            if self.db.is_configured:
+                connected = await self.db.connect()
+                if connected:
+                    await self.db.ensure_tables()
+                else:
+                    self.db = None
+            else:
+                self.db = None
+        except Exception as e:
+            logger.warning("Database init skipped: %s", e)
+            self.db = None
+
+        # 4. Init components
+        await self._init_exchange()
+        self._init_execution()
+        await self._init_telegram()
+
+        # 4b. Init dashboard + signal tracker
+        try:
+            from dashboard.signal_tracker import SignalTracker
+            from dashboard.web_server import DashboardServer
+
+            self.signal_tracker = SignalTracker(db=self.db, exchange=self.exchange)
+            port = int(os.environ.get("PORT", 8080))
+            self.dashboard_server = DashboardServer(
+                db=self.db, signal_tracker=self.signal_tracker,
+                scanner=self, port=port,
+            )
+            await self.dashboard_server.start()
+        except Exception as e:
+            logger.warning("Dashboard init failed (non-critical): %s", e)
+
+        # 4c. Restore signal memory from DB (prevents duplicates after restart)
+        await self._restore_signal_memory()
+
+        self._running = True
+
+        # 5. Warm up
+        await self.warm_up()
+
+        # 6. Run all loops concurrently
+        try:
+            loops = [
+                self._scan_loop(),
+                self._position_monitor_loop(),
+                self._connection_monitor_loop(),
+                self._approval_cleanup_loop(),
+            ]
+            # Add pair fetch loop if auto_fetch is enabled
+            if self.pair_fetcher:
+                loops.append(self._pair_fetch_loop())
+
+            # Daily market summary at 09:00 Istanbul
+            loops.append(self._daily_summary_loop())
+
+            # Signal outcome tracker for dashboard
+            if self.signal_tracker:
+                loops.append(self._signal_outcome_loop())
+
+            await asyncio.gather(*loops)
+        except asyncio.CancelledError:
+            logger.info("Scanner cancelled")
+        finally:
+            await self.stop()
+
+    async def stop(self) -> None:
+        """Stop the scanner and all components."""
+        self._running = False
+
+        if self.pair_fetcher:
+            self.pair_fetcher.stop()
+
+        if self.telegram:
+            await self.telegram.send_message("\U0001f6d1 TradeAI Bot durduruluyor...")
+            await self.telegram.stop()
+
+        if self.exchange:
+            await self.exchange.disconnect()
+
+        if self.db:
+            await self.db.disconnect()
+
+        logger.info("MarketScanner stopped")
+
+
+def _dedupe_levels(levels: list[dict], min_gap_pct: float = 0.3) -> list[dict]:
+    """Remove levels too close to each other (within min_gap_pct %)."""
+    if not levels:
+        return []
+    result = [levels[0]]
+    for lv in levels[1:]:
+        too_close = False
+        for existing in result:
+            if existing["price"] > 0:
+                gap_pct = abs(lv["price"] - existing["price"]) / existing["price"] * 100
+                if gap_pct < min_gap_pct:
+                    too_close = True
+                    break
+        if not too_close:
+            result.append(lv)
+    return result
+
+
+async def main():
+    """Entry point for running the scanner."""
+    scanner = MarketScanner()
+    try:
+        await scanner.start()
+    except KeyboardInterrupt:
+        await scanner.stop()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

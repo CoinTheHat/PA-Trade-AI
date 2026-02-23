@@ -1,0 +1,510 @@
+"""
+Backtester — historical strategy testing engine.
+
+Runs a strategy on historical data, simulates trades with
+slippage + fees, tiered TP, and trailing stops.
+Also records MAE/MFE metrics and AI decision snapshots when available.
+"""
+
+import json
+import os
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Optional
+
+import numpy as np
+import pandas as pd
+
+from core.utils import get_logger
+from core.signal_engine import run_core_analysis, generate_signal
+from core.risk_manager import calculate_rr
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class BacktestTrade:
+    """Single trade in backtest."""
+
+    entry_time: datetime
+    exit_time: Optional[datetime]
+    direction: str
+    entry_price: float
+    stop_loss: float
+    take_profit: list[float]
+    exit_price: float = 0.0
+    exit_reason: str = ""
+    pnl: float = 0.0
+    pnl_pct: float = 0.0
+    risk_reward: float = 0.0
+    confidence: int = 0
+    fees: float = 0.0
+    bars_held: int = 0
+    mae_pct: float = 0.0
+    mfe_pct: float = 0.0
+    mae_r: float = 0.0
+    mfe_r: float = 0.0
+    mfe_capture_pct: float = 0.0
+    ai_plan_applied: bool = False
+    ai_candidate_judge: Optional[dict] = None
+    ai_trade_plan: Optional[dict] = None
+    ai_analysis: Optional[dict] = None
+
+
+@dataclass
+class BacktestResult:
+    """Complete backtest results."""
+
+    strategy_name: str
+    pair: str
+    timeframe: str
+    start_date: str
+    end_date: str
+    total_trades: int = 0
+    winning_trades: int = 0
+    losing_trades: int = 0
+    win_rate: float = 0.0
+    total_pnl: float = 0.0
+    total_pnl_pct: float = 0.0
+    max_drawdown_pct: float = 0.0
+    profit_factor: float = 0.0
+    avg_rr: float = 0.0
+    expectancy_per_trade: float = 0.0
+    avg_mae_r: float = 0.0
+    avg_mfe_r: float = 0.0
+    avg_mfe_capture_pct: float = 0.0
+    sharpe_ratio: float = 0.0
+    initial_balance: float = 0.0
+    final_balance: float = 0.0
+    trades: list[BacktestTrade] = field(default_factory=list)
+    equity_curve: list[float] = field(default_factory=list)
+
+
+class Backtester:
+    """Historical strategy backtester."""
+
+    def __init__(
+        self,
+        slippage_pct: float = 0.05,
+        fee_pct: float = 0.06,
+        initial_balance: float = 10000.0,
+        risk_per_trade_pct: float = 1.0,
+        leverage: int = 1,
+    ):
+        self.slippage_pct = slippage_pct
+        self.fee_pct = fee_pct
+        self.initial_balance = initial_balance
+        self.risk_per_trade_pct = risk_per_trade_pct
+        self.leverage = leverage
+
+    def run(
+        self,
+        strategy,
+        df_dict: dict[str, pd.DataFrame],
+        config: dict,
+        pair: str = "BTC/USDT",
+    ) -> BacktestResult:
+        """Run backtest on historical data.
+
+        Args:
+            strategy: Strategy instance
+            df_dict: Multi-TF DataFrames
+            config: Configuration dict
+            pair: Trading pair name
+
+        Returns:
+            BacktestResult with all statistics.
+        """
+        # Run core analysis on all timeframes
+        for tf_name, df in df_dict.items():
+            swing_lengths = {"4h": 5, "1h": 3, "15m": 2, "1d": 7, "1w": 10}
+            sl = swing_lengths.get(tf_name, 5)
+            run_core_analysis(df, sl)
+
+        # Use LTF for bar-by-bar simulation
+        ltf_key = config.get("timeframes", {}).get("ltf", "15m")
+        ltf_df = df_dict.get(ltf_key)
+
+        if ltf_df is None:
+            ltf_df = list(df_dict.values())[-1]
+
+        balance = self.initial_balance
+        equity_curve = [balance]
+        trades: list[BacktestTrade] = []
+        peak_balance = balance
+
+        # Sliding window simulation
+        window_size = 200  # Minimum bars needed for analysis
+        total_bars = len(ltf_df)
+
+        if total_bars < window_size + 50:
+            logger.warning("Not enough data for backtest (%d bars)", total_bars)
+            return self._build_result(strategy, pair, ltf_key, ltf_df, trades, equity_curve, balance)
+
+        current_trade: Optional[dict] = None
+        bars_in_trade = 0
+        max_holding = config.get("max_holding_candles", 100)
+
+        for i in range(window_size, total_bars):
+            bar = ltf_df.iloc[i]
+            bar_time = ltf_df.index[i]
+
+            # Check exit conditions for open trade
+            if current_trade:
+                bars_in_trade += 1
+                self._update_excursions(current_trade, bar)
+                exit_price, exit_reason = self._check_exit(
+                    current_trade, bar, bars_in_trade, max_holding
+                )
+
+                if exit_price > 0:
+                    # Apply slippage and fees
+                    exit_price = self._apply_slippage(
+                        exit_price, current_trade["direction"], closing=True
+                    )
+                    fee = exit_price * current_trade["amount"] * (self.fee_pct / 100)
+
+                    # Calculate PnL
+                    if current_trade["direction"] == "long":
+                        pnl = (exit_price - current_trade["entry_price"]) * current_trade["amount"]
+                    else:
+                        pnl = (current_trade["entry_price"] - exit_price) * current_trade["amount"]
+
+                    pnl -= fee
+                    pnl_pct = (pnl / (current_trade["entry_price"] * current_trade["amount"])) * 100
+                    self._finalize_excursion_metrics(current_trade, exit_price)
+
+                    trade = BacktestTrade(
+                        entry_time=current_trade["entry_time"],
+                        exit_time=bar_time,
+                        direction=current_trade["direction"],
+                        entry_price=current_trade["entry_price"],
+                        stop_loss=current_trade["stop_loss"],
+                        take_profit=current_trade["take_profit"],
+                        exit_price=exit_price,
+                        exit_reason=exit_reason,
+                        pnl=round(pnl, 4),
+                        pnl_pct=round(pnl_pct, 2),
+                        risk_reward=current_trade.get("rr", 0),
+                        confidence=current_trade.get("confidence", 0),
+                        fees=round(fee, 4),
+                        bars_held=bars_in_trade,
+                        mae_pct=current_trade.get("mae_pct", 0.0),
+                        mfe_pct=current_trade.get("mfe_pct", 0.0),
+                        mae_r=current_trade.get("mae_r", 0.0),
+                        mfe_r=current_trade.get("mfe_r", 0.0),
+                        mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
+                        ai_plan_applied=bool(current_trade.get("ai_trade_plan", {}).get("applied", False)),
+                        ai_candidate_judge=current_trade.get("ai_candidate_judge"),
+                        ai_trade_plan=current_trade.get("ai_trade_plan"),
+                        ai_analysis=current_trade.get("ai_analysis"),
+                    )
+                    trades.append(trade)
+                    self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", strategy.name), pair=pair)
+                    balance += pnl
+                    equity_curve.append(balance)
+
+                    current_trade = None
+                    bars_in_trade = 0
+                    continue
+
+            # Look for new entry (only if no open trade)
+            if current_trade is None:
+                # Build windowed df_dict for strategy
+                windowed = {}
+                for tf_name, df in df_dict.items():
+                    # Find the corresponding bar index in this TF
+                    tf_mask = df.index <= bar_time
+                    if tf_mask.sum() >= 50:
+                        windowed[tf_name] = df[tf_mask].iloc[-200:]
+
+                if len(windowed) < len(df_dict):
+                    continue
+
+                # Run strategy
+                try:
+                    config["current_pair"] = pair
+                    analysis = strategy.analyze(windowed, config)
+                    if analysis is None:
+                        continue
+
+                    entry_setup = strategy.get_entry(windowed, analysis)
+                    if entry_setup is None:
+                        continue
+
+                    # Apply slippage
+                    entry_price = self._apply_slippage(
+                        entry_setup.entry_price, entry_setup.direction, closing=False
+                    )
+                    fee = entry_price * self._calc_position_size(balance, entry_price, entry_setup.stop_loss) * (self.fee_pct / 100)
+
+                    amount = self._calc_position_size(balance, entry_price, entry_setup.stop_loss)
+                    if amount <= 0:
+                        continue
+
+                    tp_list = entry_setup.take_profit if isinstance(entry_setup.take_profit, list) else [entry_setup.take_profit]
+                    rr = calculate_rr(entry_price, entry_setup.stop_loss, tp_list[-1]) if tp_list else 0
+
+                    current_trade = {
+                        "direction": entry_setup.direction,
+                        "entry_price": entry_price,
+                        "stop_loss": entry_setup.stop_loss,
+                        "initial_stop_loss": entry_setup.stop_loss,
+                        "take_profit": tp_list,
+                        "amount": amount,
+                        "entry_time": bar_time,
+                        "rr": round(rr, 2),
+                        "confidence": 0,
+                        "breakeven_moved": False,
+                        "strategy_name": strategy.name,
+                        "ai_candidate_judge": entry_setup.metadata.get("ai_candidate_judge"),
+                        "ai_trade_plan": entry_setup.metadata.get("ai_trade_plan"),
+                        "ai_analysis": entry_setup.metadata.get("ai_analysis"),
+                        "max_favorable_abs": 0.0,
+                        "max_adverse_abs": 0.0,
+                    }
+                    bars_in_trade = 0
+                    balance -= fee
+
+                except Exception as e:
+                    logger.debug("Strategy error at bar %d: %s", i, e)
+                    continue
+
+        # Close any remaining open trade at last bar
+        if current_trade:
+            last_bar = ltf_df.iloc[-1]
+            exit_price = float(last_bar["close"])
+            if current_trade["direction"] == "long":
+                pnl = (exit_price - current_trade["entry_price"]) * current_trade["amount"]
+            else:
+                pnl = (current_trade["entry_price"] - exit_price) * current_trade["amount"]
+            self._finalize_excursion_metrics(current_trade, exit_price)
+
+            trade = BacktestTrade(
+                entry_time=current_trade["entry_time"],
+                exit_time=ltf_df.index[-1],
+                direction=current_trade["direction"],
+                entry_price=current_trade["entry_price"],
+                stop_loss=current_trade["stop_loss"],
+                take_profit=current_trade["take_profit"],
+                exit_price=exit_price,
+                exit_reason="end_of_data",
+                pnl=round(pnl, 4),
+                pnl_pct=round((pnl / (current_trade["entry_price"] * current_trade["amount"])) * 100, 2),
+                bars_held=bars_in_trade,
+                mae_pct=current_trade.get("mae_pct", 0.0),
+                mfe_pct=current_trade.get("mfe_pct", 0.0),
+                mae_r=current_trade.get("mae_r", 0.0),
+                mfe_r=current_trade.get("mfe_r", 0.0),
+                mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
+                ai_plan_applied=bool(current_trade.get("ai_trade_plan", {}).get("applied", False)),
+                ai_candidate_judge=current_trade.get("ai_candidate_judge"),
+                ai_trade_plan=current_trade.get("ai_trade_plan"),
+                ai_analysis=current_trade.get("ai_analysis"),
+            )
+            trades.append(trade)
+            self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", strategy.name), pair=pair)
+            balance += pnl
+            equity_curve.append(balance)
+
+        return self._build_result(strategy, pair, ltf_key, ltf_df, trades, equity_curve, balance)
+
+    def _update_excursions(self, trade: dict, bar) -> None:
+        """Track MAE/MFE stats using intrabar high/low."""
+        entry = float(trade["entry_price"])
+        base_sl = float(trade.get("initial_stop_loss", trade["stop_loss"]))
+        risk = abs(entry - base_sl)
+        if risk <= 0 or entry <= 0:
+            return
+
+        bar_high = float(bar["high"])
+        bar_low = float(bar["low"])
+        direction = trade["direction"]
+
+        if direction == "long":
+            favorable = max(0.0, bar_high - entry)
+            adverse = max(0.0, entry - bar_low)
+        else:
+            favorable = max(0.0, entry - bar_low)
+            adverse = max(0.0, bar_high - entry)
+
+        trade["max_favorable_abs"] = max(float(trade.get("max_favorable_abs", 0.0)), favorable)
+        trade["max_adverse_abs"] = max(float(trade.get("max_adverse_abs", 0.0)), adverse)
+
+        mfe_abs = float(trade["max_favorable_abs"])
+        mae_abs = float(trade["max_adverse_abs"])
+        trade["mfe_pct"] = round((mfe_abs / entry) * 100, 3)
+        trade["mae_pct"] = round((mae_abs / entry) * 100, 3)
+        trade["mfe_r"] = round(mfe_abs / risk, 3)
+        trade["mae_r"] = round(mae_abs / risk, 3)
+
+        if "mfe_capture_pct" not in trade:
+            trade["mfe_capture_pct"] = 0.0
+
+    def _finalize_excursion_metrics(self, trade: dict, exit_price: float) -> None:
+        """Finalize excursion-derived metrics using the actual exit price."""
+        entry = float(trade["entry_price"])
+        mfe_abs = float(trade.get("max_favorable_abs", 0.0))
+        direction = trade["direction"]
+        if direction == "long":
+            realized_abs = max(0.0, float(exit_price) - entry)
+        else:
+            realized_abs = max(0.0, entry - float(exit_price))
+        trade["mfe_capture_pct"] = round((realized_abs / mfe_abs) * 100, 2) if mfe_abs > 0 else 0.0
+
+    def _log_trade_outcome(self, trade: BacktestTrade, strategy_name: str, pair: str) -> None:
+        """Append backtest trade outcome telemetry for later AI-plan analysis."""
+        payload = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "source": "backtest",
+            "pair": pair,
+            "strategy_name": strategy_name,
+            "entry_time": trade.entry_time.isoformat() if trade.entry_time else None,
+            "exit_time": trade.exit_time.isoformat() if trade.exit_time else None,
+            "direction": trade.direction,
+            "entry_price": trade.entry_price,
+            "stop_loss": trade.stop_loss,
+            "take_profit": trade.take_profit,
+            "exit_price": trade.exit_price,
+            "exit_reason": trade.exit_reason,
+            "pnl": trade.pnl,
+            "pnl_pct": trade.pnl_pct,
+            "win_loss": "win" if trade.pnl > 0 else "loss",
+            "bars_held": trade.bars_held,
+            "mfe_pct": trade.mfe_pct,
+            "mae_pct": trade.mae_pct,
+            "mfe_r": trade.mfe_r,
+            "mae_r": trade.mae_r,
+            "mfe_capture_pct": trade.mfe_capture_pct,
+            "ai_plan_applied": trade.ai_plan_applied,
+            "ai_candidate_judge": trade.ai_candidate_judge,
+            "ai_trade_plan": trade.ai_trade_plan,
+            "ai_analysis": trade.ai_analysis,
+        }
+        try:
+            os.makedirs("logs", exist_ok=True)
+            with open("logs/ai_trade_outcomes.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+        except Exception as e:
+            logger.debug("Failed to write trade outcome telemetry: %s", e)
+
+    def _check_exit(self, trade: dict, bar, bars_in_trade: int, max_holding: int) -> tuple[float, str]:
+        """Check if current bar triggers an exit.
+
+        Returns:
+            (exit_price, reason) or (0, "") if no exit.
+        """
+        direction = trade["direction"]
+        sl = trade["stop_loss"]
+        tp_list = trade["take_profit"]
+        entry = trade["entry_price"]
+
+        bar_high = float(bar["high"])
+        bar_low = float(bar["low"])
+        bar_close = float(bar["close"])
+
+        # Check SL hit
+        if direction == "long" and bar_low <= sl:
+            return sl, "stop_loss"
+        if direction == "short" and bar_high >= sl:
+            return sl, "stop_loss"
+
+        # Check TP hit (use first TP for simplicity)
+        if tp_list:
+            tp1 = tp_list[0]
+            if direction == "long" and bar_high >= tp1:
+                return tp1, "take_profit_1"
+            if direction == "short" and bar_low <= tp1:
+                return tp1, "take_profit_1"
+
+        # Trailing stop: move to breakeven at 1R
+        risk = abs(entry - sl)
+        if risk > 0 and not trade.get("breakeven_moved"):
+            if direction == "long" and bar_high >= entry + risk:
+                trade["stop_loss"] = entry
+                trade["breakeven_moved"] = True
+            elif direction == "short" and bar_low <= entry - risk:
+                trade["stop_loss"] = entry
+                trade["breakeven_moved"] = True
+
+        # Max holding period
+        if bars_in_trade >= max_holding:
+            return bar_close, "max_holding"
+
+        return 0.0, ""
+
+    def _apply_slippage(self, price: float, direction: str, closing: bool) -> float:
+        """Apply slippage to a price."""
+        slip = price * (self.slippage_pct / 100)
+
+        if direction == "long":
+            return price + slip if not closing else price - slip
+        else:
+            return price - slip if not closing else price + slip
+
+    def _calc_position_size(self, balance: float, entry: float, sl: float) -> float:
+        """Calculate position size for backtest."""
+        risk_amount = balance * (self.risk_per_trade_pct / 100)
+        sl_distance = abs(entry - sl)
+        if sl_distance == 0:
+            return 0.0
+        return risk_amount / sl_distance
+
+    def _build_result(
+        self, strategy, pair, timeframe, ltf_df, trades, equity_curve, final_balance
+    ) -> BacktestResult:
+        """Build BacktestResult from collected data."""
+        winning = [t for t in trades if t.pnl > 0]
+        losing = [t for t in trades if t.pnl <= 0]
+
+        total_pnl = sum(t.pnl for t in trades)
+        gross_profit = sum(t.pnl for t in winning) if winning else 0
+        gross_loss = abs(sum(t.pnl for t in losing)) if losing else 0
+        expectancy = (total_pnl / len(trades)) if trades else 0.0
+        avg_mae_r = (sum(t.mae_r for t in trades) / len(trades)) if trades else 0.0
+        avg_mfe_r = (sum(t.mfe_r for t in trades) / len(trades)) if trades else 0.0
+        capture_values = [t.mfe_capture_pct for t in trades if t.mfe_r > 0]
+        avg_capture = (sum(capture_values) / len(capture_values)) if capture_values else 0.0
+
+        # Max drawdown
+        max_dd = 0.0
+        peak = self.initial_balance
+        for eq in equity_curve:
+            if eq > peak:
+                peak = eq
+            dd = (peak - eq) / peak * 100 if peak > 0 else 0
+            if dd > max_dd:
+                max_dd = dd
+
+        # Sharpe ratio (annualized, assuming daily returns)
+        if len(equity_curve) > 1:
+            returns = np.diff(equity_curve) / np.array(equity_curve[:-1])
+            sharpe = (np.mean(returns) / np.std(returns)) * np.sqrt(252) if np.std(returns) > 0 else 0
+        else:
+            sharpe = 0.0
+
+        return BacktestResult(
+            strategy_name=strategy.name,
+            pair=pair,
+            timeframe=timeframe,
+            start_date=str(ltf_df.index[0]) if len(ltf_df) > 0 else "",
+            end_date=str(ltf_df.index[-1]) if len(ltf_df) > 0 else "",
+            total_trades=len(trades),
+            winning_trades=len(winning),
+            losing_trades=len(losing),
+            win_rate=round(len(winning) / len(trades) * 100, 1) if trades else 0,
+            total_pnl=round(total_pnl, 2),
+            total_pnl_pct=round((final_balance - self.initial_balance) / self.initial_balance * 100, 2),
+            max_drawdown_pct=round(max_dd, 2),
+            profit_factor=round(gross_profit / gross_loss, 2) if gross_loss > 0 else float("inf"),
+            avg_rr=round(sum(t.risk_reward for t in trades) / len(trades), 2) if trades else 0,
+            expectancy_per_trade=round(expectancy, 2),
+            avg_mae_r=round(avg_mae_r, 2),
+            avg_mfe_r=round(avg_mfe_r, 2),
+            avg_mfe_capture_pct=round(avg_capture, 1),
+            sharpe_ratio=round(sharpe, 2),
+            initial_balance=self.initial_balance,
+            final_balance=round(final_balance, 2),
+            trades=trades,
+            equity_curve=equity_curve,
+        )

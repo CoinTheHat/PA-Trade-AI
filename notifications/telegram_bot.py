@@ -1,0 +1,974 @@
+"""
+Telegram Bot — interactive trading bot with inline keyboard approval flow.
+
+Commands: /start, /status, /positions, /history, /stats, /pairs,
+          /balance, /close, /settings, /analyze, /autotrade
+"""
+
+import asyncio
+import logging
+from typing import Optional
+
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.error import Conflict as TelegramConflict
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    CallbackQueryHandler,
+    MessageHandler,
+    ContextTypes,
+    filters,
+)
+
+from core.utils import get_logger, load_json_config
+from core.signal_engine import Signal
+from notifications.signal_formatter import (
+    format_signal,
+    format_position_summary,
+    format_daily_stats,
+    format_balance,
+    format_trade_history,
+    format_leverage_keyboard,
+    format_amount_keyboard,
+    format_confirmation,
+)
+from notifications.approval_handler import ApprovalHandler
+
+logger = get_logger(__name__)
+
+
+class TelegramBot:
+    """Interactive Telegram bot for signal delivery and trade management."""
+
+    def __init__(
+        self,
+        token: str,
+        chat_id: int,
+        approval_handler: Optional[ApprovalHandler] = None,
+        exchange=None,
+        journal=None,
+        scanner=None,
+        config: Optional[dict] = None,
+    ):
+        self.token = token
+        self.chat_id = chat_id
+        self.approval_handler = approval_handler or ApprovalHandler()
+        self.exchange = exchange
+        self.journal = journal
+        self.scanner = scanner
+        self.config = config or {}
+
+        self.app: Optional[Application] = None
+        self._running = False
+
+    async def start(self) -> None:
+        """Initialize and start the Telegram bot."""
+        # Suppress Conflict traceback spam from python-telegram-bot internal polling
+        logging.getLogger("telegram.ext._utils.networkloop").setLevel(logging.CRITICAL)
+
+        self.app = (
+            Application.builder()
+            .token(self.token)
+            .build()
+        )
+
+        # Register command handlers
+        self.app.add_handler(CommandHandler("start", self._cmd_start))
+        self.app.add_handler(CommandHandler("status", self._cmd_status))
+        self.app.add_handler(CommandHandler("positions", self._cmd_positions))
+        self.app.add_handler(CommandHandler("history", self._cmd_history))
+        self.app.add_handler(CommandHandler("stats", self._cmd_stats))
+        self.app.add_handler(CommandHandler("pairs", self._cmd_pairs))
+        self.app.add_handler(CommandHandler("balance", self._cmd_balance))
+        self.app.add_handler(CommandHandler("close", self._cmd_close))
+        self.app.add_handler(CommandHandler("settings", self._cmd_settings))
+        self.app.add_handler(CommandHandler("analyze", self._cmd_analyze))
+        self.app.add_handler(CommandHandler("autotrade", self._cmd_autotrade))
+        self.app.add_handler(CommandHandler("help", self._cmd_help))
+
+        # Callback query handler for inline buttons
+        self.app.add_handler(CallbackQueryHandler(self._handle_callback))
+
+        # Plain text → treat as coin name and trigger analyze
+        self.app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self._handle_text))
+
+        await self.app.initialize()
+
+        # Retry polling start — old instance may still be polling during redeploy
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                await self.app.bot.delete_webhook(drop_pending_updates=True)
+                await self.app.start()
+                await self.app.updater.start_polling(
+                    drop_pending_updates=True,
+                    allowed_updates=["message", "callback_query"],
+                )
+                break
+            except TelegramConflict:
+                if attempt < max_retries - 1:
+                    wait = (attempt + 1) * 5
+                    logger.warning(
+                        "Telegram conflict (attempt %d/%d), old instance still polling — retrying in %ds",
+                        attempt + 1, max_retries, wait,
+                    )
+                    # Stop app before retry (it was started above)
+                    try:
+                        await self.app.stop()
+                    except Exception:
+                        pass
+                    await asyncio.sleep(wait)
+                else:
+                    logger.error(
+                        "Telegram conflict persists after %d retries — bot commands won't work",
+                        max_retries,
+                    )
+
+        self._running = True
+        logger.info("Telegram bot started")
+
+    async def stop(self) -> None:
+        """Stop the Telegram bot."""
+        if self.app and self._running:
+            await self.app.updater.stop()
+            await self.app.stop()
+            await self.app.shutdown()
+            self._running = False
+            logger.info("Telegram bot stopped")
+
+    async def send_signal(self, signal: Signal) -> None:
+        """Send a trading signal with chart + approval buttons."""
+        if not self.app:
+            logger.error("Bot not started")
+            return
+
+        # Generate chart if scanner has data
+        chart_path = None
+        try:
+            if self.scanner and self.scanner.exchange:
+                from notifications.chart_generator import extract_analysis_data, generate_chart
+                # Use signal's scan hierarchy if available, else config defaults
+                htf = signal.metadata.get("scan_htf") or self.config.get("timeframes", {}).get("htf", "4h")
+                mtf = signal.metadata.get("scan_mtf") or self.config.get("timeframes", {}).get("mtf", "1h")
+                ltf = signal.metadata.get("scan_ltf") or self.config.get("timeframes", {}).get("ltf", "15m")
+                df_dict = {}
+                for tf in [htf, mtf, ltf]:
+                    df_dict[tf] = await self.scanner.exchange.get_ohlcv(signal.pair, tf, limit=500)
+                from core.signal_engine import run_core_analysis
+                swing_lengths = {"4h": 5, "1h": 3, "15m": 2, "1d": 7, "1w": 10}
+                for tf_name, df_tf in df_dict.items():
+                    run_core_analysis(df_tf, swing_lengths.get(tf_name, 5))
+                ltf_df = df_dict.get(ltf, list(df_dict.values())[-1])
+                sig_config = dict(self.config)
+                sig_config["timeframes"] = {"htf": htf, "mtf": mtf, "ltf": ltf}
+                chart_data = extract_analysis_data(signal.pair, df_dict, sig_config, signal)
+                chart_data["score"] = signal.confidence_score
+                chart_path = generate_chart(signal.pair, ltf_df, chart_data, signal=signal)
+        except Exception as e:
+            logger.debug("Signal chart generation failed: %s", e)
+
+        message_text, keyboard = format_signal(signal)
+
+        try:
+            # Send chart first if available
+            if chart_path:
+                import os
+                if os.path.exists(chart_path):
+                    logger.info("Sending signal chart: %s (%d bytes)", chart_path, os.path.getsize(chart_path))
+                    try:
+                        with open(chart_path, "rb") as photo:
+                            await self.app.bot.send_photo(
+                                chat_id=self.chat_id, photo=photo,
+                            )
+                    except Exception as e:
+                        logger.error("Failed to send signal chart: %s", e, exc_info=True)
+                else:
+                    logger.error("Signal chart file not found: %s", chart_path)
+
+            msg = await self.app.bot.send_message(
+                chat_id=self.chat_id,
+                text=message_text,
+                parse_mode="HTML",
+                reply_markup=keyboard,
+            )
+
+            # Register in approval handler
+            await self.approval_handler.add_signal(
+                signal, message_id=msg.message_id, chat_id=self.chat_id
+            )
+
+        except Exception as e:
+            logger.error("Failed to send signal via Telegram: %s", e)
+
+    async def send_message(self, text: str, parse_mode: str = "HTML") -> None:
+        """Send a plain text message."""
+        if not self.app:
+            return
+
+        try:
+            await self.app.bot.send_message(
+                chat_id=self.chat_id,
+                text=text,
+                parse_mode=parse_mode,
+            )
+        except Exception as e:
+            logger.error("Failed to send Telegram message: %s", e)
+
+    # --- Command Handlers ---
+
+    async def _cmd_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await update.message.reply_text(
+            "\U0001f916 <b>TradeAI Bot</b>\n\n"
+            "ICT/SMC Price Action trading botu aktif.\n\n"
+            "Komutlar:\n"
+            "/status — Bot durumu\n"
+            "/positions — Açık pozisyonlar\n"
+            "/history — İşlem geçmişi\n"
+            "/stats — Günlük istatistikler\n"
+            "/pairs — Takip edilen pariler\n"
+            "/balance — Bakiye\n"
+            "/close — Pozisyon kapat\n"
+            "/analyze — Detaylı analiz\n"
+            "/autotrade — Oto-trade ayarları\n"
+            "/settings — Ayarlar\n"
+            "/help — Yardım",
+            parse_mode="HTML",
+        )
+
+    async def _cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        mode = self.config.get("mode", "signal_only")
+        auto = self.config.get("auto_trade", {})
+        auto_enabled = auto.get("enabled", False)
+
+        exchange_status = "\u2705 Bağlı" if self.exchange else "\u274c Bağlı değil"
+        scanner_status = "\u2705 Aktif" if self.scanner else "\u26a0\ufe0f Pasif"
+
+        pending = self.approval_handler.pending_count
+        open_trades = len(await self.journal.get_open_trades()) if self.journal else 0
+
+        text = (
+            f"\U0001f4ca <b>Bot Durumu</b>\n\n"
+            f"Mod: {mode.upper()}\n"
+            f"Oto-Trade: {'AKTIF' if auto_enabled else 'PASIF'}\n"
+            f"Exchange: {exchange_status}\n"
+            f"Scanner: {scanner_status}\n"
+            f"Bekleyen Sinyal: {pending}\n"
+            f"Açık İşlem: {open_trades}\n"
+        )
+        await update.message.reply_text(text, parse_mode="HTML")
+
+    async def _cmd_positions(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self.exchange:
+            await update.message.reply_text("\u274c Exchange bağlı değil.")
+            return
+
+        try:
+            positions = await self.exchange.get_open_positions()
+            pos_list = [
+                {
+                    "symbol": p.symbol,
+                    "side": p.side,
+                    "entry": p.entry_price,
+                    "amount": p.amount,
+                    "pnl": p.unrealized_pnl,
+                    "leverage": p.leverage,
+                }
+                for p in positions
+            ]
+            text = format_position_summary(pos_list)
+        except Exception as e:
+            text = f"\u274c Pozisyonlar alınamadı: {e}"
+
+        await update.message.reply_text(text, parse_mode="HTML")
+
+    async def _cmd_history(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self.journal:
+            await update.message.reply_text("\u274c Journal yapılandırılmamış.")
+            return
+
+        trades = await self.journal.get_trade_history(limit=10)
+        text = format_trade_history(trades)
+        await update.message.reply_text(text, parse_mode="HTML")
+
+    async def _cmd_stats(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self.journal:
+            await update.message.reply_text("\u274c Journal yapılandırılmamış.")
+            return
+
+        stats = await self.journal.get_daily_stats()
+        text = format_daily_stats(stats)
+        await update.message.reply_text(text, parse_mode="HTML")
+
+    async def _cmd_pairs(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        pairs_config = self.config.get("pairs", {})
+        crypto = pairs_config.get("crypto", [])
+        forex = pairs_config.get("forex", [])
+
+        text = "\U0001f4ca <b>Takip Edilen Pariler</b>\n\n"
+
+        if crypto:
+            text += "\U0001f4b0 <b>Kripto:</b>\n"
+            text += ", ".join(crypto) + "\n\n"
+        if forex:
+            text += "\U0001f4b1 <b>Forex:</b>\n"
+            text += ", ".join(forex) + "\n"
+
+        if not crypto and not forex:
+            text += "Henüz pari eklenmemiş."
+
+        await update.message.reply_text(text, parse_mode="HTML")
+
+    async def _cmd_balance(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self.exchange:
+            await update.message.reply_text("\u274c Exchange bağlı değil.")
+            return
+
+        try:
+            balance = await self.exchange.get_balance()
+            text = format_balance(balance)
+        except Exception as e:
+            text = f"\u274c Bakiye alınamadı: {e}"
+
+        await update.message.reply_text(text, parse_mode="HTML")
+
+    async def _cmd_close(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not context.args:
+            if not self.exchange:
+                await update.message.reply_text("\u274c Exchange bağlı değil.")
+                return
+
+            # No pair specified — show open positions as buttons
+            try:
+                positions = await self.exchange.get_open_positions()
+                if not positions:
+                    await update.message.reply_text(
+                        "\u2705 Açık pozisyon yok."
+                    )
+                    return
+
+                rows = []
+                for p in positions:
+                    side_emoji = "\U0001f7e2" if p.side == "long" else "\U0001f534"
+                    label = f"{side_emoji} {p.symbol} {p.side.upper()}"
+                    rows.append([
+                        InlineKeyboardButton(
+                            label, callback_data=f"closepos_{p.symbol}"
+                        )
+                    ])
+                rows.append([
+                    InlineKeyboardButton(
+                        "\u274c İptal", callback_data="closepos_cancel"
+                    )
+                ])
+                keyboard = InlineKeyboardMarkup(rows)
+                await update.message.reply_text(
+                    "\u26a0\ufe0f <b>Kapatılacak pozisyonu seçin:</b>",
+                    parse_mode="HTML",
+                    reply_markup=keyboard,
+                )
+            except Exception as e:
+                await update.message.reply_text(f"\u274c Pozisyonlar alınamadı: {e}")
+            return
+
+        pair = context.args[0].upper()
+        if "/" not in pair:
+            pair = pair + "/USDT"
+
+        if not self.exchange:
+            await update.message.reply_text("\u274c Exchange bağlı değil.")
+            return
+
+        # Confirm before closing
+        keyboard = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton(
+                        "\u2705 Kapat", callback_data=f"closepos_{pair}"
+                    ),
+                    InlineKeyboardButton(
+                        "\u274c İptal", callback_data="closepos_cancel"
+                    ),
+                ]
+            ]
+        )
+
+        await update.message.reply_text(
+            f"\u26a0\ufe0f <b>{pair}</b> pozisyonunu kapatmak istiyor musunuz?",
+            parse_mode="HTML",
+            reply_markup=keyboard,
+        )
+
+    async def _cmd_settings(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        conf_threshold = self.config.get("confidence_threshold", 60)
+        scan_interval = self.config.get("scan_interval", 60)
+        auto = self.config.get("auto_trade", {})
+
+        text = (
+            f"\u2699\ufe0f <b>Ayarlar</b>\n\n"
+            f"Güven Eşiği: {conf_threshold}\n"
+            f"Tarama Araligi: {scan_interval}s\n"
+            f"Oto-Trade: {'Aktif' if auto.get('enabled') else 'Pasif'}\n"
+            f"  Min Güven: {auto.get('min_confidence', 85)}\n"
+            f"  Max Leverage: {auto.get('max_leverage', 3)}\n"
+            f"  Max Miktar: %{auto.get('max_amount_pct', 10)}\n"
+        )
+        await update.message.reply_text(text, parse_mode="HTML")
+
+    def _build_pair_selection_keyboard(self, callback_prefix: str, max_show: int = 15) -> InlineKeyboardMarkup:
+        """Build inline keyboard with available pairs for selection."""
+        try:
+            pairs_config = load_json_config("config/pairs.json")
+        except Exception:
+            pairs_config = self.config.get("pairs", {})
+
+        crypto = pairs_config.get("crypto", [])
+        # Show top pairs (sorted by importance — first ones in the list)
+        show_pairs = crypto[:max_show]
+
+        # Build rows of 3 buttons each
+        rows = []
+        row = []
+        for pair in show_pairs:
+            label = pair.replace("/USDT", "")
+            row.append(
+                InlineKeyboardButton(label, callback_data=f"{callback_prefix}{pair}")
+            )
+            if len(row) == 3:
+                rows.append(row)
+                row = []
+        if row:
+            rows.append(row)
+
+        return InlineKeyboardMarkup(rows)
+
+    # --- Analyze Flow: Keyboard Builders ---
+
+    def _build_tf_keyboard(self, pair: str) -> InlineKeyboardMarkup:
+        """Build timeframe selection keyboard for analyze flow."""
+        TF_OPTIONS = [
+            ("\U0001f552 15 Dakika", "15m"),
+            ("\U0001f553 1 Saat", "1h"),
+            ("\U0001f554 4 Saat", "4h"),
+        ]
+        rows = []
+        for label, tf_key in TF_OPTIONS:
+            rows.append([
+                InlineKeyboardButton(label, callback_data=f"aztf_{pair}_{tf_key}")
+            ])
+        return InlineKeyboardMarkup(rows)
+
+    def _build_style_keyboard(self, pair: str, tf: str) -> InlineKeyboardMarkup:
+        """Build trade style selection keyboard for analyze flow."""
+        return InlineKeyboardMarkup([
+            [InlineKeyboardButton(
+                "\u26a1 Scalp - Hızlı İşlemler",
+                callback_data=f"azst_{pair}_{tf}_scalp",
+            )],
+            [InlineKeyboardButton(
+                "\U0001f4ca Günlük - Gün içi işlemler",
+                callback_data=f"azst_{pair}_{tf}_daily",
+            )],
+        ])
+
+    def _build_refresh_keyboard(
+        self, pair: str, tf: str, style: str, signal=None,
+    ) -> InlineKeyboardMarkup:
+        """Build result keyboard with optional approve/reject + refresh."""
+        rows = []
+        if signal:
+            rows.append([
+                InlineKeyboardButton(
+                    "\u2705 ONAYLA",
+                    callback_data=f"approve_{signal.pair}_{signal.direction}",
+                ),
+                InlineKeyboardButton(
+                    "\u274c REDDET",
+                    callback_data=f"reject_{signal.pair}_{signal.direction}",
+                ),
+            ])
+        rows.append([
+            InlineKeyboardButton(
+                "\U0001f504 YENILE",
+                callback_data=f"azr_{pair}_{tf}_{style}",
+            ),
+        ])
+        return InlineKeyboardMarkup(rows)
+
+    # --- Text handler: coin name → analyze ---
+
+    async def _handle_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Handle plain text messages — treat as coin name and trigger analyze."""
+        text = update.message.text.strip().upper()
+
+        # Ignore empty or very long messages
+        if not text or len(text) > 20:
+            return
+
+        # Strip common suffixes user might type
+        pair = text.replace("USDT", "").replace("/", "").replace("-", "")
+        if not pair.isalpha():
+            return
+
+        # Build pair format
+        pair = pair + "/USDT"
+
+        # Show TF selection keyboard (same as /analyze BTC)
+        keyboard = self._build_tf_keyboard(pair)
+        await update.message.reply_text(
+            f"\U0001f50d <b>{pair}</b> için zaman dilimi seçin:",
+            parse_mode="HTML",
+            reply_markup=keyboard,
+        )
+
+    # --- Analyze Flow: Command + Callbacks ---
+
+    async def _cmd_analyze(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not context.args:
+            # No pair specified — show pair selection keyboard
+            keyboard = self._build_pair_selection_keyboard("az_")
+            await update.message.reply_text(
+                "\U0001f50d <b>Analiz edilecek pariyi seçin:</b>",
+                parse_mode="HTML",
+                reply_markup=keyboard,
+            )
+            return
+
+        pair = context.args[0].upper()
+        if "/" not in pair:
+            pair = pair + "/USDT"
+
+        # Pair given directly → show TF selection
+        keyboard = self._build_tf_keyboard(pair)
+        await update.message.reply_text(
+            f"\U0001f50d <b>{pair}</b> için zaman dilimi seçin:",
+            parse_mode="HTML",
+            reply_markup=keyboard,
+        )
+
+    async def _run_analyze(self, message, pair: str, tf: str, style: str) -> None:
+        """Run analysis for a pair with specific TF and trade style, send chart + results."""
+        from scanner.market_scanner import TF_DISPLAY_NAMES
+        tf_display = TF_DISPLAY_NAMES.get(tf, tf.upper())
+        style_icon = "\u26a1" if style == "scalp" else "\U0001f4ca"
+        style_label = "Scalp" if style == "scalp" else "Günlük"
+
+        await message.reply_text(
+            f"\U0001f50d <b>{pair}</b> analiz ediliyor...\n"
+            f"{style_icon} {style_label} | {tf_display}",
+            parse_mode="HTML",
+        )
+
+        if not self.scanner:
+            await message.reply_text("\u26a0\ufe0f Scanner aktif değil.")
+            return
+
+        try:
+            result = await self.scanner.analyze_pair(pair, timeframe=tf, trade_style=style)
+            analysis_text = result.get("analysis_text", "")
+            signal = result.get("signal")
+            has_setup = result.get("has_setup", False)
+            chart_path = result.get("chart_path")
+
+            # Send chart photo first
+            if chart_path:
+                import os
+                if os.path.exists(chart_path):
+                    fsize = os.path.getsize(chart_path)
+                    logger.info("Sending chart: %s (%d bytes)", chart_path, fsize)
+                    try:
+                        with open(chart_path, "rb") as photo:
+                            await message.reply_photo(photo=photo)
+                    except Exception as e:
+                        logger.error("Failed to send chart photo: %s", e, exc_info=True)
+                else:
+                    logger.error("Chart file not found: %s", chart_path)
+            else:
+                logger.warning("No chart_path returned for %s", pair)
+
+            keyboard = self._build_refresh_keyboard(
+                pair, tf, style, signal if has_setup else None,
+            )
+
+            msg = await message.reply_text(
+                analysis_text, parse_mode="HTML", reply_markup=keyboard,
+            )
+
+            if has_setup and signal:
+                await self.approval_handler.add_signal(
+                    signal, message_id=msg.message_id, chat_id=self.chat_id,
+                )
+
+        except Exception as e:
+            logger.error("Analyze command failed for %s: %s", pair, e)
+            await message.reply_text(f"\u274c Analiz hatasi: {e}")
+
+    async def _cmd_autotrade(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        auto = self.config.get("auto_trade", {})
+        current = auto.get("enabled", False)
+
+        if context.args and context.args[0].lower() in ("on", "off"):
+            new_state = context.args[0].lower() == "on"
+            auto["enabled"] = new_state
+            emoji = "\u2705" if new_state else "\u274c"
+            await update.message.reply_text(
+                f"{emoji} Oto-Trade: {'AKTIF' if new_state else 'PASIF'}"
+            )
+        else:
+            emoji = "\u2705" if current else "\u274c"
+            text = (
+                f"\U0001f916 <b>Oto-Trade</b>: {emoji} {'AKTIF' if current else 'PASIF'}\n\n"
+                f"Kullanım:\n"
+                f"/autotrade on — Aktifleştir\n"
+                f"/autotrade off — Pasifleştir\n"
+            )
+            await update.message.reply_text(text, parse_mode="HTML")
+
+    async def _cmd_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self._cmd_start(update, context)
+
+    # --- Callback Query Handler ---
+
+    async def _handle_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Route inline keyboard button presses."""
+        query = update.callback_query
+        await query.answer()
+
+        data = query.data
+
+        try:
+            if data.startswith("approve_"):
+                await self._cb_approve(query, data)
+            elif data.startswith("reject_"):
+                await self._cb_reject(query, data)
+            elif data.startswith("lev_"):
+                await self._cb_leverage(query, data)
+            elif data.startswith("amt_"):
+                await self._cb_amount(query, data)
+            elif data.startswith("back_lev_"):
+                await self._cb_back_leverage(query, data)
+            elif data.startswith("exec_"):
+                await self._cb_execute(query, data)
+            elif data.startswith("cancel_"):
+                await self._cb_cancel(query, data)
+            elif data.startswith("azst_"):
+                await self._cb_analyze_style(query, data)
+            elif data.startswith("aztf_"):
+                await self._cb_analyze_tf(query, data)
+            elif data.startswith("azr_"):
+                await self._cb_analyze_refresh(query, data)
+            elif data.startswith("az_"):
+                await self._cb_analyze_pair(query, data)
+            elif data.startswith("closepos_"):
+                await self._cb_close_position(query, data)
+            elif data.startswith("detail_"):
+                await self._cb_detail_analyze(query, data)
+            else:
+                logger.warning("Unknown callback: %s", data)
+        except Exception as e:
+            logger.error("Callback error: %s — %s", data, e)
+            await query.edit_message_text(f"\u274c Hata: {e}")
+
+    async def _cb_approve(self, query, data: str) -> None:
+        """Handle signal approval → show leverage keyboard."""
+        parts = data.split("_", 2)
+        pair = parts[1]
+        direction = parts[2]
+
+        ps = self.approval_handler.handle_approve(pair, direction)
+        if not ps:
+            await query.edit_message_text("\u23f3 Sinyal süresi dolmuş.")
+            return
+
+        keyboard = format_leverage_keyboard(pair, direction)
+        await query.edit_message_text(
+            f"\u2705 <b>{pair} {direction.upper()}</b> onaylandi!\n\n"
+            f"Leverage seçin:",
+            parse_mode="HTML",
+            reply_markup=keyboard,
+        )
+
+    async def _cb_reject(self, query, data: str) -> None:
+        """Handle signal rejection."""
+        parts = data.split("_", 2)
+        pair = parts[1]
+        direction = parts[2]
+
+        self.approval_handler.handle_reject(pair, direction)
+        await query.edit_message_text(
+            f"\u274c <b>{pair} {direction.upper()}</b> reddedildi.",
+            parse_mode="HTML",
+        )
+
+    async def _cb_leverage(self, query, data: str) -> None:
+        """Handle leverage selection → show amount keyboard."""
+        # Format: lev_{leverage}_{pair}_{direction}
+        parts = data.split("_")
+        leverage = int(parts[1])
+        pair = parts[2]
+        direction = parts[3]
+
+        ps = self.approval_handler.handle_leverage(pair, direction, leverage)
+        if not ps:
+            await query.edit_message_text("\u23f3 Sinyal süresi dolmuş.")
+            return
+
+        keyboard = format_amount_keyboard(pair, direction, leverage)
+        await query.edit_message_text(
+            f"\U0001f4b0 <b>{pair} {direction.upper()}</b> | {leverage}x\n\n"
+            f"Bakiyenin yüzde kaçını kullanmak istiyorsunuz?",
+            parse_mode="HTML",
+            reply_markup=keyboard,
+        )
+
+    async def _cb_amount(self, query, data: str) -> None:
+        """Handle amount selection → show confirmation."""
+        # Format: amt_{pct}_{leverage}_{pair}_{direction}
+        parts = data.split("_")
+        amount_pct = int(parts[1])
+        leverage = int(parts[2])
+        pair = parts[3]
+        direction = parts[4]
+
+        ps = self.approval_handler.handle_amount(pair, direction, amount_pct)
+        if not ps:
+            await query.edit_message_text("\u23f3 Sinyal süresi dolmuş.")
+            return
+
+        # Get balance for confirmation display
+        balance = 0.0
+        if self.exchange:
+            try:
+                bal = await self.exchange.get_balance()
+                balance = bal.get("free", 0)
+            except Exception:
+                pass
+
+        message, keyboard = format_confirmation(
+            ps.signal, leverage, amount_pct, balance
+        )
+        await query.edit_message_text(
+            message, parse_mode="HTML", reply_markup=keyboard
+        )
+
+    async def _cb_back_leverage(self, query, data: str) -> None:
+        """Handle back button → return to leverage selection."""
+        # Format: back_lev_{pair}_{direction}
+        parts = data.split("_")
+        pair = parts[2]
+        direction = parts[3]
+
+        ps = self.approval_handler.handle_back_to_leverage(pair, direction)
+        if not ps:
+            await query.edit_message_text("\u23f3 Sinyal süresi dolmuş.")
+            return
+
+        keyboard = format_leverage_keyboard(pair, direction)
+        await query.edit_message_text(
+            f"\u2705 <b>{pair} {direction.upper()}</b>\n\nLeverage seçin:",
+            parse_mode="HTML",
+            reply_markup=keyboard,
+        )
+
+    async def _cb_execute(self, query, data: str) -> None:
+        """Handle GONDER button → execute the trade."""
+        # Format: exec_{leverage}_{amount_pct}_{pair}_{direction}
+        parts = data.split("_")
+        pair = parts[3]
+        direction = parts[4]
+
+        # Get balance
+        balance = 0.0
+        if self.exchange:
+            try:
+                bal = await self.exchange.get_balance()
+                balance = bal.get("free", 0)
+            except Exception:
+                pass
+
+        await query.edit_message_text(
+            f"\U0001f680 <b>{pair} {direction.upper()}</b> işlem gönderiliyor...",
+            parse_mode="HTML",
+        )
+
+        result = await self.approval_handler.handle_execute(pair, direction, balance)
+
+        if result and result.get("success"):
+            await query.edit_message_text(
+                f"\u2705 <b>İşlem Gönderildi!</b>\n\n"
+                f"Pair: {pair}\n"
+                f"Yon: {direction.upper()}\n"
+                f"Leverage: {result.get('leverage', 1)}x\n"
+                f"Miktar: %{result.get('amount_pct', 0)}\n"
+                f"Order ID: {result.get('order_id', '-')}",
+                parse_mode="HTML",
+            )
+        else:
+            error = result.get("error", "Bilinmeyen hata") if result else "Sinyal bulunamadi"
+            await query.edit_message_text(
+                f"\u274c <b>İşlem Başarısız</b>\n\n{error}",
+                parse_mode="HTML",
+            )
+
+    async def _cb_cancel(self, query, data: str) -> None:
+        """Handle IPTAL button at any step."""
+        parts = data.split("_", 2)
+        pair = parts[1]
+        direction = parts[2]
+
+        self.approval_handler.handle_cancel(pair, direction)
+        await query.edit_message_text(
+            f"\u274c <b>{pair} {direction.upper()}</b> iptal edildi.",
+            parse_mode="HTML",
+        )
+
+    async def _cb_analyze_pair(self, query, data: str) -> None:
+        """Handle pair selection from analyze keyboard → show TF keyboard."""
+        # data format: az_{pair}
+        pair = data[3:]  # strip "az_"
+
+        keyboard = self._build_tf_keyboard(pair)
+        await query.edit_message_text(
+            f"\U0001f50d <b>{pair}</b> için zaman dilimi seçin:",
+            parse_mode="HTML",
+            reply_markup=keyboard,
+        )
+
+    async def _cb_analyze_tf(self, query, data: str) -> None:
+        """Handle TF selection → show style keyboard."""
+        # data format: aztf_{pair}_{tf}
+        parts = data.split("_", 2)
+        # parts = ["aztf", "{pair}", "{tf}"]
+        rest = data[5:]  # strip "aztf_"
+        last_underscore = rest.rfind("_")
+        pair = rest[:last_underscore]
+        tf = rest[last_underscore + 1:]
+
+        from scanner.market_scanner import TF_DISPLAY_NAMES
+        tf_display = TF_DISPLAY_NAMES.get(tf, tf.upper())
+
+        keyboard = self._build_style_keyboard(pair, tf)
+        await query.edit_message_text(
+            f"\U0001f50d <b>{pair}</b> | {tf_display}\n\n"
+            f"İşlem tipi seçin:",
+            parse_mode="HTML",
+            reply_markup=keyboard,
+        )
+
+    async def _cb_analyze_style(self, query, data: str) -> None:
+        """Handle style selection → run analysis."""
+        # data format: azst_{pair}_{tf}_{style}
+        rest = data[5:]  # strip "azst_"
+        # Parse from end: last part is style, second-to-last is tf
+        last_underscore = rest.rfind("_")
+        style = rest[last_underscore + 1:]
+        before_style = rest[:last_underscore]
+        second_last = before_style.rfind("_")
+        tf = before_style[second_last + 1:]
+        pair = before_style[:second_last]
+
+        await self._run_analyze(query.message, pair, tf, style)
+
+    async def _cb_analyze_refresh(self, query, data: str) -> None:
+        """Handle YENILE button → re-run analysis with same TF and style."""
+        # data format: azr_{pair}_{tf}_{style}
+        rest = data[4:]  # strip "azr_"
+        last_underscore = rest.rfind("_")
+        style = rest[last_underscore + 1:]
+        before_style = rest[:last_underscore]
+        second_last = before_style.rfind("_")
+        tf = before_style[second_last + 1:]
+        pair = before_style[:second_last]
+
+        await query.edit_message_text(
+            f"\U0001f504 <b>{pair}</b> yeniden analiz ediliyor...",
+            parse_mode="HTML",
+        )
+
+        await self._run_analyze(query.message, pair, tf, style)
+
+    async def _cb_close_position(self, query, data: str) -> None:
+        """Handle position close confirmation."""
+        if data == "closepos_cancel":
+            await query.edit_message_text("\u274c Pozisyon kapatma iptal edildi.")
+            return
+
+        pair = data.replace("closepos_", "")
+
+        if not self.exchange:
+            await query.edit_message_text("\u274c Exchange bağlı değil.")
+            return
+
+        try:
+            result = await self.exchange.close_position(pair)
+            if result.status != "failed":
+                await query.edit_message_text(
+                    f"\u2705 <b>{pair}</b> pozisyonu kapatıldı.\n"
+                    f"Fiyat: {result.price:.4f}",
+                    parse_mode="HTML",
+                )
+            else:
+                await query.edit_message_text(f"\u274c Pozisyon kapatılamadı: {result.raw}")
+        except Exception as e:
+            await query.edit_message_text(f"\u274c Hata: {e}")
+
+    async def _cb_detail_analyze(self, query, data: str) -> None:
+        """Handle 'Detaylı Analiz' button — show the signal's existing AI analysis."""
+        # data format: detail_PAIR_DIRECTION_TF
+        parts = data.split("_")
+        if len(parts) < 3:
+            return
+        pair = parts[1]
+        direction = parts[2]
+        if "/" not in pair:
+            pair = pair + "/USDT"
+
+        # Look up signal from approval handler
+        key = f"{pair}_{direction}"
+        ps = self.approval_handler._pending.get(key) if self.approval_handler else None
+
+        if ps and ps.signal and ps.signal.ai_analysis:
+            ai = ps.signal.ai_analysis
+            sig = ps.signal
+
+            analysis_text = ai.get("analysis", "")
+            risk_text = ai.get("risk_assessment", "")
+            key_levels = ai.get("key_levels", [])
+            red_flags = ai.get("red_flags", [])
+
+            lines = [
+                f"\U0001f50d <b>{pair} Detaylı Analiz</b>",
+                f"",
+            ]
+
+            if analysis_text:
+                lines.append(f"\U0001f4ac <b>AI Analizi:</b>")
+                lines.append(f"<i>{analysis_text}</i>")
+                lines.append("")
+
+            if risk_text:
+                lines.append(f"\u26a0\ufe0f <b>Risk Değerlendirmesi:</b>")
+                lines.append(f"<i>{risk_text}</i>")
+                lines.append("")
+
+            if key_levels:
+                lines.append(f"\U0001f4cd <b>Önemli Seviyeler:</b>")
+                for lv in key_levels[:5]:
+                    if isinstance(lv, dict):
+                        lines.append(f"  \u2022 {lv.get('label', '')}: {lv.get('price', '')}")
+                    else:
+                        lines.append(f"  \u2022 {lv}")
+                lines.append("")
+
+            if red_flags:
+                lines.append(f"\U0001f6a9 <b>Dikkat Edilmesi Gerekenler:</b>")
+                for flag in red_flags[:5]:
+                    lines.append(f"  \u2022 {flag}")
+                lines.append("")
+
+            msg = "\n".join(lines)
+            await query.message.reply_text(msg, parse_mode="HTML")
+        else:
+            # Fallback: run fresh analyze if signal not found in pending
+            tf = parts[3] if len(parts) >= 4 else "15m"
+            style = "scalp" if tf in ("5m", "15m") else "daily"
+            await self._run_analyze(query.message, pair, tf, style)

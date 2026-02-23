@@ -1,0 +1,187 @@
+"""
+Database Manager — async PostgreSQL connection pool via asyncpg.
+
+Reads DATABASE_URL from environment variable (Railway injects this automatically).
+Falls back gracefully if no DB is configured (JSON fallback mode).
+"""
+
+import json
+import os
+from typing import Optional
+
+import asyncpg
+
+from core.utils import get_logger
+
+logger = get_logger(__name__)
+
+# SQL schema for auto-creation
+_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS trades (
+    id            TEXT PRIMARY KEY,
+    pair          TEXT NOT NULL,
+    direction     TEXT NOT NULL,
+    entry_price   DOUBLE PRECISION,
+    stop_loss     DOUBLE PRECISION,
+    take_profit   JSONB,
+    risk_reward   DOUBLE PRECISION,
+    confidence    INTEGER,
+    confidence_breakdown JSONB,
+    strategy_name TEXT,
+    trigger_reason TEXT,
+    timeframe     TEXT,
+    signal_time   TIMESTAMPTZ,
+    status        TEXT DEFAULT 'signal',
+    leverage      INTEGER,
+    amount        DOUBLE PRECISION,
+    order_id      TEXT,
+    fill_price    DOUBLE PRECISION,
+    fill_time     TIMESTAMPTZ,
+    exit_price    DOUBLE PRECISION,
+    exit_time     TIMESTAMPTZ,
+    exit_reason   TEXT,
+    pnl           DOUBLE PRECISION,
+    pnl_pct       DOUBLE PRECISION,
+    fees          DOUBLE PRECISION DEFAULT 0,
+    metadata      JSONB,
+    ai_analysis   JSONB,
+    created_at    TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_trades_status ON trades(status);
+CREATE INDEX IF NOT EXISTS idx_trades_pair ON trades(pair);
+CREATE INDEX IF NOT EXISTS idx_trades_signal_time ON trades(signal_time);
+
+CREATE TABLE IF NOT EXISTS signals (
+    id            SERIAL PRIMARY KEY,
+    pair          TEXT NOT NULL,
+    direction     TEXT,
+    strategy_name TEXT,
+    confidence    INTEGER,
+    entry_price   DOUBLE PRECISION,
+    stop_loss     DOUBLE PRECISION,
+    risk_reward   DOUBLE PRECISION,
+    timeframe     TEXT,
+    action        TEXT DEFAULT 'generated',
+    created_at    TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS scan_logs (
+    id            SERIAL PRIMARY KEY,
+    cycle_number  INTEGER,
+    pairs_scanned INTEGER,
+    signals_found INTEGER,
+    duration_ms   INTEGER,
+    created_at    TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS tracked_signals (
+    id            SERIAL PRIMARY KEY,
+    pair          TEXT NOT NULL,
+    direction     TEXT NOT NULL,
+    entry_price   DOUBLE PRECISION NOT NULL,
+    stop_loss     DOUBLE PRECISION NOT NULL,
+    take_profit   JSONB NOT NULL,
+    risk_reward   DOUBLE PRECISION,
+    confidence    INTEGER,
+    strategy_name TEXT,
+    timeframe     TEXT,
+    signal_time   TIMESTAMPTZ DEFAULT NOW(),
+    status        TEXT DEFAULT 'active',
+    tp1_hit_at    TIMESTAMPTZ,
+    tp2_hit_at    TIMESTAMPTZ,
+    sl_hit_at     TIMESTAMPTZ,
+    exit_price    DOUBLE PRECISION,
+    pnl_pct       DOUBLE PRECISION,
+    highest_rr    DOUBLE PRECISION DEFAULT 0,
+    confidence_breakdown JSONB,
+    ai_analysis   JSONB,
+    created_at    TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ts_status ON tracked_signals(status);
+CREATE INDEX IF NOT EXISTS idx_ts_pair ON tracked_signals(pair);
+"""
+
+# Migration SQL for existing tables (safe to run multiple times)
+_MIGRATION_SQL = """
+ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS confidence_breakdown JSONB;
+ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS ai_analysis JSONB;
+"""
+
+
+class DatabaseManager:
+    """Async PostgreSQL connection pool manager."""
+
+    def __init__(self, database_url: Optional[str] = None):
+        self.database_url = database_url or os.environ.get("DATABASE_URL", "")
+        self._pool: Optional[asyncpg.Pool] = None
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.database_url)
+
+    @property
+    def is_connected(self) -> bool:
+        return self._pool is not None
+
+    async def connect(self) -> bool:
+        """Connect to PostgreSQL and create pool."""
+        if not self.is_configured:
+            logger.warning("DATABASE_URL not set — running without database")
+            return False
+
+        try:
+            self._pool = await asyncpg.create_pool(
+                self.database_url,
+                min_size=2,
+                max_size=10,
+                command_timeout=30,
+            )
+            logger.info("Connected to PostgreSQL (pool: 2-10)")
+            return True
+        except Exception as e:
+            logger.error("Failed to connect to PostgreSQL: %s", e)
+            self._pool = None
+            return False
+
+    async def disconnect(self) -> None:
+        """Close the connection pool."""
+        if self._pool:
+            await self._pool.close()
+            self._pool = None
+            logger.info("Disconnected from PostgreSQL")
+
+    async def ensure_tables(self) -> None:
+        """Create tables if they don't exist, then run migrations."""
+        if not self._pool:
+            return
+        try:
+            await self._pool.execute(_SCHEMA_SQL)
+            await self._pool.execute(_MIGRATION_SQL)
+            logger.info("Database tables ensured")
+        except Exception as e:
+            logger.error("Failed to create tables: %s", e)
+
+    async def execute(self, query: str, *args) -> str:
+        """Execute a query (INSERT/UPDATE/DELETE)."""
+        if not self._pool:
+            raise ConnectionError("Database not connected")
+        return await self._pool.execute(query, *args)
+
+    async def fetch(self, query: str, *args) -> list[asyncpg.Record]:
+        """Fetch multiple rows."""
+        if not self._pool:
+            raise ConnectionError("Database not connected")
+        return await self._pool.fetch(query, *args)
+
+    async def fetch_one(self, query: str, *args) -> Optional[asyncpg.Record]:
+        """Fetch a single row."""
+        if not self._pool:
+            raise ConnectionError("Database not connected")
+        return await self._pool.fetchrow(query, *args)
+
+    async def fetch_val(self, query: str, *args):
+        """Fetch a single value."""
+        if not self._pool:
+            raise ConnectionError("Database not connected")
+        return await self._pool.fetchval(query, *args)

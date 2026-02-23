@@ -1,0 +1,35 @@
+{
+  "exchanges": {
+    "binance": {
+      "exchange_id": "binance",
+      "api_key": "",
+      "api_secret": "",
+      "sandbox": true,
+      "market_type": "future",
+      "rate_limits": {
+        "requests_per_minute": 1200
+      }
+    },
+    "bybit": {
+      "exchange_id": "bybit",
+      "api_key": "",
+      "api_secret": "",
+      "sandbox": true,
+      "market_type": "linear",
+      "rate_limits": {
+        "requests_per_minute": 120
+      }
+    },
+    "bitget": {
+      "exchange_id": "bitget",
+      "api_key": "",
+      "api_secret": "",
+      "password": "",
+      "sandbox": false,
+      "market_type": "swap",
+      "rate_limits": {
+        "requests_per_second": 20
+      }
+    }
+  }
+}
