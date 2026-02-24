@@ -737,7 +737,8 @@ KRİTİK TP KURALLARI (MATEMATİK KULLANMA, YAPIYI OKU):
 - TP2: Bir sonraki major yapısal direnç/destek noktası.
 - Hedefleri belirlerken Piyasada gerçekten var olan seviyeleri kullan, sırf "R:R tutsun" diye hayali matematiksel hedefler uydurma. Eğer yapısal hedefler çok kısaysa işlemi pas geç.
 
-CHECKLIST: Aşağıdaki her kriteri DİKKATLİCE değerlendir. true/false olarak işaretle:
+CHECKLIST (DUYGUSUZ VE OBJEKTİF OL):
+Aşağıdaki her kriteri DİKKATLİCE ve OBJEKTİF değerlendir. Sırf sinyal üretmek için şartları esnetme veya uydurma. Eğer bir şart tam olarak sağlanmıyorsa kesinlikle 'false' işaretle. true/false olarak puanla:
 - htf_trend_aligned: HTF trend, senin yön seçimini destekliyor mu?
 - mtf_trend_aligned: MTF trend uyumlu mu?
 - ltf_trend_aligned: LTF trend uyumlu mu?
@@ -1427,21 +1428,16 @@ async def generate_ai_analysis(
 
         # Strict validation based on mode
         if mode == "scan":
-            if len(tp_list) == 0:
-                logger.warning("AI-first: scan mode rejected because no TP provided for %s", pair)
-                return None
-                
-            tp1_distance = (tp_list[0] - entry) if direction == "long" else (entry - tp_list[0])
-            tp1_rr = tp1_distance / risk
-            
-            if tp1_rr < 2.0:
-                logger.info("AI-first skipped %s: Natural TP1 R:R is %.2f (requires >= 2.0R for scan)", pair, tp1_rr)
-                return None
-                
-            # Ensure TP2 is logically placed if not provided
             if len(tp_list) < 2:
-                next_tp = entry + (risk * 3.0) if direction == "long" else entry - (risk * 3.0)
-                tp_list.append(round(next_tp, 8))
+                logger.warning("AI-first: scan mode rejected because < 2 TPs provided for %s", pair)
+                return None
+                
+            tp2_distance = (tp_list[1] - entry) if direction == "long" else (entry - tp_list[1])
+            tp2_rr = tp2_distance / risk
+            
+            if tp2_rr < 2.0:
+                logger.info("AI-first skipped %s: Natural TP2 R:R is %.2f (requires >= 2.0R for TP2 in scan mode)", pair, tp2_rr)
+                return None
         else:
             # Analyze mode: keep AI's realistic TPs but enforce min 1R/1.5R
             if len(tp_list) < 2:
