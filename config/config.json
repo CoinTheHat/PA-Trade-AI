@@ -42,7 +42,7 @@
   "markets": {
     "crypto": {
       "enabled": true,
-      "default_exchange": "binance"
+      "default_exchange": "bitget"
     },
     "forex": {
       "enabled": true,
