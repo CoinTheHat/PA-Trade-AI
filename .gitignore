@@ -15,6 +15,7 @@ build/
 # Config - HASSAS BILGILER (API key, bot token, exchange password)
 config/config.json
 config/exchanges.json
+config/.db_url
 
 # Logs
 logs/*.log

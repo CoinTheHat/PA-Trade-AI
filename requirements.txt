@@ -14,7 +14,7 @@ anthropic>=0.40
 
 # Charting
 matplotlib>=3.8
-mplfinance>=0.12
+mplfinance>=0.12.10b0
 
 # Async / HTTP
 aiohttp>=3.9
