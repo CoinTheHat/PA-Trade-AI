@@ -275,9 +275,9 @@ class SignalTracker:
         tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
 
         # Half closed at TP1 (profit locked), half closed at entry (0)
-        # → PnL = TP1 profit / 2
+        # PnL = TP1 profit / 2  (always calculated from tp_list, not from in-memory hit time)
         pnl_pct = 0.0
-        if tp_list and sig.get("tp1_hit_at") is not None:
+        if tp_list and (sig.get("tp1_hit_at") is not None or sig.get("status") == "tp1_hit"):
             tp1 = tp_list[0]
             if sig["direction"] == "long":
                 tp1_pnl = (tp1 - entry) / entry * 100
