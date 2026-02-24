@@ -11,7 +11,7 @@ from typing import Optional
 import pandas as pd
 
 from strategies.base_strategy import BaseStrategy, EntrySetup, calc_atr
-from core import fvg_detector, market_structure
+from core import fvg_detector, market_structure, structure_patterns
 from core.utils import get_logger
 
 logger = get_logger(__name__)
@@ -43,16 +43,8 @@ class PaQml(BaseStrategy):
             return None
 
         htf_trend = int(htf_df["trend"].iloc[-1]) if "trend" in htf_df.columns else 0
-        # QML is a reversal pattern — HTF trend does NOT need to match direction.
-        # We only need *some* directional context to know which side is being reversed.
 
         cfg = self.get_config()
-        swings = market_structure.get_swing_levels(mtf_df, lookback=cfg["swing_lookback"])
-        highs = swings.get("swing_highs", [])
-        lows = swings.get("swing_lows", [])
-        if len(highs) < 3 and len(lows) < 3:
-            return self._no_setup("QML icin swing az")
-
         current_price = float(ltf_df["close"].iloc[-1])
         atr = calc_atr(ltf_df)
         max_dist_pct = max(
@@ -60,42 +52,30 @@ class PaQml(BaseStrategy):
             (atr / current_price * 100) * cfg["qml_proximity_atr"] if atr > 0 else 0.0,
         )
 
-        candidate = None
+        # 1. Detect True QML using the new structural algorithm (MTF first, then LTF fallback)
+        active_qmls = structure_patterns.get_active_qml(mtf_df, lookback=cfg["swing_lookback"])
+        if not active_qmls:
+            active_qmls = structure_patterns.get_active_qml(ltf_df, lookback=cfg["swing_lookback"])
+            if not active_qmls:
+                return self._no_setup("Aktif QML formasyonu bulunamadi")
 
-        # Bearish QML: h1 < h2 and h3 < h2 ; retest around h1 (left shoulder)
-        if len(highs) >= 3:
-            (_, h1), (_, h2), (_, h3) = highs[-3], highs[-2], highs[-1]
-            if h2 > h1 and h3 < h2:
-                qml_level = float(h1)
-                dist_pct = abs(qml_level - current_price) / max(current_price, 1e-12) * 100
-                if dist_pct <= max_dist_pct:
-                    candidate = {
-                        "direction": -1,
-                        "qml_level": qml_level,
-                        "head_level": float(h2),
-                        "confirmation_swing": float(h3),
-                        "dist_pct": dist_pct,
-                        "pattern": "bearish_qml",
-                    }
+        # Get the most recent valid QML (sorted by age)
+        qml = active_qmls[0]
+        qml_level = float(qml["level"])
+        
+        # 2. Check proximity (Price must be pulling back to the Left Shoulder)
+        dist_pct = abs(qml_level - current_price) / max(current_price, 1e-12) * 100
+        if dist_pct > max_dist_pct:
+            return self._no_setup("QML mevcut ama fiyattan cok uzak")
 
-        # Bullish QML: l1 > l2 and l3 > l2 ; retest around l1
-        if candidate is None and len(lows) >= 3:
-            (_, l1), (_, l2), (_, l3) = lows[-3], lows[-2], lows[-1]
-            if l2 < l1 and l3 > l2:
-                qml_level = float(l1)
-                dist_pct = abs(qml_level - current_price) / max(current_price, 1e-12) * 100
-                if dist_pct <= max_dist_pct:
-                    candidate = {
-                        "direction": 1,
-                        "qml_level": qml_level,
-                        "head_level": float(l2),
-                        "confirmation_swing": float(l3),
-                        "dist_pct": dist_pct,
-                        "pattern": "bullish_qml",
-                    }
-
-        if candidate is None:
-            return self._no_setup("QML pattern/proximity yok")
+        candidate = {
+            "direction": qml["direction"],
+            "qml_level": qml_level,
+            "head_level": float(qml["head"]),
+            "confirmation_swing": float(qml["msb"]),
+            "dist_pct": dist_pct,
+            "pattern": ("bullish_qml" if qml["direction"] == 1 else "bearish_qml"),
+        }
 
         # QML is a reversal — HTF trend can be opposite (that's what we're reversing).
         # Require at least MTF or LTF structural shift (CHoCH/BOS) as evidence of reversal.

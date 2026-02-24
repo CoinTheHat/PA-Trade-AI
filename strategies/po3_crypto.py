@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 from strategies.base_strategy import BaseStrategy, EntrySetup, calc_atr
-from core import fvg_detector
+from core import fvg_detector, order_block
 from core.utils import get_logger
 
 logger = get_logger(__name__)
@@ -163,6 +163,42 @@ class Po3Crypto(BaseStrategy):
 
         direction = int(manipulation["direction"])
 
+        # ALFA CRYPTO REQUIREMENT: The sweep MUST tap into a valid HTF/MTF POI
+        tapped_poi = False
+        poi_conf = ""
+        
+        # Get HTF OBs and FVGs
+        htf_obs = order_block.get_active_obs(htf_df, lookback=80)
+        htf_fvgs = fvg_detector.get_active_fvgs(htf_df, lookback=40)
+        # Also check MTF just in case it's a strong MTF level
+        mtf_obs = order_block.get_active_obs(mtf_df, lookback=80)
+        
+        # Combine valid POIs in our direction
+        valid_pois = []
+        for src, name in [(htf_obs, "HTF OB"), (htf_fvgs, "HTF FVG"), (mtf_obs, "MTF OB")]:
+            valid_pois.extend([{"top": p["top"], "bottom": p["bottom"], "name": name} for p in src if p["direction"] == direction])
+            
+        # Check if the sweep_price is inside or beyond the POI (tapped it)
+        sweep_price = manipulation["sweep_price"]
+        for poi in valid_pois:
+            if direction == 1:
+                # Bullish sweep (downwards) must reach at least the top of the POI
+                if sweep_price <= poi["top"]:
+                    tapped_poi = True
+                    poi_conf = poi["name"]
+                    break
+            else:
+                # Bearish sweep (upwards) must reach at least the bottom of the POI
+                if sweep_price >= poi["bottom"]:
+                    tapped_poi = True
+                    poi_conf = poi["name"]
+                    break
+
+        if not tapped_poi:
+            return self._no_setup("Manipulation var ama HTF POI temas etmedi (ALFA Kurali ihlali)")
+
+        manipulation["poi_tapped"] = poi_conf
+
         # Displacement check — strong momentum candle after manipulation
         from core.signal_engine import _has_displacement
         if not _has_displacement(ltf_df, direction, lookback=8):
@@ -245,7 +281,7 @@ class Po3Crypto(BaseStrategy):
             entry_type=entry_type,
             stop_loss=round(stop_loss, 8),
             take_profit=[round(tp1, 8), round(tp2, 8)],
-            trigger_reason=f"PO3 Crypto ({analysis['manipulation']['side']} + {analysis['distribution_confirm']})",
+            trigger_reason=f"PO3 Crypto ({analysis['manipulation']['side']} into {analysis['manipulation']['poi_tapped']} + {analysis['distribution_confirm']})",
             metadata={
                 "strategy": "po3_crypto",
                 "base_confidence": BASE_CONFIDENCE,

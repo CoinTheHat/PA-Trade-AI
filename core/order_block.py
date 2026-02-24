@@ -5,7 +5,6 @@ Wraps smartmoneyconcepts library.
 
 import pandas as pd
 import numpy as np
-from smartmoneyconcepts import smc
 
 from core.utils import validate_ohlcv, get_logger
 from core.market_structure import _get_swing_result
@@ -15,74 +14,162 @@ logger = get_logger(__name__)
 _OB_CACHE = "_smc_ob"
 
 
-def _get_ob_result(
-    df: pd.DataFrame,
-    swing_length: int = 5,
-    close_mitigation: bool = False,
-) -> pd.DataFrame:
-    """Get cached or compute Order Blocks from smc."""
-    cache_key = f"{_OB_CACHE}_{swing_length}_{close_mitigation}"
-    if cache_key in df.attrs:
-        return df.attrs[cache_key]
-
-    ohlc = df[["open", "high", "low", "close", "volume"]].copy()
-    swing_hl = _get_swing_result(df, swing_length)
-    result = smc.ob(ohlc, swing_hl, close_mitigation=close_mitigation)
-    df.attrs[cache_key] = result
-    return result
-
-
 def detect_order_blocks(
     df: pd.DataFrame,
     swing_length: int = 5,
     close_mitigation: bool = False,
 ) -> pd.DataFrame:
-    """Detect Order Blocks.
+    """Detect Order Blocks using VEGAlgo (MSB Confirmed) logic.
 
-    Bullish OB: last bearish candle before a strong upward move.
-    Bearish OB: last bullish candle before a strong downward move.
+    Bullish OB: last bearish candle before a strong upward move that breaks a Swing High.
+    Bearish OB: last bullish candle before a strong downward move that breaks a Swing Low.
 
     Adds columns:
         ob (int): 1=bullish, -1=bearish, 0=none
         ob_top (float): upper boundary
         ob_bottom (float): lower boundary
         ob_volume (float): volume at the OB
-        ob_strength (float): 0-1 strength indicator
+        ob_strength (float): 1.0 for MSB confirmed
     """
     validate_ohlcv(df)
 
-    result = _get_ob_result(df, swing_length, close_mitigation)
+    n = len(df)
+    if n < swing_length * 2:
+        return df
 
-    # smc returns RangeIndex — use .values for positional alignment
-    ob_col = pd.Series(
-        result["OB"].values if "OB" in result.columns else np.full(len(df), np.nan),
-        index=df.index,
-    )
-    top_col = pd.Series(
-        result["Top"].values if "Top" in result.columns else np.full(len(df), np.nan),
-        index=df.index,
-    )
-    bottom_col = pd.Series(
-        result["Bottom"].values if "Bottom" in result.columns else np.full(len(df), np.nan),
-        index=df.index,
-    )
-    vol_col = pd.Series(
-        result["OBVolume"].values if "OBVolume" in result.columns else np.full(len(df), np.nan),
-        index=df.index,
-    )
-    pct_col = pd.Series(
-        result["Percentage"].values if "Percentage" in result.columns else np.full(len(df), np.nan),
-        index=df.index,
-    )
+    # We will initialize new columns
+    df["ob"] = 0
+    df["ob_top"] = np.nan
+    df["ob_bottom"] = np.nan
+    df["ob_volume"] = np.nan
+    df["ob_strength"] = np.nan
+    
+    if "ob_mitigated" not in df.columns:
+        df["ob_mitigated"] = False
 
-    df["ob"] = ob_col.fillna(0).astype(int)
-    df["ob_top"] = top_col
-    df["ob_bottom"] = bottom_col
-    df["ob_volume"] = vol_col
-    df["ob_strength"] = pct_col.clip(0, 1)
+    high = df['high'].values
+    low = df['low'].values
+    close = df['close'].values
+    open_ = df['open'].values
+    vol = df.get('volume', pd.Series(np.zeros(n))).values
+    
+    # Pre-calculate Swing Highs and Lows
+    is_swing_high = np.zeros(n, dtype=bool)
+    is_swing_low = np.zeros(n, dtype=bool)
+    
+    for i in range(swing_length, n - swing_length):
+        if high[i] == np.max(high[i - swing_length : i + swing_length + 1]):
+            is_swing_high[i] = True
+        if low[i] == np.min(low[i - swing_length : i + swing_length + 1]):
+            is_swing_low[i] = True
+            
+    last_swing_high = np.nan
+    last_swing_low = np.nan
+    last_swing_high_bar = -1
+    last_swing_low_bar = -1
+    swing_high_breached = False
+    swing_low_breached = False
+    
+    pending_obs = [] 
+    
+    ob_series = np.zeros(n, dtype=int)
+    top_series = np.full(n, np.nan)
+    bot_series = np.full(n, np.nan)
+    vol_series = np.full(n, np.nan)
+    
+    for i in range(swing_length, n):
+        pivot_idx = i - swing_length
+        if is_swing_high[pivot_idx]:
+            last_swing_high = high[pivot_idx]
+            last_swing_high_bar = pivot_idx
+            swing_high_breached = False
+            
+        if is_swing_low[pivot_idx]:
+            last_swing_low = low[pivot_idx]
+            last_swing_low_bar = pivot_idx
+            swing_low_breached = False
+            
+        high_breached = not np.isnan(last_swing_high) and not swing_high_breached and high[i] > last_swing_high
+        low_breached = not np.isnan(last_swing_low) and not swing_low_breached and low[i] < last_swing_low
+        
+        if high_breached:
+            swing_high_breached = True
+            already_pending = any(p['is_bullish'] and abs(p['level'] - last_swing_high) < 1e-8 for p in pending_obs)
+            if not already_pending:
+                for j in range(1, 150): # Lookback limit
+                    idx = i - j
+                    if idx <= last_swing_high_bar or idx < 0:
+                        break
+                    if close[idx] < open_[idx]: # Bearish candle before breach
+                        pending_obs.append({
+                            'level': last_swing_high,
+                            'ob_bar': idx,
+                            'top': high[idx],
+                            'bot': low[idx],
+                            'vol': vol[idx],
+                            'is_bullish': True,
+                            'breach_bar': i
+                        })
+                        break
+                        
+        if low_breached:
+            swing_low_breached = True
+            already_pending = any(not p['is_bullish'] and abs(p['level'] - last_swing_low) < 1e-8 for p in pending_obs)
+            if not already_pending:
+                for j in range(1, 150):
+                    idx = i - j
+                    if idx <= last_swing_low_bar or idx < 0:
+                        break
+                    if close[idx] > open_[idx]: # Bullish candle before breach
+                        pending_obs.append({
+                            'level': last_swing_low,
+                            'ob_bar': idx,
+                            'top': high[idx],
+                            'bot': low[idx],
+                            'vol': vol[idx],
+                            'is_bullish': False,
+                            'breach_bar': i
+                        })
+                        break
+                        
+        # Must CONFIRM with Market Structure Break (Close beyond pivot)
+        bullish_msb = not np.isnan(last_swing_high) and close[i] > last_swing_high and close[i-1] <= last_swing_high
+        bearish_msb = not np.isnan(last_swing_low) and close[i] < last_swing_low and close[i-1] >= last_swing_low
+        
+        remaining_pending = []
+        for p in pending_obs:
+            confirmed = False
+            if p['is_bullish'] and bullish_msb and abs(p['level'] - last_swing_high) < 1e-8:
+                ob_idx = p['ob_bar']
+                ob_series[ob_idx] = 1
+                top_series[ob_idx] = p['top']
+                bot_series[ob_idx] = p['bot']
+                vol_series[ob_idx] = p['vol']
+                confirmed = True
+            elif not p['is_bullish'] and bearish_msb and abs(p['level'] - last_swing_low) < 1e-8:
+                ob_idx = p['ob_bar']
+                ob_series[ob_idx] = -1
+                top_series[ob_idx] = p['top']
+                bot_series[ob_idx] = p['bot']
+                vol_series[ob_idx] = p['vol']
+                confirmed = True
+                
+            if not confirmed:
+                remaining_pending.append(p)
+                
+        pending_obs = remaining_pending
+
+        # Age out stale pending OBs (avoid memory leak from orphaned entries)
+        pending_obs = [p for p in pending_obs if i - p['breach_bar'] < 100]
+
+    df["ob"] = pd.Series(ob_series, index=df.index)
+    df["ob_top"] = pd.Series(top_series, index=df.index)
+    df["ob_bottom"] = pd.Series(bot_series, index=df.index)
+    df["ob_volume"] = pd.Series(vol_series, index=df.index)
+    df["ob_strength"] = pd.Series(np.where(ob_series != 0, 1.0, np.nan), index=df.index)
 
     logger.debug(
-        "Order Blocks detected: %d bullish, %d bearish",
+        "VEGAlgo Order Blocks detected: %d bullish, %d bearish",
         (df["ob"] == 1).sum(),
         (df["ob"] == -1).sum(),
     )

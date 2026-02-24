@@ -149,6 +149,26 @@ class TrendPullback(BaseStrategy):
         if entry_zone is None:
             return self._no_setup("Yakin OB/FVG yok")
 
+        # --- NEW PULLBACK & TRIGGER LOGIC ---
+        ltf_confirmed = False
+        conf_reason = ""
+
+        # 1. Require LTF structure shift (CHoCH/BOS) to confirm the pullback ended
+        for col in ("choch", "bos"):
+            if col in ltf_df.columns and (ltf_df[col].iloc[-8:] == direction).any():
+                ltf_confirmed = True
+                conf_reason = f"LTF {col.upper()}"
+                break
+                
+        # 2. Or require a liquidity sweep rejection candle at the POI
+        if not ltf_confirmed and "sweep" in ltf_df.columns:
+            if (ltf_df["sweep"].iloc[-4:] == direction).any():
+                ltf_confirmed = True
+                conf_reason = "LTF Sweep Rejection"
+
+        if not ltf_confirmed:
+            return self._no_setup(f"POI temas var ({entry_source}) ama LTF donus onayi yok (Bicak tutulmaz)")
+
         in_kz = bool(ltf_df["in_kill_zone"].iloc[-1]) if "in_kill_zone" in ltf_df.columns else False
         kz_name = str(ltf_df["kill_zone"].iloc[-1]) if "kill_zone" in ltf_df.columns else ""
 
@@ -161,6 +181,7 @@ class TrendPullback(BaseStrategy):
             "aligned_count": aligned_count,
             "entry_zone": entry_zone,
             "entry_source": entry_source,
+            "confirmation": conf_reason,
             "in_kill_zone": in_kz,
             "kill_zone_name": kz_name,
         }
@@ -177,15 +198,33 @@ class TrendPullback(BaseStrategy):
 
         entry_price = zone["midpoint"]
         ltf_df = self._get_tf_by_role(df_dict, "ltf")
-        mtf_df = self._get_tf_by_role(df_dict, "mtf") or ltf_df
+        mtf_df = self._get_tf_by_role(df_dict, "mtf")
+        if mtf_df is None:
+            mtf_df = ltf_df
         atr = calc_atr(ltf_df)
 
         # Min zone size check — reject tiny zones
         zone_size_pct = (zone["top"] - zone["bottom"]) / entry_price * 100
-        if zone_size_pct < 1.0:
+        if zone_size_pct < 0.1:
             return None
 
-        ref_level = zone["bottom"] if direction == 1 else zone["top"]
+        # --- INTELLIGENT STOP LOSS LOGIC ---
+        # Instead of placing SL tightly under the OB, place it under the actual swing low of the pullback
+        swings = market_structure.get_swing_levels(ltf_df, lookback=30)
+        lows = swings.get("swing_lows", [])
+        highs = swings.get("swing_highs", [])
+        
+        if direction == 1 and lows:
+            ref_level = float(lows[-1][1])
+            # Ensure SL is not placed artificially high if the zone bottom is deeper
+            ref_level = min(ref_level, float(zone["bottom"])) 
+        elif direction == -1 and highs:
+            ref_level = float(highs[-1][1])
+            # Ensure SL is not placed artificially low if the zone top is higher
+            ref_level = max(ref_level, float(zone["top"]))
+        else:
+            ref_level = zone["bottom"] if direction == 1 else zone["top"]
+
         result = self.calc_structural_sl_tp(direction, entry_price, ref_level, ltf_df, mtf_df, atr)
         if result is None:
             return None
@@ -197,18 +236,17 @@ class TrendPullback(BaseStrategy):
             return None
 
         dir_str = "long" if direction == 1 else "short"
-        source = zone["source"]
         return EntrySetup(
             direction=dir_str,
             entry_price=round(entry_price, 8),
-            entry_type="limit",
+            entry_type="market", # Enter at market since LTF confirmation just printed
             stop_loss=round(stop_loss, 8),
             take_profit=[round(tp1, 8), round(tp2, 8)],
-            trigger_reason=f"Trend Pullback: {source} @ ${entry_price:,.2f} ({analysis['aligned_count']}/3 TF)",
+            trigger_reason=f"Trend Pullback: {analysis['entry_source']} + {analysis['confirmation']} @ ${entry_price:,.2f} ({analysis['aligned_count']}/3 TF)",
             metadata={
                 "strategy": "trend_pullback",
                 "base_confidence": BASE_CONFIDENCE,
-                "entry_source": source,
+                "entry_source": analysis["entry_source"],
                 "aligned_count": analysis["aligned_count"],
                 "in_kill_zone": analysis.get("in_kill_zone", False),
                 "kill_zone_name": analysis.get("kill_zone_name", ""),
@@ -233,7 +271,8 @@ class TrendPullback(BaseStrategy):
         if result and result.get("setup_valid"):
             d = "LONG" if result["setup_direction"] == 1 else "SHORT"
             src = result.get("entry_source", "?")
-            return f"✅ {d} Trend Pullback ({src}, {result['aligned_count']}/3 TF)"
+            conf = result.get("confirmation", "")
+            return f"✅ {d} Trend Pullback ({src} + {conf}, {result['aligned_count']}/3 TF)"
         if result and result.get("_status"):
             return f"⏳ {result['_status']}"
         return "⏳ Trend alignment bekleniyor"

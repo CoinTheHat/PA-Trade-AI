@@ -5,7 +5,6 @@ Wraps smartmoneyconcepts library.
 
 import pandas as pd
 import numpy as np
-from smartmoneyconcepts import smc
 
 from core.utils import validate_ohlcv, get_logger
 
@@ -30,77 +29,92 @@ class FVGFilter:
     }
 
 
-def _get_fvg_result(
-    df: pd.DataFrame, join_consecutive: bool = False
-) -> pd.DataFrame:
-    """Get cached or compute FVG from smc."""
-    cache_key = f"{_FVG_CACHE}_{join_consecutive}"
-    if cache_key in df.attrs:
-        return df.attrs[cache_key]
-
-    ohlc = df[["open", "high", "low", "close", "volume"]].copy()
-    result = smc.fvg(ohlc, join_consecutive=join_consecutive)
-    df.attrs[cache_key] = result
-    return result
-
+_FVG_CACHE = "_smc_fvg"
 
 def detect_fvg(
     df: pd.DataFrame,
-    min_gap_pct: float = 0.05,
+    atr_threshold: float = 0.5,
     join_consecutive: bool = False,
 ) -> pd.DataFrame:
-    """Detect Fair Value Gaps.
+    """Detect Fair Value Gaps using LuxAlgo Liquidity Voids logic.
 
-    Bullish FVG: previous candle high < next candle low (gap up).
-    Bearish FVG: previous candle low > next candle high (gap down).
+    Filters out market noise by requiring the gap size to be greater than
+    a percentage (atr_threshold) of the 144-period ATR.
+
+    Bullish FVG: low[i] - high[i-2] > ATR threshold
+    Bearish FVG: low[i-2] - high[i] > ATR threshold
 
     Args:
-        min_gap_pct: Minimum gap size as percentage of close price.
+        atr_threshold: Multiplier for ATR(144). LuxAlgo default is 0.5.
         join_consecutive: Whether to merge consecutive FVGs.
-
-    Adds columns:
-        fvg (int): 1=bullish, -1=bearish, 0=none
-        fvg_top (float): upper boundary of gap
-        fvg_bottom (float): lower boundary of gap
-        fvg_midpoint (float): (top + bottom) / 2
-        fvg_gap_pct (float): gap size as percentage of close
     """
     validate_ohlcv(df)
+    n = len(df)
+    if n < 3:
+        return df
 
-    result = _get_fvg_result(df, join_consecutive)
+    # We will initialize new columns
+    df["fvg"] = 0
+    df["fvg_top"] = np.nan
+    df["fvg_bottom"] = np.nan
+    df["fvg_midpoint"] = np.nan
+    df["fvg_gap_pct"] = np.nan
+    
+    if "fvg_mitigated" not in df.columns:
+        df["fvg_mitigated"] = False
 
-    # smc returns RangeIndex — use .values for positional alignment
-    fvg_col = pd.Series(
-        result["FVG"].values if "FVG" in result.columns else np.full(len(df), np.nan),
-        index=df.index,
+    high = df['high'].values
+    low = df['low'].values
+    close = df['close'].values
+    
+    # Calculate True Range and 144-period ATR using pandas for simplicity and exactness
+    tr = np.maximum(
+        high - low,
+        np.maximum(
+            np.abs(high - np.roll(close, 1)),
+            np.abs(low - np.roll(close, 1))
+        )
     )
-    top_col = pd.Series(
-        result["Top"].values if "Top" in result.columns else np.full(len(df), np.nan),
-        index=df.index,
-    )
-    bottom_col = pd.Series(
-        result["Bottom"].values if "Bottom" in result.columns else np.full(len(df), np.nan),
-        index=df.index,
-    )
+    tr[0] = high[0] - low[0] # Handle first True Range
+    atr = pd.Series(tr).rolling(window=144, min_periods=1).mean().values
+    
+    # LuxAlgo Gap Threshold
+    lq_thr = atr * atr_threshold
 
-    # Calculate gap percentage
-    gap_size = (top_col - bottom_col).abs()
-    gap_pct = (gap_size / df["close"]) * 100
+    fvg_series = np.zeros(n, dtype=int)
+    top_series = np.full(n, np.nan)
+    bot_series = np.full(n, np.nan)
+    
+    for i in range(2, n):
+        # Bullish FVG
+        bullish_gap = low[i] - high[i-2]
+        if bullish_gap > lq_thr[i] and low[i] > high[i-2] and close[i-1] > high[i-2]:
+            fvg_series[i-1] = 1 # FVG exists ON the middle candle
+            top_series[i-1] = low[i]
+            bot_series[i-1] = high[i-2]
+            
+        # Bearish FVG
+        bearish_gap = low[i-2] - high[i]
+        if bearish_gap > lq_thr[i] and high[i] < low[i-2] and close[i-1] < low[i-2]:
+            fvg_series[i-1] = -1
+            top_series[i-1] = low[i-2]
+            bot_series[i-1] = high[i]
 
-    # Apply min gap filter
-    mask = fvg_col.notna() & (gap_pct >= min_gap_pct)
+    df["fvg"] = pd.Series(fvg_series, index=df.index)
+    df["fvg_top"] = pd.Series(top_series, index=df.index)
+    df["fvg_bottom"] = pd.Series(bot_series, index=df.index)
+    df["fvg_midpoint"] = pd.Series((top_series + bot_series) / 2, index=df.index)
+    
+    gap_size = np.abs(top_series - bot_series)
+    df["fvg_gap_pct"] = pd.Series((gap_size / close) * 100, index=df.index)
 
-    df["fvg"] = np.where(mask, fvg_col.fillna(0).astype(int), 0)
-    df["fvg_top"] = np.where(mask, top_col, np.nan)
-    df["fvg_bottom"] = np.where(mask, bottom_col, np.nan)
-    df["fvg_midpoint"] = np.where(mask, (top_col + bottom_col) / 2, np.nan)
-    df["fvg_gap_pct"] = np.where(mask, gap_pct, np.nan)
-
+    # Optional: Apply join_consecutive logic if needed 
+    # (Leaving it simple for now, as LuxAlgo simply stacks boxes physically on chart)
+    
     logger.debug(
-        "FVG detected: %d bullish, %d bearish (min_gap_pct=%.2f%%)",
+        "LuxAlgo FVGs detected (ATR Filtered): %d bullish, %d bearish",
         (df["fvg"] == 1).sum(),
         (df["fvg"] == -1).sum(),
-        min_gap_pct,
     )
     return df
 
@@ -171,7 +185,7 @@ def get_active_fvgs(df: pd.DataFrame, lookback: int = 100) -> list[dict]:
     Returns list of dicts sorted by proximity to current price (closest first):
         {index, direction, top, bottom, midpoint, gap_pct, age, mitigation_pct}
     """
-    if "fvg_mitigated" not in df.columns:
+    if "fvg_mitigation_pct" not in df.columns:
         check_fvg_mitigation(df)
 
     current_price = df["close"].iloc[-1]
