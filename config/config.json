@@ -4,7 +4,6 @@
   "active_concepts": [
     "sweep_fvg",
     "po3_amd",
-    "trend_pullback",
     "fvg_continuation",
     "fakey_reversal",
     "breakout_retest",
@@ -24,8 +23,7 @@
     "unicorn_model",
     "funding_rate_squeeze",
     "oi_divergence",
-    "silver_bullet",
-    "trend_pullback"
+    "silver_bullet"
   ],
   "active_strategy": "sweep_mss_fvg",
   "scan_interval": 60,
