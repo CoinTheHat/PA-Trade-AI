@@ -246,23 +246,14 @@ class SignalTracker:
 
         col = f"tp{tp_num}_hit_at"
         try:
-            if tp_num == 1:
-                # TP1: move stop to breakeven (entry) for the remaining half position
-                await self.db.execute(
-                    f"""UPDATE tracked_signals
-                        SET {col} = $1, status = $2, pnl_pct = $3, exit_price = $4, stop_loss = $5
-                        WHERE id = $6""",
-                    hit_time, f"tp{tp_num}_hit", pnl_pct, tp_price, entry, sig["id"],
-                )
-            else:
-                await self.db.execute(
-                    f"""UPDATE tracked_signals
-                        SET {col} = $1, status = $2, pnl_pct = $3, exit_price = $4
-                        WHERE id = $5""",
-                    hit_time, f"tp{tp_num}_hit", pnl_pct, tp_price, sig["id"],
-                )
+            await self.db.execute(
+                f"""UPDATE tracked_signals
+                    SET {col} = $1, status = $2, pnl_pct = $3, exit_price = $4
+                    WHERE id = $5""",
+                hit_time, f"tp{tp_num}_hit", pnl_pct, tp_price, sig["id"],
+            )
             logger.info(
-                "Signal #%d %s: TP%d hit at %s (PnL: %.2f%%) | stop → %.4f (BE)",
+                "Signal #%d %s: TP%d hit at %s (PnL: %.2f%%) | stop → %.4f (BE in memory)",
                 sig["id"], sig["pair"], tp_num, tp_price, pnl_pct, entry,
             )
         except Exception as e:

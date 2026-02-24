@@ -1,290 +1,412 @@
 <!DOCTYPE html>
 <html lang="tr">
+
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TradeAI Dashboard</title>
-<style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-:root {
-    --bg: #0d1117;
-    --bg2: #161b22;
-    --bg3: #1c2128;
-    --text: #e6edf3;
-    --text2: #8b949e;
-    --green: #3fb950;
-    --red: #f85149;
-    --yellow: #d29922;
-    --blue: #58a6ff;
-    --border: #30363d;
-}
-body {
-    background: var(--bg);
-    color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace;
-    padding: 16px;
-    max-width: 1400px;
-    margin: 0 auto;
-}
-/* Header */
-.header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 16px 0;
-    border-bottom: 1px solid var(--border);
-    margin-bottom: 20px;
-}
-.header h1 { font-size: 22px; }
-.status-badge {
-    padding: 6px 14px;
-    border-radius: 20px;
-    font-size: 13px;
-    font-weight: 600;
-}
-.status-online { background: rgba(63,185,80,0.15); color: var(--green); }
-.status-offline { background: rgba(248,81,73,0.15); color: var(--red); }
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TradeAI Dashboard</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
 
-/* Stats cards */
-.stats-row {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-    gap: 12px;
-    margin-bottom: 20px;
-}
-.stat-card {
-    background: var(--bg2);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 16px;
-    text-align: center;
-}
-.stat-card .label { color: var(--text2); font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
-.stat-card .value { font-size: 28px; font-weight: 700; margin-top: 4px; }
-.stat-card .value.green { color: var(--green); }
-.stat-card .value.red { color: var(--red); }
-.stat-card .value.yellow { color: var(--yellow); }
-.stat-card .value.blue { color: var(--blue); }
+        :root {
+            --bg: #0d1117;
+            --bg2: #161b22;
+            --bg3: #1c2128;
+            --text: #e6edf3;
+            --text2: #8b949e;
+            --green: #3fb950;
+            --red: #f85149;
+            --yellow: #d29922;
+            --blue: #58a6ff;
+            --border: #30363d;
+        }
 
-/* Filters */
-.filters {
-    display: flex;
-    gap: 8px;
-    margin-bottom: 16px;
-    flex-wrap: wrap;
-}
-.filter-btn {
-    background: var(--bg2);
-    border: 1px solid var(--border);
-    color: var(--text2);
-    padding: 6px 16px;
-    border-radius: 6px;
-    cursor: pointer;
-    font-size: 13px;
-    transition: all 0.15s;
-}
-.filter-btn:hover { border-color: var(--blue); color: var(--text); }
-.filter-btn.active { background: rgba(88,166,255,0.15); border-color: var(--blue); color: var(--blue); }
+        body {
+            background: var(--bg);
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace;
+            padding: 16px;
+            max-width: 1400px;
+            margin: 0 auto;
+        }
 
-/* Table */
-.table-wrap {
-    background: var(--bg2);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    overflow-x: auto;
-}
-table { width: 100%; border-collapse: collapse; }
-th {
-    background: var(--bg3);
-    color: var(--text2);
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    padding: 10px 12px;
-    text-align: left;
-    white-space: nowrap;
-}
-td {
-    padding: 10px 12px;
-    border-top: 1px solid var(--border);
-    font-size: 13px;
-    white-space: nowrap;
-}
-tr:hover { background: rgba(255,255,255,0.02); }
+        /* Header */
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 16px 0;
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 20px;
+        }
 
-/* Status badges */
-.badge {
-    display: inline-block;
-    padding: 2px 10px;
-    border-radius: 12px;
-    font-size: 11px;
-    font-weight: 600;
-}
-.badge-active { background: rgba(210,153,34,0.15); color: var(--yellow); }
-.badge-tp { background: rgba(63,185,80,0.15); color: var(--green); }
-.badge-sl { background: rgba(248,81,73,0.15); color: var(--red); }
-.badge-be { background: rgba(210,153,34,0.15); color: var(--yellow); }
-.badge-expired { background: rgba(139,148,158,0.15); color: var(--text2); }
-.badge-long { background: rgba(63,185,80,0.1); color: var(--green); }
-.badge-short { background: rgba(248,81,73,0.1); color: var(--red); }
+        .header h1 {
+            font-size: 22px;
+        }
 
-.pnl-pos { color: var(--green); font-weight: 600; }
-.pnl-neg { color: var(--red); font-weight: 600; }
+        .status-badge {
+            padding: 6px 14px;
+            border-radius: 20px;
+            font-size: 13px;
+            font-weight: 600;
+        }
 
-/* Footer */
-.footer {
-    text-align: center;
-    color: var(--text2);
-    font-size: 12px;
-    margin-top: 20px;
-    padding: 12px;
-}
-.empty-state {
-    text-align: center;
-    padding: 40px;
-    color: var(--text2);
-}
-.loader { color: var(--text2); text-align: center; padding: 40px; }
-</style>
+        .status-online {
+            background: rgba(63, 185, 80, 0.15);
+            color: var(--green);
+        }
+
+        .status-offline {
+            background: rgba(248, 81, 73, 0.15);
+            color: var(--red);
+        }
+
+        /* Stats cards */
+        .stats-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+
+        .stat-card {
+            background: var(--bg2);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 16px;
+            text-align: center;
+        }
+
+        .stat-card .label {
+            color: var(--text2);
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .stat-card .value {
+            font-size: 28px;
+            font-weight: 700;
+            margin-top: 4px;
+        }
+
+        .stat-card .value.green {
+            color: var(--green);
+        }
+
+        .stat-card .value.red {
+            color: var(--red);
+        }
+
+        .stat-card .value.yellow {
+            color: var(--yellow);
+        }
+
+        .stat-card .value.blue {
+            color: var(--blue);
+        }
+
+        /* Filters */
+        .filters {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 16px;
+            flex-wrap: wrap;
+        }
+
+        .filter-btn {
+            background: var(--bg2);
+            border: 1px solid var(--border);
+            color: var(--text2);
+            padding: 6px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 13px;
+            transition: all 0.15s;
+        }
+
+        .filter-btn:hover {
+            border-color: var(--blue);
+            color: var(--text);
+        }
+
+        .filter-btn.active {
+            background: rgba(88, 166, 255, 0.15);
+            border-color: var(--blue);
+            color: var(--blue);
+        }
+
+        /* Table */
+        .table-wrap {
+            background: var(--bg2);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th {
+            background: var(--bg3);
+            color: var(--text2);
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            padding: 10px 12px;
+            text-align: left;
+            white-space: nowrap;
+        }
+
+        td {
+            padding: 10px 12px;
+            border-top: 1px solid var(--border);
+            font-size: 13px;
+            white-space: nowrap;
+        }
+
+        tr:hover {
+            background: rgba(255, 255, 255, 0.02);
+        }
+
+        /* Status badges */
+        .badge {
+            display: inline-block;
+            padding: 2px 10px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        .badge-active {
+            background: rgba(210, 153, 34, 0.15);
+            color: var(--yellow);
+        }
+
+        .badge-tp {
+            background: rgba(63, 185, 80, 0.15);
+            color: var(--green);
+        }
+
+        .badge-sl {
+            background: rgba(248, 81, 73, 0.15);
+            color: var(--red);
+        }
+
+        .badge-be {
+            background: rgba(210, 153, 34, 0.15);
+            color: var(--yellow);
+        }
+
+        .badge-expired {
+            background: rgba(139, 148, 158, 0.15);
+            color: var(--text2);
+        }
+
+        .badge-long {
+            background: rgba(63, 185, 80, 0.1);
+            color: var(--green);
+        }
+
+        .badge-short {
+            background: rgba(248, 81, 73, 0.1);
+            color: var(--red);
+        }
+
+        .pnl-pos {
+            color: var(--green);
+            font-weight: 600;
+        }
+
+        .pnl-neg {
+            color: var(--red);
+            font-weight: 600;
+        }
+
+        /* Footer */
+        .footer {
+            text-align: center;
+            color: var(--text2);
+            font-size: 12px;
+            margin-top: 20px;
+            padding: 12px;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 40px;
+            color: var(--text2);
+        }
+
+        .loader {
+            color: var(--text2);
+            text-align: center;
+            padding: 40px;
+        }
+    </style>
 </head>
+
 <body>
-<div class="header">
-    <h1>TradeAI Dashboard</h1>
-    <div id="status-badge" class="status-badge status-offline">...</div>
-</div>
+    <div class="header">
+        <h1>TradeAI Dashboard</h1>
+        <div id="status-badge" class="status-badge status-offline">...</div>
+    </div>
 
-<div class="stats-row" id="stats-row">
-    <div class="stat-card"><div class="label">Toplam Sinyal</div><div class="value blue" id="s-total">-</div></div>
-    <div class="stat-card"><div class="label">Aktif</div><div class="value yellow" id="s-active">-</div></div>
-    <div class="stat-card"><div class="label">TP1 Hit Rate</div><div class="value green" id="s-tp1">-</div></div>
-    <div class="stat-card"><div class="label">SL Hit Rate</div><div class="value red" id="s-sl">-</div></div>
-    <div class="stat-card"><div class="label">Toplam PnL</div><div class="value" id="s-pnl">-</div></div>
-    <div class="stat-card"><div class="label">Ort. R:R</div><div class="value blue" id="s-rr">-</div></div>
-</div>
+    <div class="stats-row" id="stats-row">
+        <div class="stat-card">
+            <div class="label">Toplam Sinyal</div>
+            <div class="value blue" id="s-total">-</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Aktif</div>
+            <div class="value yellow" id="s-active">-</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">TP1 Hit Rate</div>
+            <div class="value green" id="s-tp1">-</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">SL Hit Rate</div>
+            <div class="value red" id="s-sl">-</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Toplam PnL</div>
+            <div class="value" id="s-pnl">-</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Ort. R:R</div>
+            <div class="value blue" id="s-rr">-</div>
+        </div>
+    </div>
 
-<div class="filters">
-    <button class="filter-btn active" data-status="all">Hepsi</button>
-    <button class="filter-btn" data-status="active">Aktif</button>
-    <button class="filter-btn" data-status="tp_hit">TP Hit</button>
-    <button class="filter-btn" data-status="sl_hit">SL Hit</button>
-    <button class="filter-btn" data-status="expired">Expired</button>
-</div>
+    <div class="filters">
+        <button class="filter-btn active" data-status="all">Hepsi</button>
+        <button class="filter-btn" data-status="active">Aktif</button>
+        <button class="filter-btn" data-status="tp_hit">TP Hit</button>
+        <button class="filter-btn" data-status="sl_hit">SL Hit</button>
+        <button class="filter-btn" data-status="expired">Expired</button>
+    </div>
 
-<div class="table-wrap">
-    <table>
-        <thead>
-            <tr>
-                <th>#</th>
-                <th>Pair</th>
-                <th>Yon</th>
-                <th>Giris</th>
-                <th>Stop</th>
-                <th>TP1</th>
-                <th>TP2</th>
-                <th>R:R</th>
-                <th>Guven</th>
-                <th>Strateji</th>
-                <th>Durum</th>
-                <th>PnL</th>
-                <th>Zaman</th>
-            </tr>
-        </thead>
-        <tbody id="signals-body">
-            <tr><td colspan="13" class="loader">Yukleniyor...</td></tr>
-        </tbody>
-    </table>
-</div>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Pair</th>
+                    <th>Yon</th>
+                    <th>Giris</th>
+                    <th>Stop</th>
+                    <th>TP1</th>
+                    <th>TP2</th>
+                    <th>R:R</th>
+                    <th>Guven</th>
+                    <th>Strateji</th>
+                    <th>Durum</th>
+                    <th>PnL</th>
+                    <th>Zaman</th>
+                </tr>
+            </thead>
+            <tbody id="signals-body">
+                <tr>
+                    <td colspan="13" class="loader">Yukleniyor...</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
 
-<div class="footer" id="footer">
-    Son guncelleme: -
-</div>
+    <div class="footer" id="footer">
+        Son guncelleme: -
+    </div>
 
-<script>
-let currentFilter = 'all';
+    <script>
+        let currentFilter = 'all';
 
-// Filters
-document.querySelectorAll('.filter-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-        document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        currentFilter = btn.dataset.status;
-        loadSignals();
-    });
-});
+        // Filters
+        document.querySelectorAll('.filter-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                currentFilter = btn.dataset.status;
+                loadSignals();
+            });
+        });
 
-function fmtPrice(p) {
-    if (!p) return '-';
-    if (p >= 10000) return '$' + p.toLocaleString('en', {minimumFractionDigits: 1, maximumFractionDigits: 1});
-    if (p >= 100) return '$' + p.toFixed(2);
-    if (p >= 1) return '$' + p.toFixed(4);
-    if (p >= 0.01) return '$' + p.toFixed(5);
-    // Micro-cap coins (PEPE etc.): show first significant digit + 1 extra
-    const sig = -Math.floor(Math.log10(p)) + 1;
-    return '$' + p.toFixed(sig);
-}
+        function fmtPrice(p) {
+            if (!p) return '-';
+            if (p >= 10000) return '$' + p.toLocaleString('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+            if (p >= 100) return '$' + p.toFixed(2);
+            if (p >= 1) return '$' + p.toFixed(4);
+            if (p >= 0.01) return '$' + p.toFixed(5);
+            // Micro-cap coins (PEPE etc.): show first significant digit + 1 extra
+            const sig = -Math.floor(Math.log10(p)) + 1;
+            return '$' + p.toFixed(sig);
+        }
 
-function fmtTime(iso) {
-    if (!iso) return '-';
-    const d = new Date(iso);
-    const pad = n => String(n).padStart(2, '0');
-    return `${pad(d.getMonth()+1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
+        function fmtTime(iso) {
+            if (!iso) return '-';
+            const d = new Date(iso);
+            const pad = n => String(n).padStart(2, '0');
+            return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        }
 
-function statusBadge(status) {
-    if (!status) return '';
-    if (status === 'active') return '<span class="badge badge-active">AKTIF</span>';
-    if (status.startsWith('tp')) return '<span class="badge badge-tp">' + status.toUpperCase().replace('_', ' ') + '</span>';
-    if (status === 'breakeven') return '<span class="badge badge-be">BE</span>';
-    if (status === 'sl_hit') return '<span class="badge badge-sl">SL HIT</span>';
-    if (status === 'expired') return '<span class="badge badge-expired">EXPIRED</span>';
-    return '<span class="badge">' + status + '</span>';
-}
+        function statusBadge(status) {
+            if (!status) return '';
+            if (status === 'active') return '<span class="badge badge-active">AKTIF</span>';
+            if (status.startsWith('tp')) return '<span class="badge badge-tp">' + status.toUpperCase().replace('_', ' ') + '</span>';
+            if (status === 'breakeven') return '<span class="badge badge-be">BE</span>';
+            if (status === 'sl_hit') return '<span class="badge badge-sl">SL HIT</span>';
+            if (status === 'expired') return '<span class="badge badge-expired">EXPIRED</span>';
+            return '<span class="badge">' + status + '</span>';
+        }
 
-function dirBadge(dir) {
-    if (dir === 'long') return '<span class="badge badge-long">LONG</span>';
-    return '<span class="badge badge-short">SHORT</span>';
-}
+        function dirBadge(dir) {
+            if (dir === 'long') return '<span class="badge badge-long">LONG</span>';
+            return '<span class="badge badge-short">SHORT</span>';
+        }
 
-function pnlCell(pnl, entry, sl) {
-    if (pnl === null || pnl === undefined) return '-';
-    const sign = pnl >= 0 ? '+' : '-';
-    const cls = pnl >= 0 ? 'pnl-pos' : 'pnl-neg';
-    const risk = Math.abs(entry - sl);
-    if (risk > 0) {
-        const pnlAbs = Math.abs(pnl / 100) * entry;
-        const pnlR = pnlAbs / risk;
-        return `<span class="${cls}">${sign}${pnlR.toFixed(1)}R</span>`;
-    }
-    // risk=0 (BE signal: stop moved to entry) — show % directly
-    return `<span class="${cls}">${sign}${Math.abs(pnl).toFixed(2)}%</span>`;
-}
+        function pnlCell(pnl, entry, sl) {
+            if (pnl === null || pnl === undefined) return '-';
+            const sign = pnl >= 0 ? '+' : '-';
+            const cls = pnl >= 0 ? 'pnl-pos' : 'pnl-neg';
+            const risk = Math.abs(entry - sl);
+            if (!risk) return `<span class="${cls}">${sign}${Math.abs(pnl).toFixed(2)}%</span>`;
+            const pnlAbs = Math.abs(pnl / 100) * entry;
+            const pnlR = pnlAbs / risk;
+            return `<span class="${cls}">${sign}${pnlR.toFixed(1)}R</span>`;
+        }
 
-async function loadSignals() {
-    try {
-        const url = currentFilter === 'all'
-            ? '/api/signals?limit=100'
-            : `/api/signals?status=${currentFilter}&limit=100`;
-        const res = await fetch(url);
-        const data = await res.json();
-        renderSignals(data.signals || []);
-    } catch (e) {
-        document.getElementById('signals-body').innerHTML =
-            '<tr><td colspan="13" class="empty-state">API baglantisi kurulamadi</td></tr>';
-    }
-}
+        async function loadSignals() {
+            try {
+                const url = currentFilter === 'all'
+                    ? '/api/signals?limit=100'
+                    : `/api/signals?status=${currentFilter}&limit=100`;
+                const res = await fetch(url);
+                const data = await res.json();
+                renderSignals(data.signals || []);
+            } catch (e) {
+                document.getElementById('signals-body').innerHTML =
+                    '<tr><td colspan="13" class="empty-state">API baglantisi kurulamadi</td></tr>';
+            }
+        }
 
-function renderSignals(signals) {
-    const tbody = document.getElementById('signals-body');
-    if (!signals.length) {
-        tbody.innerHTML = '<tr><td colspan="13" class="empty-state">Sinyal bulunamadi</td></tr>';
-        return;
-    }
-    let html = '';
-    signals.forEach(s => {
-        const tps = s.take_profit || [];
-        html += `<tr>
+        function renderSignals(signals) {
+            const tbody = document.getElementById('signals-body');
+            if (!signals.length) {
+                tbody.innerHTML = '<tr><td colspan="13" class="empty-state">Sinyal bulunamadi</td></tr>';
+                return;
+            }
+            let html = '';
+            signals.forEach(s => {
+                const tps = s.take_profit || [];
+                html += `<tr>
             <td>${s.id}</td>
-            <td><strong>${(s.pair||'').replace('/USDT','')}</strong></td>
+            <td><strong>${(s.pair || '').replace('/USDT', '')}</strong></td>
             <td>${dirBadge(s.direction)}</td>
             <td>${fmtPrice(s.entry_price)}</td>
             <td>${fmtPrice(s.stop_loss)}</td>
@@ -292,55 +414,56 @@ function renderSignals(signals) {
             <td>${fmtPrice(tps[1])}</td>
             <td>${s.risk_reward ? s.risk_reward.toFixed(1) + 'R' : '-'}</td>
             <td>${s.confidence || '-'}</td>
-            <td style="color:var(--text2);font-size:11px">${(s.strategy_name||'').replace('AI (','').replace(')','')}</td>
+            <td style="color:var(--text2);font-size:11px">${(s.strategy_name || '').replace('AI (', '').replace(')', '')}</td>
             <td>${statusBadge(s.status)}</td>
             <td>${pnlCell(s.pnl_pct, s.entry_price, s.stop_loss)}</td>
             <td style="color:var(--text2)">${fmtTime(s.signal_time)}</td>
         </tr>`;
-    });
-    tbody.innerHTML = html;
-}
+            });
+            tbody.innerHTML = html;
+        }
 
-async function loadStats() {
-    try {
-        const res = await fetch('/api/stats');
-        const s = await res.json();
-        document.getElementById('s-total').textContent = s.total || 0;
-        document.getElementById('s-active').textContent = s.active || 0;
-        document.getElementById('s-tp1').textContent = s.tp1_rate ? s.tp1_rate + '%' : '0%';
-        document.getElementById('s-sl').textContent = s.sl_rate ? s.sl_rate + '%' : '0%';
+        async function loadStats() {
+            try {
+                const res = await fetch('/api/stats');
+                const s = await res.json();
+                document.getElementById('s-total').textContent = s.total || 0;
+                document.getElementById('s-active').textContent = s.active || 0;
+                document.getElementById('s-tp1').textContent = s.tp1_rate ? s.tp1_rate + '%' : '0%';
+                document.getElementById('s-sl').textContent = s.sl_rate ? s.sl_rate + '%' : '0%';
 
-        const pnlEl = document.getElementById('s-pnl');
-        const pnlR = s.total_pnl_r || 0;
-        pnlEl.textContent = (pnlR >= 0 ? '+' : '') + pnlR.toFixed(1) + 'R';
-        pnlEl.className = 'value ' + (pnlR >= 0 ? 'green' : 'red');
+                const pnlEl = document.getElementById('s-pnl');
+                const pnlR = s.total_pnl_r || 0;
+                pnlEl.textContent = (pnlR >= 0 ? '+' : '') + pnlR.toFixed(1) + 'R';
+                pnlEl.className = 'value ' + (pnlR >= 0 ? 'green' : 'red');
 
-        document.getElementById('s-rr').textContent = s.avg_rr ? s.avg_rr.toFixed(1) + 'R' : '0R';
-    } catch (e) {}
-}
+                document.getElementById('s-rr').textContent = s.avg_rr ? s.avg_rr.toFixed(1) + 'R' : '0R';
+            } catch (e) { }
+        }
 
-async function loadStatus() {
-    try {
-        const res = await fetch('/api/status');
-        const d = await res.json();
-        const badge = document.getElementById('status-badge');
-        badge.textContent = `Bot: ${d.uptime} | ${d.scan_count} tarama | ${d.pairs} pair`;
-        badge.className = 'status-badge status-online';
-    } catch (e) {
-        const badge = document.getElementById('status-badge');
-        badge.textContent = 'Baglanti yok';
-        badge.className = 'status-badge status-offline';
-    }
-}
+        async function loadStatus() {
+            try {
+                const res = await fetch('/api/status');
+                const d = await res.json();
+                const badge = document.getElementById('status-badge');
+                badge.textContent = `Bot: ${d.uptime} | ${d.scan_count} tarama | ${d.pairs} pair`;
+                badge.className = 'status-badge status-online';
+            } catch (e) {
+                const badge = document.getElementById('status-badge');
+                badge.textContent = 'Baglanti yok';
+                badge.className = 'status-badge status-offline';
+            }
+        }
 
-async function refresh() {
-    await Promise.all([loadSignals(), loadStats(), loadStatus()]);
-    document.getElementById('footer').textContent =
-        'Son guncelleme: ' + new Date().toLocaleTimeString('tr-TR');
-}
+        async function refresh() {
+            await Promise.all([loadSignals(), loadStats(), loadStatus()]);
+            document.getElementById('footer').textContent =
+                'Son guncelleme: ' + new Date().toLocaleTimeString('tr-TR');
+        }
 
-refresh();
-setInterval(refresh, 30000);
-</script>
+        refresh();
+        setInterval(refresh, 30000);
+    </script>
 </body>
+
 </html>
