@@ -301,6 +301,7 @@
                     <th>Pair</th>
                     <th>Yon</th>
                     <th>Giris</th>
+                    <th>Fiyat</th>
                     <th>Stop</th>
                     <th>TP1</th>
                     <th>TP2</th>
@@ -314,7 +315,7 @@
             </thead>
             <tbody id="signals-body">
                 <tr>
-                    <td colspan="13" class="loader">Yukleniyor...</td>
+                    <td colspan="14" class="loader">Yukleniyor...</td>
                 </tr>
             </tbody>
         </table>
@@ -412,6 +413,7 @@
             <td><strong>${(s.pair || '').replace('/USDT', '')}</strong></td>
             <td>${dirBadge(s.direction)}</td>
             <td>${fmtPrice(s.entry_price)}</td>
+            <td>${fmtPrice(s.current_price)}</td>
             <td>${fmtPrice(displayStop)}</td>
             <td>${fmtPrice(tps[0])}</td>
             <td>${fmtPrice(tps[1])}</td>

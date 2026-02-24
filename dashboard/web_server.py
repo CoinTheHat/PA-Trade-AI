@@ -61,6 +61,33 @@ class DashboardServer:
         signals = await self.signal_tracker.get_signals(status=status, limit=limit, offset=offset)
         total = await self.signal_tracker.get_signal_count(status=status)
 
+        # Attach real-time current market price for active trades
+        if signals:
+            crypto_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven") and "/" in s["pair"]})
+            forex_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven") and "/" not in s["pair"]})
+
+            current_prices = {}
+
+            if crypto_pairs and self.signal_tracker.exchange:
+                try:
+                    tickers = await self.signal_tracker.exchange.exchange.fetch_tickers(crypto_pairs)
+                    current_prices.update({p: t.get("last") for p, t in tickers.items()})
+                except Exception as e:
+                    logger.debug(f"Failed to fetch crypto tickers for dashboard: {e}")
+
+            if forex_pairs and self.signal_tracker.forex_exchange:
+                try:
+                    tickers = await self.signal_tracker.forex_exchange.exchange.fetch_tickers(forex_pairs)
+                    current_prices.update({p: t.get("last") for p, t in tickers.items()})
+                except Exception as e:
+                    logger.debug(f"Failed to fetch forex tickers for dashboard: {e}")
+
+            for s in signals:
+                if s["status"] in ("active", "tp1_hit", "breakeven"):
+                    s["current_price"] = current_prices.get(s["pair"], s.get("exit_price"))
+                else:
+                    s["current_price"] = s.get("exit_price")
+
         return web.json_response({"signals": signals, "total": total})
 
     async def _api_stats(self, request: web.Request) -> web.Response:
