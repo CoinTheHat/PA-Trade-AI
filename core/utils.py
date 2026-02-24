@@ -88,16 +88,23 @@ def get_logger(name: str) -> logging.Logger:
     logger.addHandler(console)
 
     # File handler — rotating: 10 MB max, keep 5 backups
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    file_handler = RotatingFileHandler(
-        LOG_DIR / "tradeai.log",
-        maxBytes=10 * 1024 * 1024,  # 10 MB
-        backupCount=5,
-        encoding="utf-8",
-    )
-    file_handler.setLevel(logging.INFO)  # INFO only to file (not DEBUG — saves disk)
-    file_handler.setFormatter(logging.Formatter(LOG_FORMAT))
-    logger.addHandler(file_handler)
+    try:
+        log_file = os.environ.get("LOG_FILE", "tradeai.log")
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        file_handler = RotatingFileHandler(
+            LOG_DIR / log_file,
+            maxBytes=10 * 1024 * 1024,  # 10 MB
+            backupCount=5,
+            encoding="utf-8",
+        )
+        file_handler.setLevel(logging.INFO)  # INFO only to file
+        file_handler.setFormatter(logging.Formatter(LOG_FORMAT))
+        logger.addHandler(file_handler)
+    except Exception as e:
+        # If file logging fails (e.g. locked), just log a warning to console and continue
+        # This is critical for local dev on Windows where file locks are common
+        console.setFormatter(logging.Formatter(LOG_FORMAT))
+        logger.warning(f"Could not initialize file logging: {e}")
 
     return logger
 

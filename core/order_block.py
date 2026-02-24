@@ -298,6 +298,9 @@ def detect_breaker_blocks(
             remaining.append((ob_idx, direction, top, bottom, mit_at))
         mitigated_obs = remaining
 
+        # Age out stale mitigated OBs (avoid O(N^2) loop growth)
+        mitigated_obs = [m for m in mitigated_obs if i - m[4] < 200]
+
     df["breaker"] = breaker
     df["breaker_top"] = breaker_top
     df["breaker_bottom"] = breaker_bottom

@@ -108,8 +108,8 @@ class Po3Forex(BaseStrategy):
             return self._no_setup(f"Manipulation var ama trend ters (manip={direction}, trend={effective_trend})")
 
         # Displacement check
-        from core.signal_engine import _has_displacement
-        if not _has_displacement(ltf_df, direction, lookback=8):
+        from core.signal_engine import has_displacement
+        if not has_displacement(ltf_df, direction, lookback=8):
             return self._no_setup("Manipulation var ama displacement yok")
 
         # Distribution confirmation: LTF BOS/CHoCH

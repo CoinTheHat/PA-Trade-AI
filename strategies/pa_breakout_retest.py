@@ -97,8 +97,8 @@ class PaBreakoutRetest(BaseStrategy):
             return self._no_setup(f"MTF trend ters (mtf={mtf_trend}, breakout={direction})")
 
         # Displacement check — breakout mumunda güçlü hareket olmalı
-        from core.signal_engine import _has_displacement
-        if not _has_displacement(ltf_df, direction, lookback=cfg["breakout_lookback"]):
+        from core.signal_engine import has_displacement
+        if not has_displacement(ltf_df, direction, lookback=cfg["breakout_lookback"]):
             return self._no_setup("Breakout var ama displacement yok")
 
         # Retest after breakout: touch broken level and close back on breakout side

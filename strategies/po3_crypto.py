@@ -70,14 +70,25 @@ class Po3Crypto(BaseStrategy):
         best_high = None
         best_low = None
         best_score = 0
+        
+        # Convert to numpy arrays for O(1) slicing performance (100x faster than pd.iloc)
+        highs = mtf_df["high"].values
+        lows = mtf_df["low"].values
+        closes = mtf_df["close"].values
+        opens = mtf_df["open"].values
+        n = len(mtf_df)
 
-        for end_idx in range(len(mtf_df) - 1, CONSOL_MIN_BARS - 1, -1):
+        for end_idx in range(n - 1, CONSOL_MIN_BARS - 1, -1):
             for length in range(CONSOL_MIN_BARS, min(CONSOL_MAX_BARS, end_idx) + 1):
                 start_idx = end_idx - length + 1
-                window = mtf_df.iloc[start_idx:end_idx + 1]
+                
+                window_highs = highs[start_idx:end_idx + 1]
+                window_lows = lows[start_idx:end_idx + 1]
+                window_closes = closes[start_idx:end_idx + 1]
+                window_opens = opens[start_idx:end_idx + 1]
 
-                high = float(window["high"].max())
-                low = float(window["low"].min())
+                high = float(np.max(window_highs))
+                low = float(np.min(window_lows))
                 range_width = high - low
                 range_pct = (range_width / current_price) * 100
 
@@ -85,8 +96,8 @@ class Po3Crypto(BaseStrategy):
                     continue
 
                 # Body size check — range must be wider than avg body
-                body_sizes = (window["close"] - window["open"]).abs()
-                avg_body = float(body_sizes.mean())
+                body_sizes = np.abs(window_closes - window_opens)
+                avg_body = float(np.mean(body_sizes))
                 if avg_body > 0 and range_width / avg_body < CONSOL_BODY_RATIO:
                     continue
 
@@ -100,7 +111,7 @@ class Po3Crypto(BaseStrategy):
                     best_low = low
 
             # Stop scanning too far back
-            if best_high is not None and end_idx < len(mtf_df) - CONSOL_MAX_BARS:
+            if best_high is not None and end_idx < n - CONSOL_MAX_BARS:
                 break
 
         return best_high, best_low
@@ -200,8 +211,8 @@ class Po3Crypto(BaseStrategy):
         manipulation["poi_tapped"] = poi_conf
 
         # Displacement check — strong momentum candle after manipulation
-        from core.signal_engine import _has_displacement
-        if not _has_displacement(ltf_df, direction, lookback=8):
+        from core.signal_engine import has_displacement
+        if not has_displacement(ltf_df, direction, lookback=8):
             return self._no_setup("Manipulation var ama displacement yok")
 
         # Distribution confirmation: LTF BOS/CHoCH

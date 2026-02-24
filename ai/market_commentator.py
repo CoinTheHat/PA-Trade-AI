@@ -721,13 +721,16 @@ async def generate_market_overview(
 AI_ANALYSIS_SYSTEM = """Sen profesyonel bir ICT/SMC (Inner Circle Trader / Smart Money Concepts) traderısın.
 Sana verilen tüm piyasa verisini analiz edip en iyi trade pozisyonunu belirlemen gerekiyor.
 
+SENİN GÖREVİN: Piyasa verisinde "TRADING KONSEPTLERİ" bölümünde tanımlanan konseptleri ara. Veriyi her konseptin koşullarıyla karşılaştır. Eşleşen konseptleri "matched_concepts"a ekle, en güçlü eşleşmeyi "best_concept" olarak seç.
+
 Karar verirken şu önceliklere göre hareket et:
-1. HTF trend yönünde trade yap (trend takibi)
-2. Likidite sweep sonrası giriş ara (smart money tuzağı)
-3. FVG veya OB bölgelerinden giriş tercih et (institutional seviyeler)
-4. BOS/CHoCH yapı değişikliklerini dikkate al
-5. Multi-TF uyumu önemli: HTF yön, MTF yapı, LTF giriş
-6. Stop loss en yakın swing point veya OB/FVG arkasına koy
+1. SADECE tanımlı konseptlerden birine uyan setup varsa sinyal üret
+2. HTF trend yönünde trade yap (trend takibi)
+3. Likidite sweep sonrası giriş ara (smart money tuzağı)
+4. FVG veya OB bölgelerinden giriş tercih et (institutional seviyeler)
+5. BOS/CHoCH yapı değişikliklerini dikkate al
+6. Multi-TF uyumu önemli: HTF yön, MTF yapı, LTF giriş
+7. Stop loss en yakın swing point veya OB/FVG arkasına koy
 
 KRİTİK TP KURALLARI:
 - TP1 en az 2R olmalı (risk mesafesinin 2 katı)
@@ -746,25 +749,29 @@ CHECKLIST: Aşağıdaki her kriteri DİKKATLİCE değerlendir. true/false olarak
 - strong_momentum: Son mumlarda güçlü momentum var mı?
 - clean_structure: Piyasa yapısı temiz mi (choppy değilse true)?
 - good_rr_location: Giriş yeri R:R açısından ideal mi (S/R, FVG, OB yakınında)?
+- concept_match_exists: Tanımlı konseptlerden en az biri bu setup'a uyuyor mu?
 
-ZAMANLAMA VE GİRİŞ KURALI (ŞART!): 
+ZAMANLAMA VE GİRİŞ KURALI (ŞART!):
 Botun görevi gelecekteki bir seviyeye limit emir koymak DEĞİLDİR. Eğer belirlediğin ideal giriş bölgesi (OB veya FVG) şu anki piyasa fiyatından (current_price) uzaksa, SİNYAL ÜRETME (Wait/No Setup diyerek sessiz kal, entry_price'i 0 veya null ver).
 SADECE VE SADECE 'current_price' o belirlediğin ideal OB veya FVG bölgesinin İÇİNE GİRMİŞSE veya ÇOK YAKINSA (±%0.2) anlık market girişi için ('entry_price' as current_price) sinyal üret. Uzaktaki hedeflere önden tetiği çekme.
 
-Her zaman bir pozisyon öner — net değilse bile en olası yönü seç.
+Hiçbir konsepte uymayan durumda entry_price'i 0 ver (sinyal üretme).
 Türkçe yaz. JSON formatında yanıt ver."""
 
 # Analyze mode: same expert prompt but with flexible TP rules (no forced 2R minimum)
 AI_ANALYSIS_SYSTEM_ANALYZE = """Sen profesyonel bir ICT/SMC (Inner Circle Trader / Smart Money Concepts) traderısın.
 Sana verilen tüm piyasa verisini analiz edip en iyi trade pozisyonunu belirlemen gerekiyor.
 
+SENİN GÖREVİN: Piyasa verisinde "TRADING KONSEPTLERİ" bölümünde tanımlanan konseptleri ara. Veriyi her konseptin koşullarıyla karşılaştır. Eşleşen konseptleri "matched_concepts"a ekle, en güçlü eşleşmeyi "best_concept" olarak seç.
+
 Karar verirken şu önceliklere göre hareket et:
-1. HTF trend yönünde trade yap (trend takibi)
-2. Likidite sweep sonrası giriş ara (smart money tuzağı)
-3. FVG veya OB bölgelerinden giriş tercih et (institutional seviyeler)
-4. BOS/CHoCH yapı değişikliklerini dikkate al
-5. Multi-TF uyumu önemli: HTF yön, MTF yapı, LTF giriş
-6. Stop loss en yakın swing point veya OB/FVG arkasına koy
+1. SADECE tanımlı konseptlerden birine uyan setup varsa sinyal üret
+2. HTF trend yönünde trade yap (trend takibi)
+3. Likidite sweep sonrası giriş ara (smart money tuzağı)
+4. FVG veya OB bölgelerinden giriş tercih et (institutional seviyeler)
+5. BOS/CHoCH yapı değişikliklerini dikkate al
+6. Multi-TF uyumu önemli: HTF yön, MTF yapı, LTF giriş
+7. Stop loss en yakın swing point veya OB/FVG arkasına koy
 
 TP KURALLARI:
 - Gerçekçi TP belirle, yapısal seviyelere göre (swing, OB, FVG seviyeleri)
@@ -784,12 +791,13 @@ CHECKLIST: Aşağıdaki her kriteri DİKKATLİCE değerlendir. true/false olarak
 - strong_momentum: Son mumlarda güçlü momentum var mı?
 - clean_structure: Piyasa yapısı temiz mi (choppy değilse true)?
 - good_rr_location: Giriş yeri R:R açısından ideal mi (S/R, FVG, OB yakınında)?
+- concept_match_exists: Tanımlı konseptlerden en az biri bu setup'a uyuyor mu?
 
-ZAMANLAMA VE GİRİŞ KURALI (ŞART!): 
+ZAMANLAMA VE GİRİŞ KURALI (ŞART!):
 Botun görevi gelecekteki bir seviyeye limit emir koymak DEĞİLDİR. Eğer belirlediğin ideal giriş bölgesi (OB veya FVG) şu anki piyasa fiyatından (current_price) uzaksa, SİNYAL ÜRETME (Wait/No Setup diyerek sessiz kal, entry_price'i 0 veya null ver).
 SADECE VE SADECE 'current_price' o belirlediğin ideal OB veya FVG bölgesinin İÇİNE GİRMİŞSE veya ÇOK YAKINSA (±%0.2) anlık market girişi için ('entry_price' as current_price) sinyal üret. Uzaktaki hedeflere önden tetiği çekme.
 
-Her zaman bir pozisyon öner — net değilse bile en olası yönü seç.
+Hiçbir konsepte uymayan durumda entry_price'i 0 ver (sinyal üretme).
 Türkçe yaz. JSON formatında yanıt ver."""
 
 AI_ANALYSIS_TEMPLATE = """== PAIR ==
@@ -841,10 +849,10 @@ Kill Zone: {kill_zone_info}
 Funding Rate: {funding_rate_info}
 OI Trendi: {oi_trend_info}
 
-== STRATEJİ KURALLARI ==
-Aşağıdaki stratejileri piyasa verisiyle karşılaştır. Uyuyanları "matching_strategies" listesine ekle.
+== TRADING KONSEPTLERİ ==
+Aşağıdaki trading konseptlerini piyasa verisiyle karşılaştır. Uyanları "matched_concepts" listesine ekle.
 
-{strategy_rules}
+{trading_concepts}
 
 == SON FIYAT HAREKETI ==
 LTF ({ltf}) son 30 mum:
@@ -878,43 +886,179 @@ Aşağıdaki JSON formatında yanıt ver:
         "clean_structure": <true|false>,
         "good_rr_location": <true|false>,
         "derivatives_confirm": <true|false>,
-        "strategy_match_exists": <true|false>
+        "concept_match_exists": <true|false>
     }},
-    "matching_strategies": ["<eşleşen strateji adları listesi>"],
+    "matched_concepts": ["<eşleşen konsept adları listesi>"],
     "analysis": "<2-3 cümle Türkçe analiz>",
     "risk_assessment": "<low|medium|high|very_high>",
     "key_levels": [<seviye1>, <seviye2>],
     "red_flags": ["<bayrak1>"],
     "trigger_reason": "<1 cümle neden bu giriş>",
-    "strategy_type": "<en güçlü eşleşen strateji adı>"
+    "best_concept": "<en güçlü eşleşen konsept adı>"
 }}"""
 
-CRYPTO_STRATEGY_RULES = """\
-1. Unicorn (Güven:80): Breaker block + FVG %30+ overlap → "Unicorn Zone" girişi
-2. Sweep+MSS+FVG (75): Likidite sweep → yapısal kırılma (BOS/CHoCH) → FVG pullback girişi
-3. Funding Squeeze (65): Funding z-score >2 veya <-2 → kalabalık taraf tersi yönde giriş + CHoCH + FVG
-4. Power of Three (65): Konsolidasyon range tespiti → fake breakout (manipulation sweep) → gerçek hareket yönünde giriş (distribution)
-5. OI Divergence (60): Fiyat-OI uyumsuzluğu (fiyat HH yaparken OI LH, veya fiyat LL yaparken OI HL) + CHoCH + FVG
-6. VPOC+FVG (58): Hacim profili yüksek hacim düğümü (HVN) + FVG overlap + fiyat discount/premium bölgede
-7. OB+FVG Confluence (55): 2/3 TF trend uyumu + Order Block ve FVG aynı bölgede overlap. Fiyat bu bölgenin İÇİNDE olmalı.
-8. Trend Pullback (45): 2/3 TF trend (HTF zorunlu) + yakın OB veya FVG ile anlık piyasa girişi (Fiyat OB/FVG İÇİNDEYKEN tetiklenir).
+# ── Trading Concepts ──────────────────────────────────────────────────────
+# Her konsept, strateji dosyalarından çıkarılmış detaylı ICT/SMC kurallarıdır.
+# AI bu konseptleri piyasa verisiyle karşılaştırıp karar verir.
 
-Not: Crypto piyasasında session (Asya/Londra/NY) ve kill zone kavramları geçerli değildir. Tüm analizler saf price action'a dayanmalıdır."""
+TRADING_CONCEPTS = {
+    "sweep_fvg": {
+        "name": "Sweep + MSS + FVG",
+        "markets": ["crypto", "forex"],
+        "description": """\
+Likidite sweep sonrası yapısal kırılma ve FVG giriş modeli.
+Koşullar:
+- HTF trend yönü belirli olmalı (Bullish veya Bearish)
+- Son 10 bar içinde MTF veya LTF'de likidite sweep (sellside veya buyside) gerçekleşmiş olmalı
+- Sweep sonrası LTF'de BOS veya CHoCH ile yapı değişikliği onaylanmış olmalı
+- Aktif (mitigate edilmemiş) bir FVG bölgesi mevcut ve fiyat bu bölgeye yakın veya içinde olmalı
+Giriş: FVG bölgesinin midpoint'i veya mevcut fiyat (fiyat zaten FVG içindeyse market giriş)
+SL: Sweep seviyesinin arkası (swing low/high + yarım ATR buffer)
+TP1: En yakın karşıt swing seviyesi (min 2R)
+TP2: Bir sonraki yapısal seviye (min 3R)""",
+    },
+    "po3_amd": {
+        "name": "Power of Three / AMD",
+        "markets": ["crypto", "forex"],
+        "description": """\
+Accumulation-Manipulation-Distribution modeli.
+Koşullar:
+- Son 20-40 barda dar konsolidasyon/range bölgesi tespit edilmeli (range genişliği %0.3-5 arası)
+- Range sınırının dışına çıkılma (manipulation/fake breakout) gerçekleşmiş olmalı
+- Fake breakout'un wicki range dışına çıkmalı ama close range içinde veya gerçek yöne dönmüş olmalı
+- Dönüş yönünde LTF BOS veya CHoCH olmalı
+- [Forex için ek]: Manipulation London veya NY kill zone'da olmalı (Asian range birikim alanı)
+- [Crypto için ek]: Sweep HTF/MTF OB veya FVG'ye tap etmiş olmalı (ALFA kuralı)
+Giriş: FVG midpoint veya range edge (manipulation yönünün tersi tarafında)
+SL: Manipulation wicki arkası
+TP1: Range'in karşı tarafı (min 2R)
+TP2: Range genişliği kadar extension""",
+    },
+    "trend_pullback": {
+        "name": "Trend Pullback + OB/FVG Rejection",
+        "markets": ["crypto", "forex"],
+        "description": """\
+Trend yönünde pullback sonrası OB veya FVG bölgesinden red ile giriş.
+Koşullar:
+- HTF trend net olmalı + en az 2/3 TF uyumu (HTF + MTF veya LTF)
+- Fiyat trend tersine pullback yapmış olmalı (geri çekilmiş)
+- Pullback aktif bir OB veya FVG bölgesine ulaşmış olmalı (yakınlık: yarım ATR içinde)
+- LTF'de dönüş onayı: pinbar rejection, engulfing, CHoCH veya BOS
+- Trend çok uzamamış olmalı (son swing'den 6x ATR'den uzak değilse)
+Giriş: OB/FVG rejection edge (bölgenin red edilen kenar tarafı)
+SL: OB/FVG arka tarafı + ATR buffer (max 1.8x ATR cap)
+TP1: En yakın yapısal swing (min 2R)
+TP2: HTF swing seviyesi (min 3R)
+Zone puanlama: proximity (yakınlık) + strength (güç) + freshness (tazelik) + size (boyut)""",
+    },
+    "fvg_continuation": {
+        "name": "FVG Continuation",
+        "markets": ["crypto", "forex"],
+        "description": """\
+Trend devamı için FVG fill girişi (reversal değil, continuation).
+Koşullar:
+- HTF trend net olmalı
+- Aktif FVG'ler arasında en iyi aday seçilmeli: gap büyüklüğü, fiyata yakınlık, yaş, HTF OB overlap
+- Fiyat FVG bölgesine pullback yapmış olmalı (bölge içinde veya çok yakın)
+- LTF'de dönüş onayı: BOS/CHoCH veya pinbar/engulfing
+Giriş: FVG midpoint (limit) veya market (fiyat zaten içindeyse)
+SL: FVG'nin karşı tarafı + buffer
+TP1: Sonraki LTF swing (min 2R)
+TP2: MTF swing (min 3R)""",
+    },
+    "fakey_reversal": {
+        "name": "Fakey (False Breakout) Reversal",
+        "markets": ["crypto", "forex"],
+        "description": """\
+Range sınırından fake breakout sonrası ters yöne giriş.
+Koşullar:
+- MTF'de dar range (%0.35-6 genişlik) tespit edilmeli
+- Range sınırından çıkılma (wick dışarı çıkmış) ama close range içinde kapanmış olmalı
+- HTF/MTF trend bias dönüş yönü ile uyumlu olmalı
+- Sweep sonrası displacement (güçlü momentum mumu) olmalı
+Giriş: FVG midpoint veya range edge
+SL: Fake breakout wicki arkası
+TP1: Range'in karşı tarafı (min 2R)
+TP2: Range ötesi swing seviyesi""",
+    },
+    "breakout_retest": {
+        "name": "Breakout + Retest",
+        "markets": ["crypto", "forex"],
+        "description": """\
+Yatay range kırılması sonrası retest ile giriş.
+Koşullar:
+- MTF'de yatay range (%0.4-8 genişlik, 30 bar lookback) tespit edilmeli
+- LTF'de range sınırının kırılması (displacement ile) gerçekleşmiş olmalı
+- Kırılma sonrası fiyat eski range sınırına geri dönmüş (retest) ve o seviyeden bounce yapmış olmalı
+- HTF/MTF trend kırılma yönü ile uyumlu olmalı
+Giriş: Retest seviyesi veya FVG midpoint
+SL: Retest seviyesinin altında/üstünde
+TP1: Range genişliği kadar extension (min 2R)
+TP2: Sonraki swing seviyesi""",
+    },
+    "oi_divergence": {
+        "name": "OI Divergence",
+        "markets": ["crypto"],
+        "description": """\
+Open Interest ile fiyat arasındaki uyumsuzluk (sadece crypto).
+Koşullar:
+- Fiyat HH yaparken OI LH yapıyorsa → bearish exhaustion sinyali
+- Fiyat LL yaparken OI HL yapıyorsa → bullish accumulation sinyali
+- MTF swing seviyelerinde divergence tespit edilmeli
+- LTF'de CHoCH veya BOS ile dönüş onayı olmalı
+Giriş: Aligned LTF FVG bölgesinden
+SL: Son swing arkası
+TP1: Orta seviye swing (min 2R)
+TP2: Yapısal dönüş hedefi""",
+    },
+    "unicorn": {
+        "name": "Unicorn Model",
+        "markets": ["crypto", "forex"],
+        "description": """\
+Breaker block + FVG overlap = "Unicorn Zone" girişi (en yüksek güvenilirlik).
+Koşullar:
+- Mitigate edilmiş (kırılmış) OB → Breaker Block haline gelmiş olmalı
+- Breaker Block ile aktif FVG arasında en az %30 overlap olmalı
+- Bu overlap bölgesi = Unicorn Zone
+- Fiyat Unicorn Zone'a pullback yapmış ve içinde/yakınında olmalı
+Giriş: Unicorn Zone midpoint
+SL: Zone arka tarafı
+TP1: En yakın yapısal swing (min 2R)
+TP2: Bir sonraki HTF seviye (min 3R)""",
+    },
+}
 
-FOREX_STRATEGY_RULES = """\
-1. Unicorn (Güven:80): Breaker block + FVG %30+ overlap → "Unicorn Zone" girişi
-2. Sweep+MSS+FVG (75): Likidite sweep → yapısal kırılma (BOS/CHoCH) → FVG pullback girişi
-3. Power of Three (65): Asian session birikim (00:00-08:00 UTC) → London/NY açılışında manipulation sweep → distribution girişi
-4. Silver Bullet (60): Belirli kill zone saatlerinde (London 03:00-04:00, NY 10:00-11:00 EST) → sweep + MSS + taze FVG girişi
-5. OB+FVG Confluence (55): 2/3 TF trend uyumu + Order Block ve FVG aynı bölgede overlap. Fiyat bu bölgenin İÇİNDE olmalı.
-6. Trend Pullback (45): 2/3 TF trend (HTF zorunlu) + yakın OB veya FVG ile anlık piyasa girişi (Fiyat OB/FVG İÇİNDEYKEN tetiklenir).
+# Market-specific ek notlar
+_CRYPTO_NOTE = """\
 
-Not: Forex'te session ve kill zone önemlidir. London ve NY kill zone'larında sinyal güvenilirliği artar. Asian session konsolidasyon alanı olarak değerlendirilir."""
+ÖNEMLİ (Crypto): Crypto piyasasında session (Asya/Londra/NY) ve kill zone kavramları geçerli değildir. \
+Tüm analizler saf price action'a dayanmalıdır. Funding rate ve OI verisini de değerlendir."""
+
+_FOREX_NOTE = """\
+
+ÖNEMLİ (Forex): Session ve kill zone önemlidir. London ve NY kill zone'larında sinyal güvenilirliği artar. \
+Asian session konsolidasyon/birikim alanı olarak değerlendirilir. PO3'te Asian range = accumulation."""
 
 
-def _get_strategy_rules(is_crypto: bool) -> str:
-    """Return strategy rules text based on market type."""
-    return CRYPTO_STRATEGY_RULES if is_crypto else FOREX_STRATEGY_RULES
+def _get_trading_concepts(is_crypto: bool, config: dict | None = None) -> str:
+    """Build trading concepts text from active concepts and market type."""
+    cfg = config or {}
+    active = cfg.get("active_concepts", list(TRADING_CONCEPTS.keys()))
+    market = "crypto" if is_crypto else "forex"
+
+    lines = []
+    idx = 1
+    for cid, concept in TRADING_CONCEPTS.items():
+        if cid not in active:
+            continue
+        if market not in concept["markets"]:
+            continue
+        lines.append(f"{idx}. {concept['name']}:\n{concept['description']}")
+        idx += 1
+
+    result = "\n\n".join(lines)
+    result += _CRYPTO_NOTE if is_crypto else _FOREX_NOTE
+    return result
 
 
 def package_market_data(
@@ -1172,7 +1316,7 @@ def package_market_data(
         "momentum": momentum,
         "funding_rate_info": funding_rate_info,
         "oi_trend_info": oi_trend_info,
-        "strategy_rules": _get_strategy_rules(is_crypto),
+        "trading_concepts": _get_trading_concepts(is_crypto, config),
     }
 
 
@@ -1214,8 +1358,12 @@ async def generate_ai_analysis(
         tps = response.get("take_profit", [])
         direction = response.get("direction", "")
 
-        if entry <= 0 or sl <= 0 or direction not in ("long", "short"):
-            logger.warning("AI-first invalid response for %s: entry=%s sl=%s dir=%s", pair, entry, sl, direction)
+        if entry <= 0 or sl <= 0:
+            logger.info("AI-first skipped %s: %s (entry=%s)", pair, response.get("analysis", "No near-term setup (entry 0)")[:100], entry)
+            return None
+
+        if direction not in ("long", "short"):
+            logger.warning("AI-first invalid direction for %s: %s", pair, direction)
             return None
 
         # SL must be on correct side
@@ -1239,6 +1387,7 @@ async def generate_ai_analysis(
             "strong_momentum": 5,
             "clean_structure": 10,
             "good_rr_location": 5,
+            "concept_match_exists": 5,
         }
         confidence = sum(
             weight for key, weight in CHECKLIST_WEIGHTS.items()
@@ -1346,7 +1495,9 @@ async def generate_ai_analysis(
             "key_levels": response.get("key_levels", []),
             "red_flags": response.get("red_flags", []),
             "trigger_reason": response.get("trigger_reason", ""),
-            "strategy_type": response.get("strategy_type", "ai_analysis"),
+            "strategy_type": response.get("best_concept", response.get("strategy_type", "ai_analysis")),
+            "matched_concepts": response.get("matched_concepts", response.get("matching_strategies", [])),
+            "best_concept": response.get("best_concept", response.get("strategy_type", "ai_analysis")),
             "limit_entry_price": limit_entry,
             "limit_stop_loss": limit_sl,
             "limit_take_profit": limit_tps,

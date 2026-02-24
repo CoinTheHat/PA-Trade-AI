@@ -472,7 +472,7 @@ class MarketScanner:
                         risk_reward=ai_rr,
                         confidence_score=ai_result["confidence"],
                         confidence_breakdown={"ai_first": True},
-                        strategy_name=f"AI ({ai_result['strategy_type']})",
+                        strategy_name=f"AI ({ai_result.get('best_concept', ai_result.get('strategy_type', 'analysis'))})",
                         trigger_reason=ai_result["trigger_reason"],
                         timeframe=ltf,
                         timestamp=datetime.now(timezone.utc),
@@ -480,7 +480,12 @@ class MarketScanner:
                         limit_stop_loss=ai_result.get("limit_stop_loss"),
                         limit_take_profit=ai_result.get("limit_take_profit"),
                         limit_reason=ai_result.get("limit_reason"),
-                        metadata={"ai_first": True, "risk_assessment": ai_result["risk_assessment"]},
+                        metadata={
+                            "ai_first": True,
+                            "risk_assessment": ai_result["risk_assessment"],
+                            "matched_concepts": ai_result.get("matched_concepts", []),
+                            "best_concept": ai_result.get("best_concept", ""),
+                        },
                         ai_analysis={
                             "analysis": ai_result["analysis"],
                             "risk_assessment": ai_result["risk_assessment"],
@@ -493,18 +498,67 @@ class MarketScanner:
             except Exception as e:
                 logger.error("AI-first scan failed for %s: %s", pair, e)
 
-        # Fallback: strategy-based signal generation
-        signal = await generate_signal(
-            df_dict=df_dict,
-            strategy=self.strategy,
-            config=config,
-            risk_config=self.risk_config,
-            account_state=account_state,
-            force_entry=force_entry,
-            ai_config=self.config.get("ai"),
-        )
+                # Retry once if configured
+                if ai_cfg.get("retry_on_failure", True):
+                    try:
+                        import asyncio
+                        await asyncio.sleep(2)
+                        logger.info("AI retry for %s...", pair)
+                        ai_result = await generate_ai_analysis(llm, pair, market_data)
+                        if ai_result and ai_result["confidence"] >= self.config.get("confidence_threshold", 75):
+                            ai_entry = ai_result["entry_price"]
+                            ai_sl = ai_result["stop_loss"]
+                            ai_rr = ai_result["risk_reward"]
+                            min_rr = self.risk_config.get("min_rr", self.risk_config.get("min_risk_reward", 2.0)) if self.risk_config else 2.0
+                            if ai_rr >= min_rr:
+                                stop_dist_pct = abs(ai_entry - ai_sl) / ai_entry * 100
+                                min_stop_pct = 0.1 if market_type == "forex" else 0.5
+                                if stop_dist_pct >= min_stop_pct:
+                                    signal = Signal(
+                                        pair=pair,
+                                        direction=ai_result["direction"],
+                                        entry_price=ai_entry,
+                                        stop_loss=ai_sl,
+                                        take_profit=ai_result["take_profit"],
+                                        risk_reward=ai_rr,
+                                        confidence_score=ai_result["confidence"],
+                                        confidence_breakdown={"ai_first": True},
+                                        strategy_name=f"AI ({ai_result.get('best_concept', ai_result.get('strategy_type', 'retry'))})",
+                                        trigger_reason=ai_result["trigger_reason"],
+                                        timeframe=ltf,
+                                        timestamp=datetime.now(timezone.utc),
+                                        limit_entry_price=ai_result.get("limit_entry_price"),
+                                        limit_stop_loss=ai_result.get("limit_stop_loss"),
+                                        limit_take_profit=ai_result.get("limit_take_profit"),
+                                        limit_reason=ai_result.get("limit_reason"),
+                                        metadata={"ai_first": True, "ai_retry": True, "risk_assessment": ai_result["risk_assessment"]},
+                                        ai_analysis={
+                                            "analysis": ai_result["analysis"],
+                                            "risk_assessment": ai_result["risk_assessment"],
+                                            "key_levels": ai_result["key_levels"],
+                                            "red_flags": ai_result["red_flags"],
+                                            "recommendation": ai_result["trigger_reason"],
+                                        },
+                                    )
+                                    return signal
+                    except Exception as retry_err:
+                        logger.error("AI retry also failed for %s: %s", pair, retry_err)
 
-        return signal
+        # Fallback: strategy-based signal generation (only if decision_mode != ai_only)
+        decision_mode = self.config.get("decision_mode", "ai_only")
+        if decision_mode != "ai_only":
+            signal = await generate_signal(
+                df_dict=df_dict,
+                strategy=self.strategy,
+                config=config,
+                risk_config=self.risk_config,
+                account_state=account_state,
+                force_entry=force_entry,
+                ai_config=self.config.get("ai"),
+            )
+            return signal
+
+        return None
 
     async def analyze_pair(
         self,

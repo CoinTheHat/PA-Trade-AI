@@ -25,6 +25,18 @@ STRATEGY_DISPLAY = {
     "OiDivergence": "OI Divergence",
 }
 
+# AI concept display names (for ai_only mode)
+CONCEPT_DISPLAY = {
+    "sweep_fvg": "Sweep+FVG",
+    "po3_amd": "PO3/AMD",
+    "trend_pullback": "Trend Pullback",
+    "fvg_continuation": "FVG Continuation",
+    "fakey_reversal": "Fakey Reversal",
+    "breakout_retest": "Breakout+Retest",
+    "oi_divergence": "OI Divergence",
+    "unicorn": "Unicorn",
+}
+
 # Bonus labels for confidence breakdown display
 _BONUS_LABELS = {
     "kill_zone_bonus": "Kill Zone",
@@ -93,8 +105,13 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
         tp_pct = abs(tp - signal.entry_price) / signal.entry_price * 100
         tp_lines.append(f"Hedef {i}: {_fmt_price(tp)} ({tp_pct:.2f}%)")
 
-    # Strategy display name
+    # Strategy / Concept display name
     strat_name = STRATEGY_DISPLAY.get(signal.strategy_name, signal.strategy_name or "?")
+    # AI concept signals come as "AI (concept_id)" — resolve concept display name
+    if strat_name.startswith("AI ("):
+        concept_id = strat_name[4:-1] if strat_name.endswith(")") else strat_name[4:]
+        concept_label = CONCEPT_DISPLAY.get(concept_id, concept_id)
+        strat_name = f"AI \u2022 {concept_label}"
 
     # Confidence breakdown — compact, only active bonuses
     breakdown_parts = []
@@ -144,7 +161,7 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
         f"\u23f0 {signal.timeframe.upper()} grafik\n"
         f"{score_emoji} Güven: <b>{conf}/100</b> | R:R: <b>{rr:.2f}</b>\n"
         f"\n"
-        f"\U0001f3af Strateji: <b>{strat_name}</b>\n"
+        f"\U0001f3af {'Konsept' if signal.metadata.get('ai_first') else 'Strateji'}: <b>{strat_name}</b>\n"
         + (f"\U0001f4ca {breakdown_line}\n" if breakdown_line else "")
         + (indicators_block if indicators_block else "")
         + f"\n"

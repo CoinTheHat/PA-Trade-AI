@@ -751,10 +751,16 @@ def _run_single_strategy(
     global_min_rr = 2.0
     if risk_config:
         global_min_rr = risk_config.get("min_rr", risk_config.get("min_risk_reward", 2.0))
-    strategy_min_rr = strategy.get_config().get("min_rr") if strategy else None
-    min_rr = max(global_min_rr, strategy_min_rr) if strategy_min_rr is not None else global_min_rr
+        
+    # Favor dynamic min_rr from metadata if the strategy calculated it (crucial for market snaps)
+    strategy_min_rr = entry_setup.metadata.get("dynamic_min_rr")
+    if strategy_min_rr is None:
+        strategy_min_rr = strategy.get_config().get("min_rr") if strategy else None
+        
+    min_rr = max(global_min_rr, float(strategy_min_rr)) if strategy_min_rr is not None else global_min_rr
+    
     if rr < min_rr and not force_entry:
-        logger.info("[%s] %s: R:R %.2f < min %.1f — rejected", strategy.name, pair, rr, min_rr)
+        logger.info("[%s] %s: R:R %.2f < min %.1f — rejected following market entry snap", strategy.name, pair, rr, min_rr)
         return None
     low_rr_warning = rr < min_rr
 
@@ -822,7 +828,24 @@ def generate_all_strategy_statuses(
     """Run all strategies and return their status for /analyze display.
 
     Returns list of dicts: [{name, display_name, status_text, has_setup}]
+    In ai_only mode, returns active concept list instead of strategy statuses.
     """
+    # AI-only mode: return concept list
+    decision_mode = config.get("decision_mode", "ai_only")
+    if decision_mode == "ai_only":
+        from ai.market_commentator import TRADING_CONCEPTS
+        active_concepts = config.get("active_concepts", list(TRADING_CONCEPTS.keys()))
+        results = []
+        for cid, concept in TRADING_CONCEPTS.items():
+            is_active = cid in active_concepts
+            results.append({
+                "name": cid,
+                "display_name": concept["name"],
+                "status_text": "\u2705 Aktif" if is_active else "\u26d4 Devre dışı",
+                "has_setup": is_active,
+            })
+        return results
+
     results = []
     active_strategy_names = _get_active_strategy_names(config)
     display_names = {

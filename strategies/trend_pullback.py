@@ -266,7 +266,7 @@ class TrendPullback(BaseStrategy):
                 if direction == 1 and ob["top"] > current_price * 1.02:
                     continue  # zone fully above price = not a pullback target for long
 
-                bar_idx = ob.get("bar_index", len(df) - 30)
+                bar_idx = ob.get("index", len(df) - 30)
                 zone_dict = {
                     "top": ob["top"], "bottom": ob["bottom"],
                     "midpoint": mid, "source": source_label,
@@ -288,7 +288,7 @@ class TrendPullback(BaseStrategy):
                 if direction == 1 and fvg["top"] > current_price * 1.02:
                     continue
 
-                bar_idx = fvg.get("bar_index", len(df) - 30)
+                bar_idx = fvg.get("index", len(df) - 30)
                 zone_dict = {
                     "top": fvg["top"], "bottom": fvg["bottom"],
                     "midpoint": fvg["midpoint"], "source": source_label,

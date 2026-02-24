@@ -141,7 +141,9 @@ def detect_liquidity_sweep(df: pd.DataFrame) -> pd.DataFrame:
                     continue
 
             remaining.append((idx, direction, level))
-        active_levels = remaining
+        
+        # Age out stale liquidity levels (O(N^2) protection)
+        active_levels = [lvl for lvl in remaining if i - lvl[0] < 200]
 
     df["sweep"] = sweep
     df["sweep_price"] = sweep_price

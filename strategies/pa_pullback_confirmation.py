@@ -76,12 +76,17 @@ class PaPullbackConfirmation(BaseStrategy):
             return None
 
         htf_trend = int(htf_df["trend"].iloc[-1]) if "trend" in htf_df.columns else 0
+        if htf_trend == 0:
+            if "bos" in htf_df.columns:
+                bos_mask = htf_df["bos"] != 0
+                if bos_mask.any():
+                    htf_trend = int(htf_df.loc[bos_mask, "bos"].iloc[-1])
+        if htf_trend == 0:
+            return self._no_setup("HTF net yon vermiyor (range/belirsiz)")
+            
+        effective_trend = htf_trend
         mtf_trend = int(mtf_df["trend"].iloc[-1]) if "trend" in mtf_df.columns else 0
         ltf_trend = int(ltf_df["trend"].iloc[-1]) if "trend" in ltf_df.columns else 0
-        # HTF trend yoksa MTF trend'e bak — her TF kendi içinde değerlendirilir
-        effective_trend = htf_trend if htf_trend != 0 else mtf_trend
-        if effective_trend == 0:
-            return self._no_setup("HTF ve MTF trend yok")
 
         # Reject only if both lower TFs are actively opposite (allow one to range)
         if mtf_trend == -effective_trend and ltf_trend == -effective_trend:

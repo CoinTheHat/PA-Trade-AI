@@ -251,7 +251,10 @@ class OiDivergence(BaseStrategy):
             if candle_idx < 0 or candle_idx >= len(price_df):
                 return None
 
-            candle_time = price_df.index[candle_idx]
+            if "timestamp" in price_df.columns:
+                candle_time = price_df["timestamp"].iloc[candle_idx]
+            else:
+                candle_time = price_df.index[candle_idx]
 
             # Find closest OI timestamp
             if hasattr(oi_df.index, 'get_indexer'):

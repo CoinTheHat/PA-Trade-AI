@@ -171,7 +171,8 @@ def check_fvg_mitigation(df: pd.DataFrame) -> pd.DataFrame:
                 mitigation_pct[idx] = pct if np.isnan(current) else max(current, pct)
                 remaining.append((idx, direction, top, bottom))
 
-        active_fvgs = remaining
+        # Age out stale FVGs (O(N^2) protection)
+        active_fvgs = [f for f in remaining if i - f[0] < 200]
 
     df["fvg_mitigated"] = mitigated
     df["fvg_mitigation_pct"] = mitigation_pct

@@ -121,8 +121,8 @@ class PaFakey(BaseStrategy):
             return self._no_setup(f"Fakey var ama trend ters (fakey={direction}, trend={effective_trend})")
 
         # Displacement check — sweep sonrası güçlü mum olmalı
-        from core.signal_engine import _has_displacement
-        if not _has_displacement(ltf_df, direction, lookback=6):
+        from core.signal_engine import has_displacement
+        if not has_displacement(ltf_df, direction, lookback=6):
             return self._no_setup("Fakey var ama displacement yok")
 
         # Require confirmation candle on last bars
