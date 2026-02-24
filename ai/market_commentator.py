@@ -755,6 +755,18 @@ ZAMANLAMA VE GİRİŞ KURALI (ŞART!):
 Botun görevi gelecekteki bir seviyeye limit emir koymak DEĞİLDİR. Eğer belirlediğin ideal giriş bölgesi (OB veya FVG) şu anki piyasa fiyatından (current_price) uzaksa, SİNYAL ÜRETME (Wait/No Setup diyerek sessiz kal, entry_price'i 0 veya null ver).
 SADECE VE SADECE 'current_price' o belirlediğin ideal OB veya FVG bölgesinin İÇİNE GİRMİŞSE veya ÇOK YAKINSA (±%0.2) anlık market girişi için ('entry_price' as current_price) sinyal üret. Uzaktaki hedeflere önden tetiği çekme.
 
+ÖRNEK 1 (DOĞRU GİRİŞ - LONG):
+- Durum: HTF Yükseliş trendinde. Fiyat, LTF'de bullish bir FVG içine geri çekilmiş (Current Price: 100.5, FVG Top: 101.0, Bottom: 100.0). R:R oranı harika.
+- Aksiyon: "entry_price": 100.5 (anlık fiyat girilir), "stop_loss": 99.5 (FVG altı), "take_profit": [102.5, 105.0]
+
+ÖRNEK 2 (YANLIŞ GİRİŞ - FİYAT UZAK):
+- Durum: HTF Yükseliş trendinde. Fiyat şu an 105.0 seviyesinde. Ancak en yakın güçlü FVG/OB destek bölgesi çok aşağıda (100.0). 
+- Aksiyon: "entry_price": 0.0 (Fiyat hedefe temas etmedi, limit emir asılmaz, skip edilir).
+
+ÖRNEK 3 (YANLIŞ GİRİŞ - R:R KÖTÜ / STOP GENİŞ):
+- Durum: Fiyat direnci yeni kırmış (110.0) ama en yakın mantıklı stop yeri çok uzakta (Swing Low: 90.0). TP hedefi 120.0 (Risk=20, Kazanç=10 => RR 0.5).
+- Aksiyon: "entry_price": 0.0 (Geç kalınmış momentum girişi, R:R kuralını sağlamıyor).
+
 Hiçbir konsepte uymayan durumda entry_price'i 0 ver (sinyal üretme).
 Türkçe yaz. JSON formatında yanıt ver."""
 
@@ -796,6 +808,18 @@ CHECKLIST: Aşağıdaki her kriteri DİKKATLİCE değerlendir. true/false olarak
 ZAMANLAMA VE GİRİŞ KURALI (ŞART!):
 Botun görevi gelecekteki bir seviyeye limit emir koymak DEĞİLDİR. Eğer belirlediğin ideal giriş bölgesi (OB veya FVG) şu anki piyasa fiyatından (current_price) uzaksa, SİNYAL ÜRETME (Wait/No Setup diyerek sessiz kal, entry_price'i 0 veya null ver).
 SADECE VE SADECE 'current_price' o belirlediğin ideal OB veya FVG bölgesinin İÇİNE GİRMİŞSE veya ÇOK YAKINSA (±%0.2) anlık market girişi için ('entry_price' as current_price) sinyal üret. Uzaktaki hedeflere önden tetiği çekme.
+
+ÖRNEK 1 (DOĞRU GİRİŞ - LONG):
+- Durum: HTF Yükseliş trendinde. Fiyat, LTF'de bullish bir FVG içine geri çekilmiş (Current Price: 100.5, FVG Top: 101.0, Bottom: 100.0). R:R oranı harika.
+- Aksiyon: "entry_price": 100.5 (anlık fiyat girilir), "stop_loss": 99.5 (FVG altı), "take_profit": [102.5, 105.0]
+
+ÖRNEK 2 (YANLIŞ GİRİŞ - FİYAT UZAK):
+- Durum: HTF Yükseliş trendinde. Fiyat şu an 105.0 seviyesinde. Ancak en yakın güçlü FVG/OB destek bölgesi çok aşağıda (100.0). 
+- Aksiyon: "entry_price": 0.0 (Fiyat hedefe temas etmedi, limit emir asılmaz, skip edilir).
+
+ÖRNEK 3 (YANLIŞ GİRİŞ - R:R KÖTÜ / STOP GENİŞ):
+- Durum: Fiyat direnci yeni kırmış (110.0) ama en yakın mantıklı stop yeri çok uzakta (Swing Low: 90.0). TP hedefi 120.0 (Risk=20, Kazanç=10 => RR 0.5).
+- Aksiyon: "entry_price": 0.0 (Geç kalınmış momentum girişi, R:R kuralını sağlamıyor).
 
 Hiçbir konsepte uymayan durumda entry_price'i 0 ver (sinyal üretme).
 Türkçe yaz. JSON formatında yanıt ver."""
