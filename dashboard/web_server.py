@@ -84,7 +84,19 @@ class DashboardServer:
 
             for s in signals:
                 if s["status"] in ("active", "tp1_hit", "breakeven"):
-                    s["current_price"] = current_prices.get(s["pair"], s.get("exit_price"))
+                    price = current_prices.get(s["pair"])
+                    if price is None:
+                        # Fallback 1: Try to fetch ticker individually
+                        try:
+                            ex = self.signal_tracker.forex_exchange if "/" not in s["pair"] else self.signal_tracker.exchange
+                            if ex:
+                                ticker = await ex.exchange.fetch_ticker(s["pair"])
+                                price = ticker.get("last")
+                        except Exception:
+                            pass
+                    
+                    # Fallback 2: Exit price (if trailing), Setup 3: Entry price (approximate active marker)
+                    s["current_price"] = price or s.get("exit_price") or s.get("entry_price")
                 else:
                     s["current_price"] = s.get("exit_price")
 
