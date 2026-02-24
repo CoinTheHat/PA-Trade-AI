@@ -63,8 +63,8 @@
   },
   "pair_filter": {
     "auto_fetch": true,
-    "min_daily_volume_usdt": 100000000,
-    "max_pairs": 100,
+    "min_daily_volume_usdt": 10000000,
+    "max_pairs": 40,
     "blacklist": [],
     "always_include": [
       "BTC/USDT",
