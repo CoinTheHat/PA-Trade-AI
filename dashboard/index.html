@@ -247,13 +247,16 @@ function dirBadge(dir) {
 
 function pnlCell(pnl, entry, sl) {
     if (pnl === null || pnl === undefined) return '-';
-    const risk = Math.abs(entry - sl);
-    if (!risk) return '-';
-    const pnlAbs = Math.abs(pnl / 100) * entry;
-    const pnlR = pnlAbs / risk;
     const sign = pnl >= 0 ? '+' : '-';
     const cls = pnl >= 0 ? 'pnl-pos' : 'pnl-neg';
-    return `<span class="${cls}">${sign}${pnlR.toFixed(1)}R</span>`;
+    const risk = Math.abs(entry - sl);
+    if (risk > 0) {
+        const pnlAbs = Math.abs(pnl / 100) * entry;
+        const pnlR = pnlAbs / risk;
+        return `<span class="${cls}">${sign}${pnlR.toFixed(1)}R</span>`;
+    }
+    // risk=0 (BE signal: stop moved to entry) — show % directly
+    return `<span class="${cls}">${sign}${Math.abs(pnl).toFixed(2)}%</span>`;
 }
 
 async function loadSignals() {
