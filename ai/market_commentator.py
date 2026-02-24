@@ -732,11 +732,10 @@ Karar verirken şu önceliklere göre hareket et:
 6. Multi-TF uyumu önemli: HTF yön, MTF yapı, LTF giriş
 7. Stop loss en yakın swing point veya OB/FVG arkasına koy
 
-KRİTİK TP KURALLARI:
-- TP1 en az 1R olmalı (risk mesafesi kadar)
-- TP2 en az 2R olmalı (risk mesafesinin 2 katı)
-- Risk = |entry - stoploss|. TP1 = entry ± (risk), TP2 = entry ± (risk * 2)
-- 1R altında sinyal VERME (R:R oranı en az 1:1 olmalı)
+KRİTİK TP KURALLARI (MATEMATİK KULLANMA, YAPIYI OKU):
+- TP1: En yakın mantıklı yapısal direnç/destek noktası (Likidite seviyesi, Swing High/Low, OB veya FVG).
+- TP2: Bir sonraki major yapısal direnç/destek noktası.
+- Hedefleri belirlerken Piyasada gerçekten var olan seviyeleri kullan, sırf "R:R tutsun" diye hayali matematiksel hedefler uydurma. Eğer yapısal hedefler çok kısaysa işlemi pas geç.
 
 CHECKLIST: Aşağıdaki her kriteri DİKKATLİCE değerlendir. true/false olarak işaretle:
 - htf_trend_aligned: HTF trend, senin yön seçimini destekliyor mu?
@@ -1426,33 +1425,23 @@ async def generate_ai_analysis(
             logger.warning("AI-first: zero risk for %s", pair)
             return None
 
-        # Auto-fix TPs based on mode
+        # Strict validation based on mode
         if mode == "scan":
-            # Strict: minimum TP1=1R, TP2=2R for scan signals
-            if direction == "long":
-                min_tp1 = entry + risk * 1.0
-                min_tp2 = entry + risk * 2.0
-                if len(tp_list) < 2:
-                    tp_list = [min_tp1, min_tp2]
-                else:
-                    if tp_list[0] < min_tp1:
-                        tp_list[0] = round(min_tp1, 8)
-                    if tp_list[1] < min_tp2:
-                        tp_list[1] = round(min_tp2, 8)
-                    if tp_list[1] <= tp_list[0]:
-                        tp_list[1] = round(entry + risk * 2.0, 8)
-            else:
-                min_tp1 = entry - risk * 1.0
-                min_tp2 = entry - risk * 2.0
-                if len(tp_list) < 2:
-                    tp_list = [min_tp1, min_tp2]
-                else:
-                    if tp_list[0] > min_tp1:
-                        tp_list[0] = round(min_tp1, 8)
-                    if tp_list[1] > min_tp2:
-                        tp_list[1] = round(min_tp2, 8)
-                    if tp_list[1] >= tp_list[0]:
-                        tp_list[1] = round(entry - risk * 2.0, 8)
+            if len(tp_list) == 0:
+                logger.warning("AI-first: scan mode rejected because no TP provided for %s", pair)
+                return None
+                
+            tp1_distance = (tp_list[0] - entry) if direction == "long" else (entry - tp_list[0])
+            tp1_rr = tp1_distance / risk
+            
+            if tp1_rr < 2.0:
+                logger.info("AI-first skipped %s: Natural TP1 R:R is %.2f (requires >= 2.0R for scan)", pair, tp1_rr)
+                return None
+                
+            # Ensure TP2 is logically placed if not provided
+            if len(tp_list) < 2:
+                next_tp = entry + (risk * 3.0) if direction == "long" else entry - (risk * 3.0)
+                tp_list.append(round(next_tp, 8))
         else:
             # Analyze mode: keep AI's realistic TPs but enforce min 1R/1.5R
             if len(tp_list) < 2:
