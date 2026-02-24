@@ -12,6 +12,10 @@ python-telegram-bot>=20.0
 openai>=1.0
 anthropic>=0.40
 
+# Charting
+matplotlib>=3.8
+mplfinance>=0.12
+
 # Async / HTTP
 aiohttp>=3.9
 
