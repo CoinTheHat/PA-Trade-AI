@@ -733,10 +733,10 @@ Karar verirken şu önceliklere göre hareket et:
 7. Stop loss en yakın swing point veya OB/FVG arkasına koy
 
 KRİTİK TP KURALLARI:
-- TP1 en az 2R olmalı (risk mesafesinin 2 katı)
-- TP2 en az 3R olmalı (risk mesafesinin 3 katı)
-- Risk = |entry - stoploss|. TP1 = entry ± (risk * 2), TP2 = entry ± (risk * 3)
-- 2R altında sinyal VERME
+- TP1 en az 1R olmalı (risk mesafesi kadar)
+- TP2 en az 2R olmalı (risk mesafesinin 2 katı)
+- Risk = |entry - stoploss|. TP1 = entry ± (risk), TP2 = entry ± (risk * 2)
+- 1R altında sinyal VERME (R:R oranı en az 1:1 olmalı)
 
 CHECKLIST: Aşağıdaki her kriteri DİKKATLİCE değerlendir. true/false olarak işaretle:
 - htf_trend_aligned: HTF trend, senin yön seçimini destekliyor mu?
@@ -1428,10 +1428,10 @@ async def generate_ai_analysis(
 
         # Auto-fix TPs based on mode
         if mode == "scan":
-            # Strict: minimum TP1=2R, TP2=3R for scan signals
+            # Strict: minimum TP1=1R, TP2=2R for scan signals
             if direction == "long":
-                min_tp1 = entry + risk * 2.0
-                min_tp2 = entry + risk * 3.0
+                min_tp1 = entry + risk * 1.0
+                min_tp2 = entry + risk * 2.0
                 if len(tp_list) < 2:
                     tp_list = [min_tp1, min_tp2]
                 else:
@@ -1440,10 +1440,10 @@ async def generate_ai_analysis(
                     if tp_list[1] < min_tp2:
                         tp_list[1] = round(min_tp2, 8)
                     if tp_list[1] <= tp_list[0]:
-                        tp_list[1] = round(entry + risk * 3.0, 8)
+                        tp_list[1] = round(entry + risk * 2.0, 8)
             else:
-                min_tp1 = entry - risk * 2.0
-                min_tp2 = entry - risk * 3.0
+                min_tp1 = entry - risk * 1.0
+                min_tp2 = entry - risk * 2.0
                 if len(tp_list) < 2:
                     tp_list = [min_tp1, min_tp2]
                 else:
@@ -1452,7 +1452,7 @@ async def generate_ai_analysis(
                     if tp_list[1] > min_tp2:
                         tp_list[1] = round(min_tp2, 8)
                     if tp_list[1] >= tp_list[0]:
-                        tp_list[1] = round(entry - risk * 3.0, 8)
+                        tp_list[1] = round(entry - risk * 2.0, 8)
         else:
             # Analyze mode: keep AI's realistic TPs but enforce min 1R/1.5R
             if len(tp_list) < 2:
