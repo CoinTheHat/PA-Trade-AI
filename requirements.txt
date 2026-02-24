@@ -5,9 +5,6 @@ numpy>=1.24
 ta>=0.11
 ccxt>=4.0
 
-# MT5 (Windows only — install manually: pip install MetaTrader5)
-# MetaTrader5>=5.0.45
-
 # Notifications
 python-telegram-bot>=20.0
 
@@ -15,24 +12,8 @@ python-telegram-bot>=20.0
 openai>=1.0
 anthropic>=0.40
 
-# Visualization
-matplotlib>=3.7
-mplfinance>=0.12.10b0
-plotly>=5.18
-
-# Dashboard (optional)
-streamlit>=1.30
-
-# Testing
-pytest>=7.0
-pytest-cov>=4.0
-
 # Async / HTTP
 aiohttp>=3.9
 
 # Database
 asyncpg>=0.29.0
-
-# ML (future)
-scikit-learn>=1.4
-joblib>=1.3
