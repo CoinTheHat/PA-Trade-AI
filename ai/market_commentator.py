@@ -558,8 +558,8 @@ async def generate_ai_position(
             return None
 
         # Validate required fields
-        entry = float(response.get("entry_price", 0))
-        sl = float(response.get("stop_loss", 0))
+        entry = float(response.get("entry_price") or 0)
+        sl = float(response.get("stop_loss") or 0)
         tps = response.get("take_profit", [])
         direction = response.get("direction", "")
 
@@ -571,7 +571,7 @@ async def generate_ai_position(
             "direction": direction,
             "entry_price": entry,
             "stop_loss": sl,
-            "take_profit": [float(tp) for tp in tps] if tps else [],
+            "take_profit": [float(tp) for tp in tps if tp is not None] if tps else [],
             "commentary": response.get("commentary", ""),
             "confidence": response.get("confidence", "moderate"),
         }
@@ -1245,7 +1245,7 @@ async def generate_ai_analysis(
             if checklist.get(key) is True
         )
         confidence = max(0, min(100, confidence))
-        tp_list = [float(tp) for tp in tps] if tps else []
+        tp_list = [float(tp) for tp in tps if tp is not None] if tps else []
 
         # Calculate risk and enforce minimum R:R
         risk = abs(entry - sl)
@@ -1328,7 +1328,7 @@ async def generate_ai_analysis(
         limit_tps = []
         if limit_tps_raw and isinstance(limit_tps_raw, list):
             try:
-                limit_tps = [float(tp) for tp in limit_tps_raw]
+                limit_tps = [float(tp) for tp in limit_tps_raw if tp is not None]
             except ValueError:
                 limit_tps = []
                 
