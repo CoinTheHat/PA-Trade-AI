@@ -104,7 +104,7 @@ class SignalTracker:
                 if not ex:
                     continue
                 
-                df = await ex.get_ohlcv(pair, "1m", limit=120)
+                df = await ex.get_ohlcv(pair, "15m", limit=500)
                 if df is None or df.empty:
                     continue
 
@@ -281,7 +281,7 @@ class SignalTracker:
                 tp1_pnl = (tp1 - entry) / entry * 100
             else:
                 tp1_pnl = (entry - tp1) / entry * 100
-            pnl_pct = round(tp1_pnl / 2, 2)
+            pnl_pct = round(tp1_pnl, 2)
 
         try:
             await self.db.execute(
