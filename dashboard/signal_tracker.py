@@ -215,7 +215,8 @@ class SignalTracker:
     async def _mark_tp_hit(self, sig: dict, tp_num: int, hit_time, tp_price: float) -> None:
         """Mark a TP level as hit (half-position logic).
 
-        TP1: half position closed at TP1 price. PnL = TP1 profit (both halves at same level).
+        TP1: half position closed at TP1 price, stop moved to entry (breakeven).
+              PnL = TP1 profit / 2.
         TP2: half was closed at TP1, half now at TP2. PnL = (TP1% + TP2%) / 2.
         """
         entry = sig["entry_price"]
@@ -227,8 +228,8 @@ class SignalTracker:
             this_tp_pnl = (entry - tp_price) / entry * 100
 
         if tp_num == 1:
-            # TP1: both halves at TP1 level → full TP1 profit
-            pnl_pct = round(this_tp_pnl, 2)
+            # TP1: only half position closed → PnL is half the TP1 gain
+            pnl_pct = round(this_tp_pnl / 2, 2)
         else:
             # TP2+: half closed at TP1, half at this TP → blended
             tp_raw = sig["take_profit"]
@@ -245,15 +246,24 @@ class SignalTracker:
 
         col = f"tp{tp_num}_hit_at"
         try:
-            await self.db.execute(
-                f"""UPDATE tracked_signals
-                    SET {col} = $1, status = $2, pnl_pct = $3, exit_price = $4
-                    WHERE id = $5""",
-                hit_time, f"tp{tp_num}_hit", pnl_pct, tp_price, sig["id"],
-            )
+            if tp_num == 1:
+                # TP1: move stop to breakeven (entry) for the remaining half position
+                await self.db.execute(
+                    f"""UPDATE tracked_signals
+                        SET {col} = $1, status = $2, pnl_pct = $3, exit_price = $4, stop_loss = $5
+                        WHERE id = $6""",
+                    hit_time, f"tp{tp_num}_hit", pnl_pct, tp_price, entry, sig["id"],
+                )
+            else:
+                await self.db.execute(
+                    f"""UPDATE tracked_signals
+                        SET {col} = $1, status = $2, pnl_pct = $3, exit_price = $4
+                        WHERE id = $5""",
+                    hit_time, f"tp{tp_num}_hit", pnl_pct, tp_price, sig["id"],
+                )
             logger.info(
-                "Signal #%d %s: TP%d hit at %s (PnL: %.2f%%)",
-                sig["id"], sig["pair"], tp_num, tp_price, pnl_pct,
+                "Signal #%d %s: TP%d hit at %s (PnL: %.2f%%) | stop → %.4f (BE)",
+                sig["id"], sig["pair"], tp_num, tp_price, pnl_pct, entry,
             )
         except Exception as e:
             logger.error("Failed to mark TP hit: %s", e)
