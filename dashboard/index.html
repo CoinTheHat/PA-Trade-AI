@@ -407,14 +407,13 @@
                 const tps = s.take_profit || [];
                 // After TP1 hit, effective stop is breakeven (entry price) — show that in STOP column
                 const isAfterTp1 = s.status === 'breakeven' || (s.status || '').startsWith('tp');
-                const displayStop = isAfterTp1 ? s.entry_price : s.stop_loss;
                 html += `<tr>
             <td>${s.id}</td>
             <td><strong>${(s.pair || '').replace('/USDT', '')}</strong></td>
             <td>${dirBadge(s.direction)}</td>
             <td>${fmtPrice(s.entry_price)}</td>
             <td>${fmtPrice(s.current_price)}</td>
-            <td>${fmtPrice(displayStop)}</td>
+            <td>${fmtPrice(s.stop_loss)}</td>
             <td>${fmtPrice(tps[0])}</td>
             <td>${fmtPrice(tps[1])}</td>
             <td>${s.risk_reward ? s.risk_reward.toFixed(1) + 'R' : '-'}</td>
