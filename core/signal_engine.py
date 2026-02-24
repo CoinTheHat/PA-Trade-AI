@@ -26,7 +26,8 @@ PA_STRATEGIES = [
     "pa_breakout_retest",       # Range breakout + retest continuation
     "pa_fvg_continuation",      # Trend continuation via FVG fill
     "pa_qml",                   # Quasimodo reversal
-    "pa_po3",                   # Session/faz bazli Power of Three
+    "po3_forex",                # PO3 Forex: Asian session AMD
+    "po3_crypto",               # PO3 Crypto: Consolidation box AMD
 ]
 
 # Existing strategies kept as legacy baseline (not deleted)
@@ -37,7 +38,6 @@ LEGACY_STRATEGIES = [
     "oi_divergence",        # Crypto: OI vs price divergence
     "ob_fvg_confluence",    # Trend continuation
     "vpoc_fvg_confluence",  # Crypto: volume profile + FVG
-    "power_of_three",       # Intraday AMD
     "silver_bullet",        # Time-based scalp
     "trend_pullback",       # Fallback — simplest, most frequent
 ]
@@ -831,10 +831,10 @@ def generate_all_strategy_statuses(
         "pa_breakout_retest": "PA Breakout Retest",
         "pa_fvg_continuation": "PA FVG Continuation",
         "pa_qml": "PA QML",
-        "pa_po3": "PA PO3",
+        "po3_forex": "PO3 Forex",
+        "po3_crypto": "PO3 Crypto",
         "sweep_mss_fvg": "Sweep+MSS+FVG",
         "unicorn_model": "Unicorn",
-        "power_of_three": "Power of Three",
         "silver_bullet": "Silver Bullet",
         "ob_fvg_confluence": "OB+FVG Confluence",
         "trend_pullback": "Trend Pullback",
@@ -885,10 +885,10 @@ def load_strategy(strategy_name: str):
         "pa_breakout_retest": ("strategies.pa_breakout_retest", "PaBreakoutRetest"),
         "pa_fvg_continuation": ("strategies.pa_fvg_continuation", "PaFvgContinuation"),
         "pa_qml": ("strategies.pa_qml", "PaQml"),
-        "pa_po3": ("strategies.pa_po3", "PaPo3"),
+        "po3_forex": ("strategies.po3_forex", "Po3Forex"),
+        "po3_crypto": ("strategies.po3_crypto", "Po3Crypto"),
         "sweep_mss_fvg": ("strategies.sweep_mss_fvg", "SweepMssFvg"),
         "unicorn_model": ("strategies.unicorn_model", "UnicornModel"),
-        "power_of_three": ("strategies.power_of_three", "PowerOfThree"),
         "silver_bullet": ("strategies.silver_bullet", "SilverBullet"),
         "ob_fvg_confluence": ("strategies.ob_fvg_confluence", "ObFvgConfluence"),
         "trend_pullback": ("strategies.trend_pullback", "TrendPullback"),
@@ -1150,7 +1150,7 @@ def _get_strategy_setup_profile(strategy_name: str) -> str:
         return "trend_pullback_confirmation"
     if "qml" in name:
         return "quasimodo_reversal"
-    if "po3" in name or "powerofthree" in name or "power_of_three" in name:
+    if "po3" in name:
         return "session_manipulation_distribution"
     return "generic_price_action"
 

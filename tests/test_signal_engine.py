@@ -53,10 +53,10 @@ class TestLoadStrategy:
             "pa_breakout_retest",
             "pa_fvg_continuation",
             "pa_qml",
-            "pa_po3",
+            "po3_forex",
+            "po3_crypto",
             "sweep_mss_fvg",
             "unicorn_model",
-            "power_of_three",
             "silver_bullet",
             "ob_fvg_confluence",
         ]

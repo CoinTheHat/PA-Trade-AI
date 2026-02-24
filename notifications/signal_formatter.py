@@ -12,7 +12,8 @@ from core.signal_engine import Signal
 STRATEGY_DISPLAY = {
     "sweep_mss_fvg": "Sweep+MSS+FVG",
     "unicorn_model": "Unicorn",
-    "power_of_three": "Power of Three",
+    "po3_forex": "PO3 Forex",
+    "po3_crypto": "PO3 Crypto",
     "silver_bullet": "Silver Bullet",
     "ob_fvg_confluence": "OB+FVG Confluence",
     "trend_pullback": "Trend Pullback",

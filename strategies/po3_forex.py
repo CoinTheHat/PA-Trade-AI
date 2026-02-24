@@ -1,10 +1,23 @@
 """
-PA Strategy: PO3 (Accumulation -> Manipulation -> Distribution)
+PO3 Forex: Power of Three — Asian Session AMD
 
-Session/faz bazli PO3 modeli:
-- Asian range = accumulation
-- London/NY sweep = manipulation
-- LTF structure/FVG = distribution continuation
+Forex-only PO3 strategy:
+- Accumulation: Asian session range (07:00 PM - 04:00 AM NY)
+- Manipulation: London/NY kill zone sweep of Asian range boundary
+- Distribution: LTF BOS/CHoCH + FVG confirmation
+
+LONG:
+1. HTF bullish bias
+2. Asian range defined (asian_high / asian_low)
+3. Manipulation: price sweeps Asian low (wick below, close inside) during kill zone
+4. Displacement: strong momentum candle after manipulation
+5. Distribution confirmation: LTF BOS or CHoCH in direction
+6. Entry: FVG midpoint (limit) or Asian mid reclaim
+7. SL: below manipulation sweep + structural swing + ATR buffer
+8. TP: structural swing targets, min 1.9R
+
+SHORT: inverse (sweep Asian high, distribution moves down).
+Forex only — skips crypto pairs.
 """
 
 from typing import Optional
@@ -21,10 +34,10 @@ logger = get_logger(__name__)
 BASE_CONFIDENCE = 75
 
 
-class PaPo3(BaseStrategy):
-    name = "PaPo3"
+class Po3Forex(BaseStrategy):
+    name = "Po3Forex"
     version = "1.0.0"
-    required_timeframes = ["15m", "1h", "4h"]
+    required_timeframes = ["5m", "15m", "1h"]
 
     def get_config(self) -> dict:
         return {
@@ -32,22 +45,25 @@ class PaPo3(BaseStrategy):
             "min_rr_tp1": 1.0,
             "asian_range_min_pct": 0.2,
             "asian_range_max_pct": 5.0,
-            "manip_lookback": 16,      # ~4h on 15m
+            "manip_lookback": 16,
             "fvg_lookback": 20,
-            "require_kz_for_forex": True,
         }
 
     def analyze(self, df_dict: dict[str, pd.DataFrame], config: dict) -> Optional[dict]:
+        # Forex only
+        market_type = config.get("market_type", "crypto")
+        if market_type != "forex":
+            return None
+
         tf = config.get("timeframes", {})
-        htf_df = df_dict.get(tf.get("htf", "4h"))
-        ltf_df = df_dict.get(tf.get("ltf", "15m"))
-        mtf_df = df_dict.get(tf.get("mtf", "1h"))
+        htf_df = df_dict.get(tf.get("htf", "1h"))
+        ltf_df = df_dict.get(tf.get("ltf", "5m"))
+        mtf_df = df_dict.get(tf.get("mtf", "15m"))
         if htf_df is None or ltf_df is None or mtf_df is None or len(ltf_df) < 20:
             return None
 
         htf_trend = int(htf_df["trend"].iloc[-1]) if "trend" in htf_df.columns else 0
         mtf_trend = int(mtf_df["trend"].iloc[-1]) if "trend" in mtf_df.columns else 0
-        # HTF trend yoksa MTF trend'e bak — her TF kendi içinde değerlendirilir
         effective_trend = htf_trend if htf_trend != 0 else mtf_trend
         if effective_trend == 0:
             return self._no_setup("HTF ve MTF trend yok")
@@ -55,7 +71,7 @@ class PaPo3(BaseStrategy):
         cfg = self.get_config()
         current_price = float(ltf_df["close"].iloc[-1])
 
-        # Accumulation reference: today's Asian range from precomputed session columns
+        # Accumulation: Asian session range
         asian_high = float(ltf_df["asian_high"].iloc[-1]) if "asian_high" in ltf_df.columns and not pd.isna(ltf_df["asian_high"].iloc[-1]) else np.nan
         asian_low = float(ltf_df["asian_low"].iloc[-1]) if "asian_low" in ltf_df.columns and not pd.isna(ltf_df["asian_low"].iloc[-1]) else np.nan
         if np.isnan(asian_high) or np.isnan(asian_low) or asian_high <= asian_low:
@@ -65,10 +81,10 @@ class PaPo3(BaseStrategy):
         if asian_range_pct < cfg["asian_range_min_pct"] or asian_range_pct > cfg["asian_range_max_pct"]:
             return self._no_setup(f"Asian range uygun degil ({asian_range_pct:.2f}%)")
 
-        market_type = config.get("market_type", "crypto")
+        # Kill zone check — London/NY required for manipulation
         kz_name = str(ltf_df["kill_zone"].iloc[-1]) if "kill_zone" in ltf_df.columns else ""
         in_kz = bool(ltf_df["in_kill_zone"].iloc[-1]) if "in_kill_zone" in ltf_df.columns else False
-        if market_type == "forex" and cfg["require_kz_for_forex"] and kz_name not in ("london", "new_york", "london_close"):
+        if kz_name not in ("london", "new_york", "london_close"):
             return self._no_setup("PO3 icin London/NY kill zone bekleniyor")
 
         # Manipulation: sweep of Asian range boundary, close back inside
@@ -79,10 +95,8 @@ class PaPo3(BaseStrategy):
             high = float(row["high"])
             close = float(row["close"])
 
-            # Bullish PO3: sweep Asian low then close back inside
             if low < asian_low and close >= asian_low:
                 manipulation = {"direction": 1, "sweep_price": low, "side": "sellside_sweep"}
-            # Bearish PO3: sweep Asian high then close back inside
             if high > asian_high and close <= asian_high:
                 manipulation = {"direction": -1, "sweep_price": high, "side": "buyside_sweep"}
 
@@ -93,12 +107,12 @@ class PaPo3(BaseStrategy):
         if direction != effective_trend:
             return self._no_setup(f"Manipulation var ama trend ters (manip={direction}, trend={effective_trend})")
 
-        # Displacement check — manipulation sonrası güçlü mum olmalı
+        # Displacement check
         from core.signal_engine import _has_displacement
         if not _has_displacement(ltf_df, direction, lookback=8):
             return self._no_setup("Manipulation var ama displacement yok")
 
-        # Distribution confirmation: require LTF BOS/CHOCH — no weak fallback
+        # Distribution confirmation: LTF BOS/CHoCH
         asian_mid = (asian_high + asian_low) / 2
         has_distribution = False
         conf_type = ""
@@ -111,7 +125,7 @@ class PaPo3(BaseStrategy):
         if not has_distribution:
             return self._no_setup("Distribution confirmation yok (BOS/CHoCH bekleniyor)")
 
-        # FVG refinement (optional but preferred)
+        # FVG refinement
         best_fvg = None
         try:
             fvgs = fvg_detector.get_active_fvgs(ltf_df, lookback=cfg["fvg_lookback"])
@@ -153,7 +167,6 @@ class PaPo3(BaseStrategy):
             entry_price = float(fvg["midpoint"])
             entry_type = "limit"
         else:
-            # Enter on Asian midpoint reclaim/reject continuation if no FVG
             entry_price = float(analysis["asian_mid"])
             entry_type = "limit" if abs(entry_price - current_price) / max(current_price, 1e-12) * 100 < 1.0 else "market"
 
@@ -178,9 +191,9 @@ class PaPo3(BaseStrategy):
             entry_type=entry_type,
             stop_loss=round(stop_loss, 8),
             take_profit=[round(tp1, 8), round(tp2, 8)],
-            trigger_reason=f"PO3 ({analysis['manipulation']['side']} + {analysis['distribution_confirm']})",
+            trigger_reason=f"PO3 Forex ({analysis['manipulation']['side']} + {analysis['distribution_confirm']})",
             metadata={
-                "strategy": "pa_po3",
+                "strategy": "po3_forex",
                 "base_confidence": BASE_CONFIDENCE,
                 "asian_range_pct": round(float(analysis.get("asian_range_pct", 0.0)), 2),
                 "distribution_confirm": analysis.get("distribution_confirm", ""),
@@ -207,10 +220,10 @@ class PaPo3(BaseStrategy):
         result = self.analyze(df_dict, config)
         if result and result.get("setup_valid"):
             d = "LONG" if result["setup_direction"] == 1 else "SHORT"
-            return f"✅ {d} PO3 ({result.get('distribution_confirm', '')})"
+            return f"PO3 Forex {d} ({result.get('distribution_confirm', '')})"
         if result and result.get("_status"):
-            return f"⏳ {result['_status']}"
-        return "⏳ PO3 aranıyor"
+            return f"{result['_status']}"
+        return "PO3 Forex araniyor"
 
     def _no_setup(self, status: str) -> dict:
         return {"setup_valid": False, "_status": status}

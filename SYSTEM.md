@@ -181,7 +181,8 @@ EntrySetup:
 | 4 | **OI Divergence** | 60 | Open Interest vs fiyat uyumsuzlugu (sadece crypto) |
 | 5 | **OB+FVG Confluence** | 55 | OB ve FVG overlap + TF hizalama |
 | 6 | **VPOC+FVG** | 58 | Volume Profile (HVN) + FVG overlap (sadece crypto) |
-| 7 | **Power of Three** | 65 | AMD (Accumulation-Manipulation-Distribution) pattern |
+| 7 | **PO3 Forex** | 75 | Asian session AMD — forex only |
+| 8 | **PO3 Crypto** | 70 | Consolidation box AMD — crypto only |
 | 8 | **Silver Bullet** | 60 | Zaman bazli scalp — sadece forex (London/NY seanslar) |
 | 9 | **Trend Pullback** | 45 | Fallback — 2/3 TF hizalama + yakin OB veya FVG |
 

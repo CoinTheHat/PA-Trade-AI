@@ -68,7 +68,8 @@ def main() -> None:
             "strategies.pa_breakout_retest",
             "strategies.pa_fvg_continuation",
             "strategies.pa_qml",
-            "strategies.pa_po3",
+            "strategies.po3_forex",
+            "strategies.po3_crypto",
         ]:
             lg = logging.getLogger(name)
             lg.setLevel(logging.WARNING)
