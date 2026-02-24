@@ -2007,13 +2007,12 @@ class MarketScanner:
         await self._init_exchange()
         self._init_execution()
         await self._init_telegram()
-
         # 4b. Init dashboard + signal tracker
         try:
             from dashboard.signal_tracker import SignalTracker
             from dashboard.web_server import DashboardServer
 
-            self.signal_tracker = SignalTracker(db=self.db, exchange=self.exchange)
+            self.signal_tracker = SignalTracker(db=self.db, exchange=self.exchange, forex_exchange=self.forex_exchange)
             port = int(os.environ.get("PORT", 8080))
             self.dashboard_server = DashboardServer(
                 db=self.db, signal_tracker=self.signal_tracker,

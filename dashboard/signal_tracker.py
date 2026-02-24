@@ -23,9 +23,10 @@ DEDUP_MINUTES = 30
 class SignalTracker:
     """Track scan signals and monitor their TP/SL outcomes."""
 
-    def __init__(self, db, exchange):
+    def __init__(self, db, exchange, forex_exchange=None):
         self.db = db
         self.exchange = exchange
+        self.forex_exchange = forex_exchange
 
     async def record_signal(self, signal) -> None:
         """Record a scan signal for tracking. Deduplicates within 30min window."""
@@ -97,7 +98,13 @@ class SignalTracker:
 
         for pair, signals in pair_signals.items():
             try:
-                df = await self.exchange.get_ohlcv(pair, "1m", limit=120)
+                # determine exchange based on base vs quote format. Crypto usually has slash
+                is_forex = ("/" not in pair)
+                ex = self.forex_exchange if is_forex else self.exchange
+                if not ex:
+                    continue
+                
+                df = await ex.get_ohlcv(pair, "1m", limit=120)
                 if df is None or df.empty:
                     continue
 
