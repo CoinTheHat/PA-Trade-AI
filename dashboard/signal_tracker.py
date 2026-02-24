@@ -234,22 +234,7 @@ class SignalTracker:
         else:
             this_tp_pnl = (entry - tp_price) / entry * 100
 
-        if tp_num == 1:
-            # TP1: only half position closed → PnL is half the TP1 gain
-            pnl_pct = round(this_tp_pnl / 2, 2)
-        else:
-            # TP2+: half closed at TP1, half at this TP → blended
-            tp_raw = sig["take_profit"]
-            tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
-            if tp_list:
-                tp1_price = tp_list[0]
-                if direction == "long":
-                    tp1_pnl = (tp1_price - entry) / entry * 100
-                else:
-                    tp1_pnl = (entry - tp1_price) / entry * 100
-                pnl_pct = round((tp1_pnl + this_tp_pnl) / 2, 2)
-            else:
-                pnl_pct = round(this_tp_pnl, 2)
+        pnl_pct = round(this_tp_pnl, 2)
 
         col = f"tp{tp_num}_hit_at"
         try:

@@ -1428,29 +1428,31 @@ async def generate_ai_analysis(
 
         # Auto-fix TPs based on mode
         if mode == "scan":
-            # Strict: TP1=1.0R fixed for safe scale-out, TP2=2R+
+            # Strict: minimum TP1=2R, TP2=3R for scan signals
             if direction == "long":
-                tp1_exact = entry + risk * 1.0
-                min_tp2 = entry + risk * 2.0
+                min_tp1 = entry + risk * 2.0
+                min_tp2 = entry + risk * 3.0
                 if len(tp_list) < 2:
-                    tp_list = [tp1_exact, min_tp2]
+                    tp_list = [min_tp1, min_tp2]
                 else:
-                    tp_list[0] = round(tp1_exact, 8)
+                    if tp_list[0] < min_tp1:
+                        tp_list[0] = round(min_tp1, 8)
                     if tp_list[1] < min_tp2:
                         tp_list[1] = round(min_tp2, 8)
                     if tp_list[1] <= tp_list[0]:
-                        tp_list[1] = round(entry + risk * 2.0, 8)
+                        tp_list[1] = round(entry + risk * 3.0, 8)
             else:
-                tp1_exact = entry - risk * 1.0
-                min_tp2 = entry - risk * 2.0
+                min_tp1 = entry - risk * 2.0
+                min_tp2 = entry - risk * 3.0
                 if len(tp_list) < 2:
-                    tp_list = [tp1_exact, min_tp2]
+                    tp_list = [min_tp1, min_tp2]
                 else:
-                    tp_list[0] = round(tp1_exact, 8)
+                    if tp_list[0] > min_tp1:
+                        tp_list[0] = round(min_tp1, 8)
                     if tp_list[1] > min_tp2:
                         tp_list[1] = round(min_tp2, 8)
                     if tp_list[1] >= tp_list[0]:
-                        tp_list[1] = round(entry - risk * 2.0, 8)
+                        tp_list[1] = round(entry - risk * 3.0, 8)
         else:
             # Analyze mode: keep AI's realistic TPs but enforce min 1R/1.5R
             if len(tp_list) < 2:
