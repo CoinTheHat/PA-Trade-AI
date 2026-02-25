@@ -879,9 +879,13 @@ MTF Swing Low'lar: {mtf_swing_lows}
 LTF Swing High'lar: {ltf_swing_highs}
 LTF Swing Low'lar: {ltf_swing_lows}
 
-== DESTEK & DIRENC (0-500 skor) ==
+== DESTEK & DIRENC KANALLARI (LonesomeTheBlue S/R Channels) ==
+BU SEVİYELER ÇOK GÜÇLÜDÜR. Hedef (TP) belirlerken ve giriş yaparken bu kutuları kesinlikle DİKKATE AL:
 Destekler: {supports}
 Direncler: {resistances}
+
+== OSİLATÖRLER ==
+RSI (14): {rsi_info}
 
 == FAIR VALUE GAP (Aktif) ==
 LTF FVG: {ltf_fvgs}
@@ -1376,6 +1380,7 @@ def package_market_data(
         "oi_trend_info": oi_trend_info,
         "trading_concepts": _get_trading_concepts(is_crypto, config),
         "previous_ai_note": previous_ai_note or "Not yok (No previous note).",
+        "rsi_info": ltf_df.get("rsi_info", "N/A") if "rsi_info" in ltf_df.columns else "N/A",
     }
 
 

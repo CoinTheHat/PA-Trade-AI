@@ -441,13 +441,23 @@ class MarketScanner:
                     kz_val = ltf_df["kill_zone"].iloc[-1]
                     if kz_val and str(kz_val) not in ("0", "nan", "None", ""):
                         kz = str(kz_val)
-
                 # Momentum
                 try:
                     pct = (float(ltf_df["close"].iloc[-1]) - float(ltf_df["close"].iloc[-6])) / float(ltf_df["close"].iloc[-6]) * 100
                     momentum = "Güçlü" if abs(pct) > 0.5 else "Zayıf"
                 except Exception:
                     momentum = "N/A"
+                    
+                # RSI Calculation
+                try:
+                    import pandas_ta as ta
+                    rsis = ta.rsi(ltf_df["close"], length=14)
+                    if rsis is not None and not rsis.empty:
+                        last_rsi = float(rsis.iloc[-1])
+                        rsi_note = "Aşırı Alım (Overbought)" if last_rsi > 70 else "Aşırı Satım (Oversold)" if last_rsi < 30 else "Nötr"
+                        ltf_df["rsi_info"] = f"{last_rsi:.1f} ({rsi_note})"
+                except Exception as e:
+                    logger.debug(f"RSI calculation failed for {pair}: {e}")
 
                 llm = get_provider(ai_cfg)
                 market_data = package_market_data(
