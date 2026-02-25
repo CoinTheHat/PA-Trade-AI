@@ -9,13 +9,15 @@ from pathlib import Path
 root_dir = Path(__file__).resolve().parent.parent
 
 async def get_klines(session, symbol):
-    # Format symbol for Binance (BNB/USDT -> BNBUSDT)
+    # Format symbol for Bitget (BNB/USDT -> BNBUSDT)
     fmt_symbol = symbol.replace("/", "")
-    url = f"https://api.binance.com/api/v3/klines?symbol={fmt_symbol}&interval=15m&limit=100"
+    url = f"https://api.bitget.com/api/v2/spot/public/candles?symbol={fmt_symbol}&granularity=15min&limit=100"
     try:
         async with session.get(url, timeout=10) as resp:
             if resp.status == 200:
-                return await resp.json()
+                data = await resp.json()
+                # Bitget returns the klines inside the 'data' key
+                return data.get("data", [])
     except Exception as e:
         print(f"Fetch failed for {fmt_symbol}: {e}")
     return None
@@ -48,7 +50,8 @@ async def main():
                 klines = await get_klines(session, pair)
                 if not klines: continue
                     
-                # Binance klines format: [Open time, Open, High, Low, Close, Volume, Close time, ...]
+                # Bitget klines format: [timestamp, open, high, low, close, base_vol, quote_vol]
+                # High is index 2, Low is index 3
                 highs = [float(k[2]) for k in klines]
                 lows = [float(k[3]) for k in klines]
                 max_h = max(highs)
