@@ -736,6 +736,7 @@ KRİTİK TP KURALLARI (MATEMATİK KULLANMA, YAPIYI OKU):
 - TP1: En yakın mantıklı yapısal direnç/destek noktası (Likidite seviyesi, Swing High/Low, OB veya FVG).
 - TP2: Bir sonraki major yapısal direnç/destek noktası.
 - Hedefleri belirlerken Piyasada gerçekten var olan seviyeleri kullan, sırf "R:R tutsun" diye hayali matematiksel hedefler uydurma. Eğer yapısal hedefler çok kısaysa işlemi pas geç.
+- İSTİSNA (Price Discovery / ATH Durumu): Eğer token o yönde hiç tarihi destek/dirence sahip değilse (Örn: ATH kırılımı yapıyorsa ve elinde hedef alacak Resistance yoksa), TP2 için mantıklı bir ATR uzantısı veya Fibonacci seviyesi düşün, asla absürt 10R-20R gibi boşluklara hedef koyma. Bu tip kör noktalarda TP2'yi maksimum 3R-4R bandında güvenli bir ekstansiyona yerleştir.
 
 CHECKLIST (DUYGUSUZ VE OBJEKTİF OL):
 Aşağıdaki her kriteri DİKKATLİCE ve OBJEKTİF değerlendir. Sırf sinyal üretmek için şartları esnetme veya uydurma. Eğer bir şart tam olarak sağlanmıyorsa kesinlikle 'false' işaretle. true/false olarak puanla:
@@ -1425,6 +1426,17 @@ async def generate_ai_analysis(
         if risk <= 0:
             logger.warning("AI-first: zero risk for %s", pair)
             return None
+
+        # Cap runaway TPs (e.g. 20R gaps during Price Discovery / ATH)
+        if len(tp_list) >= 2:
+            tp2_distance = (tp_list[1] - entry) if direction == "long" else (entry - tp_list[1])
+            tp2_rr = tp2_distance / risk
+            
+            # If AI hallucinated a > 5.0R target because of missing resistance, clamp it to 4.0R
+            if tp2_rr > 5.0:
+                clamped_tp2 = entry + (risk * 4.0) if direction == "long" else entry - (risk * 4.0)
+                logger.info("AI-first clamped extreme TP2 from %.2fR to 4.0R for %s", tp2_rr, pair)
+                tp_list[1] = round(clamped_tp2, 8)
 
         # Strict validation based on mode
         if mode == "scan":
