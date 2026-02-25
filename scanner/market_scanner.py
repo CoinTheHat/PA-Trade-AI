@@ -349,6 +349,8 @@ class MarketScanner:
         # AI-First: try AI analysis first (optional role; can be disabled while keeping AI judge/veto)
         ai_cfg = self.config.get("ai", {})
         ai_first_enabled = ai_cfg.get("ai_first_enabled", True)
+        llm = None
+        market_data = None
         if ai_cfg.get("enabled", False) and ai_first_enabled:
             try:
                 from core.signal_engine import run_core_analysis, Signal
@@ -503,8 +505,14 @@ class MarketScanner:
                     try:
                         import asyncio
                         await asyncio.sleep(2)
-                        logger.info("AI retry for %s...", pair)
-                        ai_result = await generate_ai_analysis(llm, pair, market_data)
+                        
+                        if llm and market_data:
+                            logger.info("AI retry for %s...", pair)
+                            ai_result = await generate_ai_analysis(llm, pair, market_data)
+                        else:
+                            logger.warning("AI retry skipped for %s: LLM or market_data missing.", pair)
+                            ai_result = None
+                            
                         if ai_result and ai_result["confidence"] >= self.config.get("confidence_threshold", 75):
                             ai_entry = ai_result["entry_price"]
                             ai_sl = ai_result["stop_loss"]
