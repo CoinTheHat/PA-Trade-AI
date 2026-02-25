@@ -523,13 +523,33 @@ class MarketScanner:
                                     logger.info("[AI] %s: FOMO detected. Entry at %s is at the bottom (bottom 15%%) of a massive %.2f%% momentum candle. Missing real pullback. Rejected.", pair, ai_entry, body_pct)
                                     return None
 
-                    # R:R filter
-                    min_rr = self.risk_config.get("min_rr", self.risk_config.get("min_risk_reward", 2.0)) if self.risk_config else 2.0
-                    if ai_rr < min_rr:
-                        logger.info(
-                            "[AI] %s: R:R %.2f < min %.1f — rejected",
-                            pair, ai_rr, min_rr,
-                        )
+                    # R:R filter (Calculate explicit TP1 R:R to prevent absurdly close targets)
+                    try:
+                        tps = ai_result.get("take_profit", [])
+                        if tps and len(tps) > 0:
+                            tp1 = float(tps[0])
+                            risk = abs(ai_entry - ai_sl)
+                            reward1 = abs(tp1 - ai_entry)
+                            if risk > 0:
+                                tp1_rr = reward1 / risk
+                                min_tp1_rr = 0.80  # TP1 must be at least 0.8 RR distance
+                                if tp1_rr < min_tp1_rr:
+                                    logger.info(
+                                        "[AI] %s: TP1 is too close. TP1 R:R %.2f < min %.2f — rejected. (AI Overall RR: %.2f)",
+                                        pair, tp1_rr, min_tp1_rr, ai_rr
+                                    )
+                                    return None
+                        
+                        # Fallback overall RR filter
+                        min_rr = self.risk_config.get("min_rr", self.risk_config.get("min_risk_reward", 2.0)) if self.risk_config else 2.0
+                        if ai_rr < min_rr:
+                            logger.info(
+                                "[AI] %s: R:R %.2f < min %.1f — rejected",
+                                pair, ai_rr, min_rr,
+                            )
+                            return None
+                    except Exception as e:
+                        logger.warning(f"Error calculating explicit RR for {pair}: {e}")
                         return None
 
                     # Minimum stop distance filter (slippage protection)
