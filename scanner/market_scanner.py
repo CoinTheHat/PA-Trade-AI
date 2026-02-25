@@ -8,6 +8,8 @@ Also monitors positions, connections, and config changes.
 import asyncio
 import os
 import json
+import time
+from dataclasses import dataclass, field
 from typing import Optional
 
 from core.utils import get_logger, load_json_config
@@ -81,6 +83,84 @@ TF_DISPLAY_NAMES = {
 }
 
 
+# ── Setup expiry defaults (seconds after analysis) ──
+SETUP_EXPIRY_CRYPTO = 900    # 15 minutes
+SETUP_EXPIRY_FOREX = 1800    # 30 minutes
+
+# Entry zone buffer defaults (percentage around entry_price)
+ZONE_BUFFER_PCT_CRYPTO = 0.15
+ZONE_BUFFER_PCT_FOREX = 0.05
+
+
+@dataclass
+class TradeSetup:
+    """A trade setup identified during analysis, waiting for price to reach entry zone."""
+
+    pair: str
+    market_type: str               # "crypto" / "forex"
+    setup_id: str                  # "{pair}_{direction}_{strategy}_{ts}"
+    direction: str                 # "long" / "short"
+    entry_zone_low: float
+    entry_zone_high: float
+    stop_loss: float
+    take_profit: list[float]
+    risk_reward: float
+    confidence_score: int
+    strategy_name: str
+    trigger_reason: str
+    timeframe: str
+    scan_htf: str
+    scan_mtf: str
+    scan_ltf: str
+    ai_analysis: Optional[dict] = None
+    confidence_breakdown: dict = field(default_factory=dict)
+    metadata: dict = field(default_factory=dict)
+    # Limit entry fields
+    limit_entry_price: Optional[float] = None
+    limit_stop_loss: Optional[float] = None
+    limit_take_profit: Optional[list[float]] = None
+    limit_reason: Optional[str] = None
+    # Lifecycle
+    analysis_timestamp: float = 0.0
+    expiry_timestamp: float = 0.0
+    notified: bool = False
+    notified_timestamp: float = 0.0
+
+    def is_expired(self, now: float) -> bool:
+        return now >= self.expiry_timestamp
+
+    def price_in_zone(self, price: float) -> bool:
+        """Check if current price is within the entry zone."""
+        return self.entry_zone_low <= price <= self.entry_zone_high
+
+
+def derive_entry_zone(
+    entry_price: float,
+    stop_loss: float,
+    direction: str,
+    market_type: str,
+    buffer_pct: float | None = None,
+) -> tuple[float, float]:
+    """Derive entry zone from AI's single entry_price.
+
+    Creates a band around entry_price, clamped so zone doesn't cross SL.
+    """
+    if buffer_pct is None:
+        buffer_pct = ZONE_BUFFER_PCT_FOREX if market_type == "forex" else ZONE_BUFFER_PCT_CRYPTO
+    buffer = entry_price * (buffer_pct / 100)
+
+    low = entry_price - buffer
+    high = entry_price + buffer
+
+    # Clamp: zone must not cross stop loss
+    if direction == "long":
+        low = max(low, stop_loss * 1.001)
+    else:
+        high = min(high, stop_loss * 0.999)
+
+    return (low, high)
+
+
 class MarketScanner:
     """Main scanner that ties everything together."""
 
@@ -118,6 +198,10 @@ class MarketScanner:
         # Per-pair last signal levels: {pair: {"entry": float, "sl": float, "tp": list, "time": float}}
         self._last_signal_levels: dict[str, dict] = {}
         
+        # Active trade setups from analysis loop (monitored for entry zone hits)
+        self._active_setups: dict[str, TradeSetup] = {}
+        self._setup_lock = asyncio.Lock()
+
         # AI Stateful Memory: {pair: "saved note"}
         self.ai_memory: dict[str, str] = {}
         self.ai_memory_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "ai_memory.json")
@@ -140,6 +224,107 @@ class MarketScanner:
                 json.dump(self.ai_memory, f, indent=2)
         except Exception as e:
             logger.error("Failed to save AI Memory: %s", e)
+
+    # ── Setup conversion helpers ──────────────────────────────────────────
+
+    def _signal_to_setup(
+        self, signal: Signal, hierarchy: dict, market_type: str,
+    ) -> TradeSetup:
+        """Convert a Signal to a TradeSetup with entry zone."""
+        now = time.time()
+        expiry_cfg = self.config.get("setup_expiry_seconds")
+        if expiry_cfg:
+            expiry = int(expiry_cfg)
+        else:
+            expiry = SETUP_EXPIRY_FOREX if market_type == "forex" else SETUP_EXPIRY_CRYPTO
+
+        buffer_pct = (
+            self.config.get("entry_zone_buffer_pct_forex", ZONE_BUFFER_PCT_FOREX)
+            if market_type == "forex"
+            else self.config.get("entry_zone_buffer_pct", ZONE_BUFFER_PCT_CRYPTO)
+        )
+        zone_low, zone_high = derive_entry_zone(
+            signal.entry_price, signal.stop_loss, signal.direction,
+            market_type, buffer_pct,
+        )
+
+        setup_id = f"{signal.pair}_{signal.direction}_{signal.strategy_name}_{int(now)}"
+
+        return TradeSetup(
+            pair=signal.pair,
+            market_type=market_type,
+            setup_id=setup_id,
+            direction=signal.direction,
+            entry_zone_low=zone_low,
+            entry_zone_high=zone_high,
+            stop_loss=signal.stop_loss,
+            take_profit=signal.take_profit,
+            risk_reward=signal.risk_reward,
+            confidence_score=signal.confidence_score,
+            strategy_name=signal.strategy_name,
+            trigger_reason=signal.trigger_reason,
+            timeframe=signal.timeframe,
+            scan_htf=hierarchy["htf"],
+            scan_mtf=hierarchy["mtf"],
+            scan_ltf=hierarchy["ltf"],
+            ai_analysis=signal.ai_analysis,
+            confidence_breakdown=signal.confidence_breakdown,
+            metadata=dict(signal.metadata),
+            limit_entry_price=signal.limit_entry_price,
+            limit_stop_loss=signal.limit_stop_loss,
+            limit_take_profit=signal.limit_take_profit,
+            limit_reason=signal.limit_reason,
+            analysis_timestamp=now,
+            expiry_timestamp=now + expiry,
+        )
+
+    def _setup_to_signal(self, setup: TradeSetup, current_price: float) -> Signal:
+        """Convert a triggered TradeSetup back to Signal for notification."""
+        from datetime import datetime, timezone
+
+        metadata = dict(setup.metadata)
+        metadata["scan_hierarchy"] = setup.scan_ltf
+        metadata["scan_htf"] = setup.scan_htf
+        metadata["scan_mtf"] = setup.scan_mtf
+        metadata["scan_ltf"] = setup.scan_ltf
+        metadata["setup_id"] = setup.setup_id
+        metadata["entry_zone"] = [setup.entry_zone_low, setup.entry_zone_high]
+        metadata["monitored_entry"] = True
+
+        return Signal(
+            pair=setup.pair,
+            direction=setup.direction,
+            entry_price=current_price,
+            stop_loss=setup.stop_loss,
+            take_profit=setup.take_profit,
+            risk_reward=setup.risk_reward,
+            confidence_score=setup.confidence_score,
+            confidence_breakdown=setup.confidence_breakdown,
+            strategy_name=setup.strategy_name,
+            trigger_reason=setup.trigger_reason,
+            timeframe=setup.timeframe,
+            timestamp=datetime.now(timezone.utc),
+            metadata=metadata,
+            limit_entry_price=setup.limit_entry_price,
+            limit_stop_loss=setup.limit_stop_loss,
+            limit_take_profit=setup.limit_take_profit,
+            limit_reason=setup.limit_reason,
+            ai_analysis=setup.ai_analysis,
+        )
+
+    def _remove_superseded_setups(self, new_setup: TradeSetup) -> None:
+        """Remove old setups superseded by a new analysis for same pair+direction.
+
+        Must be called while holding self._setup_lock.
+        """
+        to_remove = [
+            sid for sid, existing in self._active_setups.items()
+            if (existing.pair == new_setup.pair
+                and existing.direction == new_setup.direction
+                and not existing.notified)
+        ]
+        for sid in to_remove:
+            del self._active_setups[sid]
 
     def _load_configs(self) -> None:
         """Load all configuration files."""
@@ -1551,41 +1736,35 @@ class MarketScanner:
                                 )
                                 break
 
-                    signal.metadata["scan_hierarchy"] = hierarchy["ltf"]
-                    signal.metadata["scan_htf"] = hierarchy["htf"]
-                    signal.metadata["scan_mtf"] = hierarchy["mtf"]
-                    signal.metadata["scan_ltf"] = hierarchy["ltf"]
+                    # Convert signal to TradeSetup and store for monitoring
+                    setup = self._signal_to_setup(signal, hierarchy, market_type)
+
+                    async with self._setup_lock:
+                        self._remove_superseded_setups(setup)
+                        self._active_setups[setup.setup_id] = setup
 
                     signals_found += 1
                     logger.info(
-                        "SIGNAL FOUND: %s %s %s conf=%d strategy=%s tf=%s/%s/%s",
-                        signal.pair, signal.direction, signal.entry_price,
-                        signal.confidence_score, signal.strategy_name,
+                        "SETUP STORED: %s %s zone=[%.4f - %.4f] conf=%d strategy=%s tf=%s/%s/%s",
+                        setup.pair, setup.direction,
+                        setup.entry_zone_low, setup.entry_zone_high,
+                        setup.confidence_score, setup.strategy_name,
                         hierarchy["htf"], hierarchy["mtf"], hierarchy["ltf"],
                     )
-
-                    await self._handle_signal(signal)
-                    self._signal_cooldowns[signal.pair] = now
-                    self._last_signal_levels[signal.pair] = {
-                        "strategy": signal.strategy_name,
-                        "direction": signal.direction,
-                        "entry": signal.entry_price,
-                        "sl": signal.stop_loss,
-                        "time": now,
-                    }
                     break
 
         return signals_found
 
-    async def _scan_loop(self) -> None:
-        """Main scanning loop — scans crypto and forex with separate TF hierarchies.
+    async def _analysis_loop(self) -> None:
+        """Analysis loop — runs full cascade analysis (4H→1H→15m) on a longer interval.
+
+        Produces TradeSetup objects stored in _active_setups.
+        The _monitor_loop checks prices against these setups every scan_interval.
 
         Crypto: 15m/1h/4h hierarchies (SCAN_HIERARCHIES)
         Forex:  5m/15m/1h hierarchy (FOREX_SCAN_HIERARCHIES), separate interval
         """
-        import time
-
-        interval = self.config.get("scan_interval", 60)
+        analysis_interval = self.config.get("analysis_interval", 300)
         forex_scan_interval = self.config.get("forex_scan_interval", 900)
 
         # Track last scan time per hierarchy index
@@ -1602,12 +1781,12 @@ class MarketScanner:
                 crypto_count = len(crypto_pairs)
                 forex_count = len(forex_pairs)
                 logger.info(
-                    "Scanner started | %d pairs (%d crypto, %d forex) | "
-                    "Crypto: %d hierarchies | Forex: %s (interval=%ds)",
+                    "Analysis loop started | %d pairs (%d crypto, %d forex) | "
+                    "Crypto: %d hierarchies | Forex: %s | Analysis interval=%ds",
                     len(pairs), crypto_count, forex_count,
                     len(SCAN_HIERARCHIES),
                     "1h/15m/5m" if forex_count > 0 else "disabled",
-                    forex_scan_interval if forex_count > 0 else 0,
+                    analysis_interval,
                 )
 
             self._scan_count += 1
@@ -1632,7 +1811,7 @@ class MarketScanner:
                         forex_active.append((idx, hierarchy))
 
             if not crypto_active and not forex_active:
-                await asyncio.sleep(interval)
+                await asyncio.sleep(analysis_interval)
                 continue
 
             # Log what's being scanned
@@ -1683,9 +1862,139 @@ class MarketScanner:
                     _forex_hierarchy_last_scan[idx] = now
                 _last_forex_scan = now
 
-            logger.info("Scan cycle #%d complete — %d signals", self._scan_count, signals_found)
+            logger.info(
+                "Analysis cycle #%d complete — %d setups stored (%d active total)",
+                self._scan_count, signals_found, len(self._active_setups),
+            )
+
+            await asyncio.sleep(analysis_interval)
+
+    async def _monitor_loop(self) -> None:
+        """Quick price monitoring loop — checks active setups every scan_interval.
+
+        Fetches current price (get_ticker) for pairs with active setups.
+        When price enters a setup's entry zone, triggers the notification pipeline.
+        """
+        interval = self.config.get("scan_interval", 60)
+
+        while self._running:
+            try:
+                await self._check_setups_against_price()
+            except Exception as e:
+                logger.error("Monitor loop error: %s", e)
 
             await asyncio.sleep(interval)
+
+    async def _check_setups_against_price(self) -> None:
+        """Core monitoring: fetch prices, check zones, notify on hits."""
+        now = time.time()
+
+        # 1. Clean expired setups
+        async with self._setup_lock:
+            expired_ids = [
+                sid for sid, setup in self._active_setups.items()
+                if setup.is_expired(now)
+            ]
+            for sid in expired_ids:
+                logger.debug("Setup expired: %s", sid)
+                del self._active_setups[sid]
+
+            # 2. Get pairs with un-notified setups
+            pairs_to_check: dict[str, str] = {}  # pair -> market_type
+            for setup in self._active_setups.values():
+                if not setup.notified:
+                    pairs_to_check[setup.pair] = setup.market_type
+
+        if not pairs_to_check:
+            return
+
+        logger.debug("Monitoring %d pairs with active setups", len(pairs_to_check))
+
+        # 3. Fetch current prices (cheap: single ticker per pair)
+        prices: dict[str, float] = {}
+        for pair, market_type in pairs_to_check.items():
+            try:
+                exchange = self._get_exchange_for(market_type)
+                if exchange is None:
+                    continue
+                ticker = await exchange.get_ticker(pair)
+                prices[pair] = ticker.last
+            except Exception as e:
+                logger.debug("Price fetch failed for %s: %s", pair, e)
+
+        # 4. Check each setup against current price
+        triggered_setups: list[TradeSetup] = []
+
+        async with self._setup_lock:
+            for setup in self._active_setups.values():
+                if setup.notified:
+                    continue
+
+                price = prices.get(setup.pair)
+                if price is None:
+                    continue
+
+                if not setup.price_in_zone(price):
+                    continue
+
+                # Price is in the entry zone — apply cooldown/duplicate checks
+                last_sent = self._signal_cooldowns.get(setup.pair, 0)
+                if now - last_sent < SIGNAL_PAIR_COOLDOWN:
+                    remaining = int(SIGNAL_PAIR_COOLDOWN - (now - last_sent))
+                    logger.info(
+                        "Monitor: %s in zone but pair cooldown active (%ds left)",
+                        setup.pair, remaining,
+                    )
+                    setup.notified = True
+                    continue
+
+                # Duplicate check (same logic as _scan_pairs_batch)
+                last_sig = self._last_signal_levels.get(setup.pair)
+                if last_sig and (now - last_sig["time"]) < DUPLICATE_MEMORY_HOURS * 3600:
+                    same_dir = last_sig.get("direction") == setup.direction
+                    if same_dir:
+                        hours_since = (now - last_sig["time"]) / 3600
+                        if hours_since < 4:
+                            logger.info(
+                                "Monitor: %s direction cooldown (%.1fh < 4h)",
+                                setup.pair, hours_since,
+                            )
+                            setup.notified = True
+                            continue
+
+                    same_strat = last_sig.get("strategy") == setup.strategy_name
+                    if same_strat and same_dir:
+                        old_risk = abs(last_sig["entry"] - last_sig["sl"])
+                        sl_shift = abs(setup.stop_loss - last_sig["sl"])
+                        if old_risk == 0 or sl_shift < old_risk * 3:
+                            setup.notified = True
+                            continue
+
+                setup.notified = True
+                setup.notified_timestamp = now
+                triggered_setups.append(setup)
+
+        # 5. Send notifications (outside lock)
+        for setup in triggered_setups:
+            price = prices[setup.pair]
+            logger.info(
+                "ENTRY ZONE HIT: %s %s @ %.4f (zone=[%.4f - %.4f]) conf=%d",
+                setup.pair, setup.direction, price,
+                setup.entry_zone_low, setup.entry_zone_high,
+                setup.confidence_score,
+            )
+
+            signal = self._setup_to_signal(setup, current_price=price)
+            await self._handle_signal(signal)
+
+            self._signal_cooldowns[setup.pair] = now
+            self._last_signal_levels[setup.pair] = {
+                "strategy": setup.strategy_name,
+                "direction": setup.direction,
+                "entry": price,
+                "sl": setup.stop_loss,
+                "time": now,
+            }
 
     async def _signal_outcome_loop(self) -> None:
         """Periodically check active signals for TP/SL outcomes."""
@@ -2177,7 +2486,8 @@ class MarketScanner:
         # 6. Run all loops concurrently
         try:
             loops = [
-                self._scan_loop(),
+                self._analysis_loop(),
+                self._monitor_loop(),
                 self._position_monitor_loop(),
                 self._connection_monitor_loop(),
                 self._approval_cleanup_loop(),
