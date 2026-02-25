@@ -793,10 +793,10 @@ class MarketScanner:
         # Deduplicate and sort by score (highest first)
         supports = _dedupe_levels(
             sorted(supports, key=lambda x: x.get("score", 0), reverse=True)
-        )[:2]
+        )[:5]
         resistances = _dedupe_levels(
             sorted(resistances, key=lambda x: x.get("score", 0), reverse=True)
-        )[:2]
+        )[:5]
 
         # Liquidity
         sellside_liq = None
