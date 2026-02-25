@@ -504,17 +504,24 @@ class MarketScanner:
                         last_l = float(ltf_df['low'].iloc[-1])
                         
                         body_pct = abs(last_c - last_o) / last_o * 100
+                        candle_range = last_h - last_l
                         
                         if ai_result["direction"] == "long":
-                            # Strict FOMO Block
-                            if (last_c > last_o) and (body_pct > 0.35) and (ai_entry >= last_h * 0.999):
-                                logger.info("[AI] %s: FOMO detected. Entry at %s is at the absolute peak of a massive momentum candle (%.2f%%). Missing pullback. Rejected.", pair, ai_entry, body_pct)
-                                return None
+                            # Strict FOMO Block: If the last candle was a huge pump (>0.35%)
+                            # AND the entry price in the top 15% of that huge candle's range
+                            # it means the AI is hallucinating a pullback that never happened.
+                            if (last_c > last_o) and (body_pct > 0.30) and candle_range > 0:
+                                top_15_pct_threshold = last_h - (candle_range * 0.15)
+                                if ai_entry >= top_15_pct_threshold:
+                                    logger.info("[AI] %s: FOMO detected. Entry at %s is at the peak (top 15%%) of a massive %.2f%% momentum candle. Missing real pullback. Rejected.", pair, ai_entry, body_pct)
+                                    return None
                         else:  # short
                             # Strict FOMO Block
-                            if (last_c < last_o) and (body_pct > 0.35) and (ai_entry <= last_l * 1.001):
-                                logger.info("[AI] %s: FOMO detected. Entry at %s is at the absolute bottom of a massive momentum candle (%.2f%%). Missing pullback. Rejected.", pair, ai_entry, body_pct)
-                                return None
+                            if (last_c < last_o) and (body_pct > 0.30) and candle_range > 0:
+                                bottom_15_pct_threshold = last_l + (candle_range * 0.15)
+                                if ai_entry <= bottom_15_pct_threshold:
+                                    logger.info("[AI] %s: FOMO detected. Entry at %s is at the bottom (bottom 15%%) of a massive %.2f%% momentum candle. Missing real pullback. Rejected.", pair, ai_entry, body_pct)
+                                    return None
 
                     # R:R filter
                     min_rr = self.risk_config.get("min_rr", self.risk_config.get("min_risk_reward", 2.0)) if self.risk_config else 2.0

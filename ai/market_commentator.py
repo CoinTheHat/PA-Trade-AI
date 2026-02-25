@@ -1048,8 +1048,8 @@ TP2: Range ötesi swing seviyesi (İkinci S-R bölgesi)""",
 Yatay range veya trend çizgisi kırılması sonrası 'Retest' (geri çekilme) ile giriş.
 Koşullar (ÇOK SIKI):
 - MTF'de bir range veya yapı kırılımı (Breakout) gerçekleşmiş olmalı.
-- KIRILMA ANINDA GİRMEK YASAKTIR: Fiyat sadece kırılım momentumundaysa (tepedeyse) pas geç.
-- RETEST ŞARTI: Kırılma sonrası fiyat mutlaka Geri Çekilme (Pullback) yapıp eski kırılan dirence/desteğe dönmüş olmalı.
+- KIRILMA ANINDA GİRMEK YASAKTIR: Fiyat sadece kırılım momentumundaysa (hacimli büyük bir mum ile tepedeyse) KESİNLİKLE pas geçilecek.
+- RETEST ŞARTI: Kırılma sonrası fiyat mutlaka Geri Çekilme (Pullback) yapıp eski kırılan dirence/desteğe dönmüş olmalı. Sadece tek bir mumun iğnesi (wick) geri çekilme sayılmaz, net bir pullback dalgası veya bariz kırmızı/doji mumlar görmelisin.
 - Dönüş yerinde (Retest noktasında) LTF'de tutunma/bounce (engulfing/pinbar) görülmeli.
 - HTF/MTF trend kırılma yönü ile uyumlu olmalı.
 Giriş: Retest bölgesinden anlık market.
