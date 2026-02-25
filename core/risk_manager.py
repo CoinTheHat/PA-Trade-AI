@@ -10,6 +10,41 @@ from core.utils import get_logger
 logger = get_logger(__name__)
 
 
+def calc_atr_stop_loss(df, direction: str, length: int = 14, multiplier: float = 1.5) -> float:
+    """Calculate Stop Loss using ATR (RMA smoothing) based on user's Pine Script.
+    
+    Args:
+        df: DataFrame with high, low, close columns.
+        direction: 'long' or 'short'.
+        length: ATR period (default 14).
+        multiplier: ATR multiplier (default 1.5).
+        
+    Returns:
+        float: Calculated stop loss price.
+    """
+    import pandas_ta as ta
+    
+    if df is None or len(df) < length + 1:
+        return 0.0
+        
+    # Calculate ATR using RMA (default for ta.atr is Wilder's smoothing / RMA)
+    atr = ta.atr(df['high'], df['low'], df['close'], length=length)
+    if atr is None or atr.empty:
+        return 0.0
+        
+    current_atr = float(atr.iloc[-1])
+    current_high = float(df['high'].iloc[-1])
+    current_low = float(df['low'].iloc[-1])
+    
+    if direction == "long":
+        # x2 = low - a
+        return current_low - (current_atr * multiplier)
+    else:
+        # x = a + high
+        return current_high + (current_atr * multiplier)
+
+
+
 @dataclass
 class TradeValidation:
     is_valid: bool

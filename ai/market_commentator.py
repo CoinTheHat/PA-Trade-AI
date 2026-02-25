@@ -730,7 +730,7 @@ Karar verirken şu önceliklere göre hareket et:
 4. FVG veya OB bölgelerinden giriş tercih et (institutional seviyeler)
 5. BOS/CHoCH yapı değişikliklerini dikkate al
 6. Multi-TF uyumu önemli: HTF yön, MTF yapı, LTF giriş
-7. Stop loss en yakın swing point veya OB/FVG arkasına koy
+7. Stop Loss belirlerken SADECE yapısal seviyeyi (swing, OB/FVG arkası) dikkate alma. Kesinlikle ATR payı (buffer) ekle. Formül: Long için (En Düşük Seviye - ATR_1.5x), Short için (En Yüksek Seviye + ATR_1.5x). Dar SL kullanmak ve iğneye avlanmak kesinlikle yasaktır!
 
 KRİTİK TP KURALLARI (MATEMATİK KULLANMA, YAPIYI OKU):
 - TP1: En yakın mantıklı yapısal direnç/destek noktası (Likidite seviyesi, Swing High/Low, OB veya FVG).
@@ -799,7 +799,7 @@ Karar verirken şu önceliklere göre hareket et:
 4. FVG veya OB bölgelerinden giriş tercih et (institutional seviyeler)
 5. BOS/CHoCH yapı değişikliklerini dikkate al
 6. Multi-TF uyumu önemli: HTF yön, MTF yapı, LTF giriş
-7. Stop loss en yakın swing point veya OB/FVG arkasına koy
+7. Stop Loss belirlerken SADECE yapısal seviyeyi (swing, OB/FVG arkası) dikkate alma. Kesinlikle ATR payı (buffer) ekle. Formül: Long için (En Düşük Seviye - ATR_1.5x), Short için (En Yüksek Seviye + ATR_1.5x). Dar SL kullanmak ve iğneye avlanmak kesinlikle yasaktır!
 
 TP KURALLARI:
 - Gerçekçi TP belirle, yapısal seviyelere göre (swing, OB, FVG seviyeleri)
@@ -884,8 +884,9 @@ BU SEVİYELER ÇOK GÜÇLÜDÜR. Hedef (TP1 ve TP2) fiyatlarını ezbere bir R:R
 Destekler: {supports}
 Direncler: {resistances}
 
-== OSİLATÖRLER ==
+== OSİLATÖRLER & VOLATİLİTE ==
 RSI (14): {rsi_info}
+{atr_info}
 
 == FAIR VALUE GAP (Aktif) ==
 LTF FVG: {ltf_fvgs}
@@ -1053,7 +1054,7 @@ Koşullar (ÇOK SIKI):
 - Dönüş yerinde (Retest noktasında) LTF'de tutunma/bounce (engulfing/pinbar) görülmeli.
 - HTF/MTF trend kırılma yönü ile uyumlu olmalı.
 Giriş: Retest bölgesinden anlık market.
-SL: Retest iğnesinin veya kırılan yapının arkası.
+SL: Kırılan yapının/retest iğnesinin arkası + kesinlikle ATR_1.5x payı.
 TP1: Kopuş yönündeki ilk S-R kanalı / likidite bölgesi
 TP2: Sonraki majör S-R kanalı""",
     },
@@ -1336,6 +1337,18 @@ def package_market_data(
         else:
             oi_trend_info = "N/A (veri yok)"
 
+    # ATR Computation 
+    try:
+        import pandas_ta as ta
+        atr_series = ta.atr(ltf_df["high"], ltf_df["low"], ltf_df["close"], length=14)
+        if atr_series is not None and not atr_series.empty:
+            atr_val = float(atr_series.iloc[-1])
+            atr_info = f"ATR(14): {_pfmt(atr_val)} | ATR_1.5x (Zorunlu Stop Payı): {_pfmt(atr_val * 1.5)}"
+        else:
+            atr_info = "ATR(14): N/A"
+    except Exception:
+        atr_info = "ATR(14): N/A (Hesaplama Hatası)"
+
     return {
         "pair": pair,
         "current_price": _pfmt(current_price),
@@ -1381,6 +1394,7 @@ def package_market_data(
         "trading_concepts": _get_trading_concepts(is_crypto, config),
         "previous_ai_note": previous_ai_note or "Not yok (No previous note).",
         "rsi_info": ltf_df.get("rsi_info", "N/A") if "rsi_info" in ltf_df.columns else "N/A",
+        "atr_info": atr_info,
     }
 
 
