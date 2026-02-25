@@ -509,12 +509,12 @@ class MarketScanner:
                             # Strict FOMO Block
                             if (last_c > last_o) and (body_pct > 0.35) and (ai_entry >= last_h * 0.999):
                                 logger.info("[AI] %s: FOMO detected. Entry at %s is at the absolute peak of a massive momentum candle (%.2f%%). Missing pullback. Rejected.", pair, ai_entry, body_pct)
-                                continue
+                                return None
                         else:  # short
                             # Strict FOMO Block
                             if (last_c < last_o) and (body_pct > 0.35) and (ai_entry <= last_l * 1.001):
                                 logger.info("[AI] %s: FOMO detected. Entry at %s is at the absolute bottom of a massive momentum candle (%.2f%%). Missing pullback. Rejected.", pair, ai_entry, body_pct)
-                                continue
+                                return None
 
                     # R:R filter
                     min_rr = self.risk_config.get("min_rr", self.risk_config.get("min_risk_reward", 2.0)) if self.risk_config else 2.0
