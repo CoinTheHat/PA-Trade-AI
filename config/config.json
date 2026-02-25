@@ -69,7 +69,7 @@
         "model": "deepseek-chat",
         "openai_api_key": "",
         "anthropic_api_key": "",
-        "deepseek_api_key": "sk-50ba4ad97858486ca91aa213da7cd7db",
+        "deepseek_api_key": "",
         "grok_api_key": "",
         "retry_on_failure": true,
         "commentary_language": "tr"
