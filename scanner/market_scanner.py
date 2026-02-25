@@ -790,12 +790,12 @@ class MarketScanner:
                 score_df, tf_key = ltf_df, ltf
             lv["score"] = score_level(score_df, lv["price"], src_type, tf_key)
 
-        # Deduplicate and sort by score (highest first)
+        # Sort by distance to current price to ensure AI sees the CLOSEST levels
         supports = _dedupe_levels(
-            sorted(supports, key=lambda x: x.get("score", 0), reverse=True)
+            sorted(supports, key=lambda x: abs(current_price - x.get("price", 0)))
         )[:5]
         resistances = _dedupe_levels(
-            sorted(resistances, key=lambda x: x.get("score", 0), reverse=True)
+            sorted(resistances, key=lambda x: abs(current_price - x.get("price", 0)))
         )[:5]
 
         # Liquidity
