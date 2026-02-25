@@ -772,7 +772,19 @@ Eğer fiyat güçlü bir momentum mumuyla direnci/desteği yeni kırmışsa (Bre
 - Aksiyon: "entry_price": 0.0 (Fiyat hedefe temas etmedi, limit bölgesinde değil).
 
 Hiçbir konsepte tam uymayan veya fomo/tepe girişi gerektiren durumda entry_price'i 0 ver.
-Türkçe yaz. JSON formatında yanıt ver."""
+
+== AI HAFIZASI (NOT DEFTERİ) KURALI ==
+Senin her parite için geleceğe dönük bir Not Defterin (Memory) var. 
+Eğer grafikte gelişmekte olan AMA henüz giriş şartlarını tam sağlamamış güzel bir yapı görürsen (Örn: "Direnç kırıldı ama Retest bekliyorum" veya "Fiyat FVG'ye yaklaşıyor"), o an işleme girme (entry=0 ver) ve kendine bir sonraki tarama için "save_note_for_next_scan" alanına İNGİLİZCE not bırak.
+
+ÖNEMLİ KURALLAR:
+1. Sana "ÖNCEKİ TARAMADAN NOTUN" olarak iletilen yazıyı mutlaka dikkate al. Sen o notu kendin için 15 dakika önce bıraktın.
+2. Eğer nottaki senaryo gerçekleşmişse ve İŞLEME GİRECEKSEN (`entry_price > 0`), not bölümünü BOŞ bırak ("") ki hafızan temizlensin.
+3. Notlar sadece o pariteye özgü, kısa ve net olmalıdır.
+4. ÇOKLU SENARYO (DİNAMİK PİYASA): Piyasada aynı anda birkaç farklı yapı gelişiyor olabilir. Notlarına "If X happens do Y, else if Z happens do W" şeklinde alternatif/yedek planlar ekleyebilirsin. Yeni bir grafik gördüğünde eski notunu silmek yerine GÜNCELLEME ekleyebilirsin.
+5. DİLE DİKKAT: Bize sunacağın 'analysis' alanı TÜRKÇE olmalı. Ancak kendine bırakacağın 'save_note_for_next_scan' alanı kesinlikle İNGİLİZCE olmalıdır.
+
+JSON formatında yanıt ver. Çıktı formatına uymak zorunludur."""
 
 # Analyze mode: same expert prompt but with flexible TP rules (no forced 2R minimum)
 AI_ANALYSIS_SYSTEM_ANALYZE = """Sen profesyonel bir ICT/SMC (Inner Circle Trader / Smart Money Concepts) traderısın.
@@ -825,14 +837,29 @@ SADECE VE SADECE 'current_price' o belirlediğin ideal OB veya FVG bölgesinin �
 - Durum: Fiyat direnci yeni kırmış (110.0) ama en yakın mantıklı stop yeri çok uzakta (Swing Low: 90.0). TP hedefi 120.0 (Risk=20, Kazanç=10 => RR 0.5).
 - Aksiyon: "entry_price": 0.0 (Geç kalınmış momentum girişi, R:R kuralını sağlamıyor).
 
-Hiçbir konsepte uymayan durumda entry_price'i 0 ver (sinyal üretme).
-Türkçe yaz. JSON formatında yanıt ver."""
+Hiçbir konsepte tam uymayan veya fomo/tepe girişi gerektiren durumda entry_price'i 0 ver.
+
+== AI HAFIZASI (NOT DEFTERİ) KURALI ==
+Senin her parite için geleceğe dönük bir Not Defterin (Memory) var. 
+Eğer grafikte gelişmekte olan AMA henüz giriş şartlarını tam sağlamamış güzel bir yapı görürsen (Örn: "Direnç kırıldı ama Retest bekliyorum" veya "Fiyat FVG'ye yaklaşıyor"), o an işleme girme (entry=0 ver) ve kendine bir sonraki tarama için "save_note_for_next_scan" alanına İNGİLİZCE not bırak.
+
+ÖNEMLİ KURALLAR:
+1. Sana "ÖNCEKİ TARAMADAN NOTUN" olarak iletilen yazıyı mutlaka dikkate al. Sen o notu kendin için 15 dakika önce bıraktın.
+2. Eğer nottaki senaryo gerçekleşmişse ve İŞLEME GİRECEKSEN (`entry_price > 0`), not bölümünü BOŞ bırak ("") ki hafızan temizlensin.
+3. Notlar sadece o pariteye özgü, kısa ve net olmalıdır.
+4. ÇOKLU SENARYO (DİNAMİK PİYASA): Piyasada aynı anda birkaç farklı yapı gelişiyor olabilir. Notlarına "If X happens do Y, else if Z happens do W" şeklinde alternatif/yedek planlar ekleyebilirsin. Yeni bir grafik gördüğünde eski notunu silmek yerine GÜNCELLEME ekleyebilirsin.
+5. DİLE DİKKAT: Bize sunacağın 'analysis' alanı TÜRKÇE olmalı. Ancak kendine bırakacağın 'save_note_for_next_scan' alanı kesinlikle İNGİLİZCE olmalıdır.
+
+JSON formatında yanıt ver. Çıktı formatına uymak zorunludur."""
 
 AI_ANALYSIS_TEMPLATE = """== PAIR ==
 Pair: {pair}
 Fiyat: {current_price}
 Piyasa: {market_type}
 Timeframe: HTF={htf}, MTF={mtf}, LTF={ltf}
+
+== ÖNCEKİ TARAMADAN NOTUN (MEMORY) ==
+{previous_ai_note}
 
 == TREND ==
 HTF ({htf}): {htf_trend}
@@ -922,7 +949,8 @@ Aşağıdaki JSON formatında yanıt ver:
     "key_levels": [<seviye1>, <seviye2>],
     "red_flags": ["<bayrak1>"],
     "trigger_reason": "<1 cümle neden bu giriş>",
-    "best_concept": "<en güçlü eşleşen konsept adı>"
+    "best_concept": "<en güçlü eşleşen konsept adı>",
+    "save_note_for_next_scan": "<Kendine bırakacağın dinamik not (İNGİLİZCE), silmek için boş string ''>"
 }}"""
 
 # ── Trading Concepts ──────────────────────────────────────────────────────
@@ -1100,6 +1128,7 @@ def package_market_data(
     buyside_liq: float | None,
     kill_zone: str,
     momentum: str,
+    previous_ai_note: str = "",
 ) -> dict:
     """Package all analyzed data into a dict for the AI prompt.
 
@@ -1346,6 +1375,7 @@ def package_market_data(
         "funding_rate_info": funding_rate_info,
         "oi_trend_info": oi_trend_info,
         "trading_concepts": _get_trading_concepts(is_crypto, config),
+        "previous_ai_note": previous_ai_note or "Not yok (No previous note).",
     }
 
 
@@ -1388,6 +1418,12 @@ async def generate_ai_analysis(
         direction = response.get("direction", "")
 
         if entry <= 0 or sl <= 0:
+            note = response.get("save_note_for_next_scan", "")
+            if note:
+                logger.info("AI-first skipped %s but left a memory note.", pair)
+                response["confidence"] = 0 # Ensure it doesn't trigger a trade
+                return response
+                
             logger.info("AI-first skipped %s: %s (entry=%s)", pair, response.get("analysis", "No near-term setup (entry 0)")[:100], entry)
             return None
 

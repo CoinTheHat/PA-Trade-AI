@@ -7,6 +7,7 @@ Also monitors positions, connections, and config changes.
 
 import asyncio
 import os
+import json
 from typing import Optional
 
 from core.utils import get_logger, load_json_config
@@ -116,6 +117,29 @@ class MarketScanner:
         self._signal_cooldowns: dict[str, float] = {}
         # Per-pair last signal levels: {pair: {"entry": float, "sl": float, "tp": list, "time": float}}
         self._last_signal_levels: dict[str, dict] = {}
+        
+        # AI Stateful Memory: {pair: "saved note"}
+        self.ai_memory: dict[str, str] = {}
+        self.ai_memory_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "ai_memory.json")
+        self._init_ai_memory()
+
+    def _init_ai_memory(self):
+        """Loads the saved AI memory from disk to persist long-term state/notes."""
+        if os.path.exists(self.ai_memory_file):
+            try:
+                with open(self.ai_memory_file, "r") as f:
+                    self.ai_memory = json.load(f)
+            except Exception as e:
+                logger.error("Failed to load AI Memory: %s", e)
+                
+    def _save_ai_memory(self):
+        """Persists the AI memory to disk."""
+        try:
+            os.makedirs(os.path.dirname(self.ai_memory_file), exist_ok=True)
+            with open(self.ai_memory_file, "w") as f:
+                json.dump(self.ai_memory, f, indent=2)
+        except Exception as e:
+            logger.error("Failed to save AI Memory: %s", e)
 
     def _load_configs(self) -> None:
         """Load all configuration files."""
@@ -436,11 +460,26 @@ class MarketScanner:
                     buyside_liq=buyside_liq,
                     kill_zone=kz,
                     momentum=momentum,
+                    previous_ai_note=self.ai_memory.get(pair, ""),
                 )
 
                 ai_result = await generate_ai_analysis(llm, pair, market_data)
 
-                if ai_result and ai_result["confidence"] >= self.config.get("confidence_threshold", 75):
+                if ai_result:
+                    # Process AI Stateful Memory (Ajan Not Defteri)
+                    new_note = str(ai_result.get("save_note_for_next_scan", "")).strip()
+                    if new_note:
+                        if self.ai_memory.get(pair) != new_note:
+                            self.ai_memory[pair] = new_note
+                            self._save_ai_memory()
+                            logger.info("[AI MEMORY] %s: Saved contingency note -> %s", pair, new_note)
+                    elif pair in self.ai_memory:
+                        # AI cleared the note (e.g. condition met or invalidated)
+                        del self.ai_memory[pair]
+                        self._save_ai_memory()
+                        logger.info("[AI MEMORY] %s: Cleared old note.", pair)
+
+                if ai_result and ai_result.get("confidence", 0) >= self.config.get("confidence_threshold", 75):
                     # Apply hard filters on AI-first signals (same as rule-based)
                     ai_entry = ai_result["entry_price"]
                     ai_sl = ai_result["stop_loss"]
