@@ -767,7 +767,30 @@ class MarketScanner:
                 supports.append(lv)
             else:
                 resistances.append(lv)
-
+        # IF ATH / Price Discovery: Calculate Fibonacci Extensions if no natural levels exist
+        if not resistances or not supports:
+            try:
+                # Find a recent major range to base Fibs on (e.g. from HTF)
+                last_20_htf = htf_df.iloc[-20:]
+                recent_high = float(last_20_htf["high"].max())
+                recent_low = float(last_20_htf["low"].min())
+                rng = recent_high - recent_low
+                
+                if rng > 0:
+                    fib_exts = [1.272, 1.618, 2.0, 2.618]
+                    if not resistances:
+                        for fb in fib_exts:
+                            ext_price = recent_high + (rng * (fb - 1.0))
+                            if ext_price > current_price:
+                                resistances.append({"price": ext_price, "label": f"Fib Ext {fb}"})
+                    if not supports:
+                        for fb in fib_exts:
+                            ext_price = recent_low - (rng * (fb - 1.0))
+                            if ext_price < current_price:
+                                supports.append({"price": ext_price, "label": f"Fib Ext {fb}"})
+            except Exception:
+                pass
+                
         # Score levels (Algola-style 0-500)
         from core.level_scorer import score_level
         for lv in supports + resistances:
