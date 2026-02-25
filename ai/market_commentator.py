@@ -1181,7 +1181,7 @@ def package_market_data(
         if not levels:
             return "N/A"
         parts = []
-        for lv in levels[:3]:
+        for lv in levels:
             score = lv.get("score", 0)
             parts.append(f"{_pfmt(lv['price'])} (skor:{score})")
         return ", ".join(parts)
