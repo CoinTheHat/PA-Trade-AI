@@ -242,7 +242,7 @@ def generate_chart(
             current_price, len(supports), len(resistances), len(all_sr_levels),
         )
 
-        for s in supports[:3]:
+        for s in supports:
             # New SR Channels provide 'top' and 'bottom'
             top = s.get("top", 0)
             bottom = s.get("bottom", 0)
@@ -264,7 +264,7 @@ def generate_chart(
                 )
                 drawn_levels.append(level)
 
-        for r in resistances[:3]:
+        for r in resistances:
             top = r.get("top", 0)
             bottom = r.get("bottom", 0)
             level = r.get("price", 0)

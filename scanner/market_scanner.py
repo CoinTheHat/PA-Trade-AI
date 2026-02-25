@@ -506,15 +506,15 @@ class MarketScanner:
                         body_pct = abs(last_c - last_o) / last_o * 100
                         
                         if ai_result["direction"] == "long":
-                            # Check if the last candle was a strong green (e.g. >0.4% body) and entry is near its top
-                            if last_c > last_o and body_pct > 0.4 and (ai_entry >= last_h * 0.998):
-                                logger.info("[AI] %s: FOMO detected. Entry at %s is at the absolute peak of a massive momentum candle. Missing pullback. Rejected.", pair, ai_entry)
-                                return None
+                            # Strict FOMO Block
+                            if (last_c > last_o) and (body_pct > 0.35) and (ai_entry >= last_h * 0.999):
+                                logger.info("[AI] %s: FOMO detected. Entry at %s is at the absolute peak of a massive momentum candle (%.2f%%). Missing pullback. Rejected.", pair, ai_entry, body_pct)
+                                continue
                         else:  # short
-                            # Check if the last candle was a strong red (e.g. >0.4% body) and entry is near its bottom
-                            if last_c < last_o and body_pct > 0.4 and (ai_entry <= last_l * 1.002):
-                                logger.info("[AI] %s: FOMO detected. Entry at %s is at the absolute bottom of a massive momentum candle. Missing pullback. Rejected.", pair, ai_entry)
-                                return None
+                            # Strict FOMO Block
+                            if (last_c < last_o) and (body_pct > 0.35) and (ai_entry <= last_l * 1.001):
+                                logger.info("[AI] %s: FOMO detected. Entry at %s is at the absolute bottom of a massive momentum candle (%.2f%%). Missing pullback. Rejected.", pair, ai_entry, body_pct)
+                                continue
 
                     # R:R filter
                     min_rr = self.risk_config.get("min_rr", self.risk_config.get("min_risk_reward", 2.0)) if self.risk_config else 2.0
