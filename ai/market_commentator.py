@@ -880,7 +880,7 @@ LTF Swing High'lar: {ltf_swing_highs}
 LTF Swing Low'lar: {ltf_swing_lows}
 
 == DESTEK & DIRENC KANALLARI (LonesomeTheBlue S/R Channels) ==
-BU SEVİYELER ÇOK GÜÇLÜDÜR. Hedef (TP) belirlerken ve giriş yaparken bu kutuları kesinlikle DİKKATE AL:
+BU SEVİYELER ÇOK GÜÇLÜDÜR. Hedef (TP1 ve TP2) fiyatlarını ezbere bir R:R oranına ayarlamak yerine, kesinlikle önündeki ilk ve ikinci Destek/Direnç kutularına HİZALA:
 Destekler: {supports}
 Direncler: {resistances}
 
@@ -928,7 +928,7 @@ Aşağıdaki JSON formatında yanıt ver:
     "direction": "<long|short>",
     "entry_price": <giriş fiyatı>,
     "stop_loss": <stop loss>,
-    "take_profit": [<tp1_min_2R>, <tp2_min_3R>],
+    "take_profit": [<tp1_en_yakin_SR>, <tp2_sonraki_SR>],
     "limit_entry_price": <daha iyi giriş için ek limit emir fiyatı (yoksa null)>,
     "limit_stop_loss": <limit emir stop loss (yoksa null)>,
     "limit_take_profit": [<limit tp1>, <limit tp2>],
@@ -974,8 +974,8 @@ Koşullar:
 - Aktif (mitigate edilmemiş) bir FVG bölgesi mevcut ve fiyat bu bölgeye yakın veya içinde olmalı
 Giriş: FVG bölgesinin midpoint'i veya mevcut fiyat (fiyat zaten FVG içindeyse market giriş)
 SL: Sweep seviyesinin arkası (swing low/high + yarım ATR buffer)
-TP1: En yakın karşıt swing seviyesi (min 2R)
-TP2: Bir sonraki yapısal seviye (min 3R)""",
+TP1: En yakın karşıt Destek/Direnç seviyesi
+TP2: Bir sonraki yapısal Destek/Direnç seviyesi""",
     },
     "po3_amd": {
         "name": "Power of Three / AMD",
@@ -991,8 +991,8 @@ Koşullar:
 - [Crypto için ek]: Sweep HTF/MTF OB veya FVG'ye tap etmiş olmalı (ALFA kuralı)
 Giriş: FVG midpoint veya range edge (manipulation yönünün tersi tarafında)
 SL: Manipulation wicki arkası
-TP1: Range'in karşı tarafı (min 2R)
-TP2: Range genişliği kadar extension""",
+TP1: Range'in karşı tarafı veya ilk S/R seviyesi
+TP2: Range genişliği kadar extension veya ikinci S/R seviyesi""",
     },
     "trend_pullback": {
         "name": "Trend Pullback + OB/FVG Rejection",
@@ -1007,8 +1007,8 @@ Koşullar:
 - Trend çok uzamamış olmalı (son swing'den 6x ATR'den uzak değilse)
 Giriş: OB/FVG rejection edge (bölgenin red edilen kenar tarafı)
 SL: OB/FVG arka tarafı + ATR buffer (max 1.8x ATR cap)
-TP1: En yakın yapısal swing (min 2R)
-TP2: HTF swing seviyesi (min 3R)
+TP1: En yakın yapısal swing / S-R bölgesi
+TP2: HTF swing seviyesi (İkinci S-R bölgesi)
 Zone puanlama: proximity (yakınlık) + strength (güç) + freshness (tazelik) + size (boyut)""",
     },
     "fvg_continuation": {
@@ -1023,8 +1023,8 @@ Koşullar:
 - LTF'de dönüş onayı: BOS/CHoCH veya pinbar/engulfing
 Giriş: FVG midpoint (limit) veya market (fiyat zaten içindeyse)
 SL: FVG'nin karşı tarafı + buffer
-TP1: Sonraki LTF swing (min 2R)
-TP2: MTF swing (min 3R)""",
+TP1: Sonraki LTF swing (İlk S-R bölgesi)
+TP2: MTF swing (İkinci S-R bölgesi)""",
     },
     "fakey_reversal": {
         "name": "Fakey (False Breakout) Reversal",
@@ -1038,8 +1038,8 @@ Koşullar:
 - Sweep sonrası displacement (güçlü momentum mumu) olmalı
 Giriş: FVG midpoint veya range edge
 SL: Fake breakout wicki arkası
-TP1: Range'in karşı tarafı (min 2R)
-TP2: Range ötesi swing seviyesi""",
+TP1: Range'in karşı tarafı veya ilk S-R bölgesi
+TP2: Range ötesi swing seviyesi (İkinci S-R bölgesi)""",
     },
     "breakout_retest": {
         "name": "Breakout + Retest",
@@ -1054,8 +1054,8 @@ Koşullar (ÇOK SIKI):
 - HTF/MTF trend kırılma yönü ile uyumlu olmalı.
 Giriş: Retest bölgesinden anlık market.
 SL: Retest iğnesinin veya kırılan yapının arkası.
-TP1: Kopuş yönündeki ilk likidite/swing bölgesi (min 2R).
-TP2: Sonraki swing seviyesi.""",
+TP1: Kopuş yönündeki ilk S-R kanalı / likidite bölgesi
+TP2: Sonraki majör S-R kanalı""",
     },
     "oi_divergence": {
         "name": "OI Divergence",
@@ -1069,8 +1069,8 @@ Koşullar:
 - LTF'de CHoCH veya BOS ile dönüş onayı olmalı
 Giriş: Aligned LTF FVG bölgesinden
 SL: Son swing arkası
-TP1: Orta seviye swing (min 2R)
-TP2: Yapısal dönüş hedefi""",
+TP1: Orta seviye swing veya ilk S-R bölgesi
+TP2: Yapısal dönüş Hedefi (İkinci S-R)""",
     },
     "unicorn": {
         "name": "Unicorn Model",
@@ -1084,8 +1084,8 @@ Koşullar:
 - Fiyat Unicorn Zone'a pullback yapmış ve içinde/yakınında olmalı
 Giriş: Unicorn Zone midpoint
 SL: Zone arka tarafı
-TP1: En yakın yapısal swing (min 2R)
-TP2: Bir sonraki HTF seviye (min 3R)""",
+TP1: En yakın yapısal swing / ilk S-R bölgesi
+TP2: Bir sonraki HTF seviyesi veya S-R bölgesi""",
     },
 }
 
