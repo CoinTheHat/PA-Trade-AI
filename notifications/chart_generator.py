@@ -320,34 +320,61 @@ def generate_chart(
         except Exception:
             pass
 
-        # ── 7c. Trend lines (linear regression on swing points) ────
+        # ── 7c. Trend lines (LuxAlgo Trendlines with Breaks) ────
         try:
             if "swing_high" in df_ltf.columns and "swing_low" in df_ltf.columns:
+                lux_length = 14
+                lux_mult = 1.0
                 plot_df = df_ltf.iloc[-last_n:] if len(df_ltf) > last_n else df_ltf
+                start_iloc = max(0, len(df_ltf) - last_n)
 
-                # Resistance trend line from swing highs
-                sh_indices = [i for i in range(len(plot_df)) if plot_df["swing_high"].iloc[i]]
-                if len(sh_indices) >= 2:
-                    sh_prices = [float(plot_df["high"].iloc[i]) for i in sh_indices]
-                    coeffs = np.polyfit(sh_indices, sh_prices, 1)
-                    r_squared = 1 - np.sum((np.array(sh_prices) - np.polyval(coeffs, sh_indices))**2) / np.sum((np.array(sh_prices) - np.mean(sh_prices))**2) if np.var(sh_prices) > 0 else 0
-                    if r_squared >= 0.5:  # R² threshold (relaxed from 0.8)
-                        x_range = np.array([sh_indices[0], n_bars - 1])
-                        y_range = np.polyval(coeffs, x_range)
-                        ax.plot(x_range, y_range, color=CLR_RESISTANCE, linewidth=1.2, alpha=0.6, linestyle="--")
+                # Calculate True Range and ATR (RMA as per PineScript ta.atr)
+                high_low = df_ltf['high'] - df_ltf['low']
+                high_close = (df_ltf['high'] - df_ltf['close'].shift(1)).abs()
+                low_close = (df_ltf['low'] - df_ltf['close'].shift(1)).abs()
+                true_range = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
+                atr = true_range.ewm(alpha=1/lux_length, adjust=False).mean()
 
-                # Support trend line from swing lows
-                sl_indices = [i for i in range(len(plot_df)) if plot_df["swing_low"].iloc[i]]
-                if len(sl_indices) >= 2:
-                    sl_prices = [float(plot_df["low"].iloc[i]) for i in sl_indices]
-                    coeffs = np.polyfit(sl_indices, sl_prices, 1)
-                    r_squared = 1 - np.sum((np.array(sl_prices) - np.polyval(coeffs, sl_indices))**2) / np.sum((np.array(sl_prices) - np.mean(sl_prices))**2) if np.var(sl_prices) > 0 else 0
-                    if r_squared >= 0.5:
-                        x_range = np.array([sl_indices[0], n_bars - 1])
-                        y_range = np.polyval(coeffs, x_range)
-                        ax.plot(x_range, y_range, color=CLR_SUPPORT, linewidth=1.2, alpha=0.6, linestyle="--")
-        except Exception:
-            pass
+                # Resistance trend line from the LAST swing high
+                sh_mask = df_ltf["swing_high"].astype(bool)
+                if sh_mask.any():
+                    last_sh_idx = df_ltf[sh_mask].index[-1]
+                    last_sh_iloc = df_ltf.index.get_loc(last_sh_idx)
+                    ph_price = float(df_ltf.loc[last_sh_idx, 'high'])
+                    
+                    # Slope locked at confirmation bar
+                    confirm_iloc = min(last_sh_iloc + 5, len(df_ltf) - 1)
+                    slope = (float(atr.iloc[confirm_iloc]) / lux_length) * lux_mult
+                    
+                    x0 = max(last_sh_iloc, start_iloc) - start_iloc
+                    y0 = ph_price - slope * (max(last_sh_iloc, start_iloc) - last_sh_iloc)
+                    
+                    x1 = last_n - 1
+                    y1 = ph_price - slope * ((len(df_ltf) - 1) - last_sh_iloc)
+                    
+                    if 0 <= x0 <= x1:
+                        ax.plot([x0, x1], [y0, y1], color=CLR_RESISTANCE, linewidth=1.5, alpha=0.9, linestyle="--")
+
+                # Support trend line from the LAST swing low
+                sl_mask = df_ltf["swing_low"].astype(bool)
+                if sl_mask.any():
+                    last_sl_idx = df_ltf[sl_mask].index[-1]
+                    last_sl_iloc = df_ltf.index.get_loc(last_sl_idx)
+                    pl_price = float(df_ltf.loc[last_sl_idx, 'low'])
+                    
+                    confirm_iloc = min(last_sl_iloc + 5, len(df_ltf) - 1)
+                    slope = (float(atr.iloc[confirm_iloc]) / lux_length) * lux_mult
+                    
+                    x0 = max(last_sl_iloc, start_iloc) - start_iloc
+                    y0 = pl_price + slope * (max(last_sl_iloc, start_iloc) - last_sl_iloc)
+                    
+                    x1 = last_n - 1
+                    y1 = pl_price + slope * ((len(df_ltf) - 1) - last_sl_iloc)
+                    
+                    if 0 <= x0 <= x1:
+                        ax.plot([x0, x1], [y0, y1], color=CLR_SUPPORT, linewidth=1.5, alpha=0.9, linestyle="--")
+        except Exception as e:
+            logger.error("LuxAlgo trendline error: %s", e)
 
         # ── 7d. BOS/CHoCH annotations ──────────────────────────────
         try:
