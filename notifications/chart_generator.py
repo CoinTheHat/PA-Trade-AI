@@ -243,13 +243,19 @@ def generate_chart(
         )
 
         for s in supports[:3]:
+            # New SR Channels provide 'top' and 'bottom'
+            top = s.get("top", 0)
+            bottom = s.get("bottom", 0)
             level = s.get("price", 0)
             score = s.get("score", 0)
+            
             if level > 0 and _in_view(level, level, price_min, price_max) and not _level_too_close(level):
-                ax.axhline(
-                    y=level, color=CLR_SUPPORT, linestyle="-",
-                    linewidth=1.2, alpha=0.8, zorder=2,
-                )
+                if top > 0 and bottom > 0 and top != bottom:
+                    ax.axhspan(bottom, top, alpha=0.1, color=CLR_SUPPORT, zorder=2)
+                    ax.axhline(level, color=CLR_SUPPORT, linestyle="--", linewidth=1.0, alpha=0.5, zorder=2)
+                else:
+                    ax.axhline(level, color=CLR_SUPPORT, linestyle="-", linewidth=1.2, alpha=0.8, zorder=2)
+                    
                 score_label = f" ({score})" if score > 0 else ""
                 ax.text(
                     n_bars + 0.5, level,
@@ -259,13 +265,18 @@ def generate_chart(
                 drawn_levels.append(level)
 
         for r in resistances[:3]:
+            top = r.get("top", 0)
+            bottom = r.get("bottom", 0)
             level = r.get("price", 0)
             score = r.get("score", 0)
+            
             if level > 0 and _in_view(level, level, price_min, price_max) and not _level_too_close(level):
-                ax.axhline(
-                    y=level, color=CLR_RESISTANCE, linestyle="-",
-                    linewidth=1.2, alpha=0.8, zorder=2,
-                )
+                if top > 0 and bottom > 0 and top != bottom:
+                    ax.axhspan(bottom, top, alpha=0.1, color=CLR_RESISTANCE, zorder=2)
+                    ax.axhline(level, color=CLR_RESISTANCE, linestyle="--", linewidth=1.0, alpha=0.5, zorder=2)
+                else:
+                    ax.axhline(level, color=CLR_RESISTANCE, linestyle="-", linewidth=1.2, alpha=0.8, zorder=2)
+                    
                 score_label = f" ({score})" if score > 0 else ""
                 ax.text(
                     n_bars + 0.5, level,

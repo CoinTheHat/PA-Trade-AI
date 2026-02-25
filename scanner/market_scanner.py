@@ -771,59 +771,21 @@ class MarketScanner:
             except Exception:
                 pass
 
-        # From swing highs/lows — HTF + MTF + LTF
-        def _parse_swing(val):
-            if isinstance(val, (list, tuple)):
-                return float(val[1])
-            elif isinstance(val, dict):
-                return float(val.get("level", 0))
-            return float(val)
-
-        for sw_tf, sw_df, sw_lookback in [(htf, htf_df, 60), (mtf, mtf_df, 80), (ltf, ltf_df, 30)]:
-            try:
-                swing_data = market_structure.get_swing_levels(sw_df, lookback=sw_lookback)
-                for sh in swing_data.get("swing_highs", [])[:3]:
-                    level = _parse_swing(sh)
-                    if level > 0:
-                        resistances.append({"price": level, "label": f"Swing High ({sw_tf})"})
-                for sl_val in swing_data.get("swing_lows", [])[:3]:
-                    level = _parse_swing(sl_val)
-                    if level > 0:
-                        supports.append({"price": level, "label": f"Swing Low ({sw_tf})"})
-            except Exception:
-                pass
-
-        # From Equal Highs/Lows (liquidity clusters)
+        # From LonesomeTheBlue SR Channels (HTF + MTF + LTF)
         try:
-            from core import liquidity as _liq
-            if "equal_highs" not in mtf_df.columns:
-                _liq.detect_equal_highs_lows(mtf_df)
-            eq_h_mask = mtf_df["equal_highs"] == True  # noqa: E712
-            eq_l_mask = mtf_df["equal_lows"] == True  # noqa: E712
-            if eq_h_mask.any():
-                eq_h_levels = mtf_df.loc[eq_h_mask, "eq_level"].dropna().unique()
-                for lv in eq_h_levels[-3:]:
-                    resistances.append({"price": float(lv), "label": "EQH"})
-            if eq_l_mask.any():
-                eq_l_levels = mtf_df.loc[eq_l_mask, "eq_level"].dropna().unique()
-                for lv in eq_l_levels[-3:]:
-                    supports.append({"price": float(lv), "label": "EQL"})
-        except Exception:
-            pass
-
-        # From Liquidity levels
-        try:
-            if "liquidity_level" in mtf_df.columns and "liquidity_pool" in mtf_df.columns:
-                liq_recent = mtf_df.iloc[-80:]
-                liq_mask = (liq_recent["liquidity_pool"] != 0) & liq_recent["liquidity_level"].notna()
-                for _, row in liq_recent[liq_mask].iterrows():
-                    lv = float(row["liquidity_level"])
-                    if int(row["liquidity_pool"]) == 1:  # buyside = above price = resistance
-                        resistances.append({"price": lv, "label": "Liq Pool"})
-                    else:
-                        supports.append({"price": lv, "label": "Liq Pool"})
-        except Exception:
-            pass
+            from core.sr_channels import get_sr_channels
+            for sw_tf, sw_df in [(htf, htf_df), (mtf, mtf_df), (ltf, ltf_df)]:
+                channels = get_sr_channels(sw_df, prd=10, channel_w_pct=5.0, loopback=290, min_strength=1, max_channels=4)
+                for ch in channels:
+                    level = ch["center"]
+                    # If current price is below the zone, it's resistance. If above, it's support.
+                    if level > 0:
+                        if level < current_price:
+                            supports.append({"price": level, "label": f"SR Channel ({sw_tf})", "top": ch["top"], "bottom": ch["bottom"]})
+                        else:
+                            resistances.append({"price": level, "label": f"SR Channel ({sw_tf})", "top": ch["top"], "bottom": ch["bottom"]})
+        except Exception as e:
+            logger.error(f"SR Channels error: {e}")
 
         # Re-classify by PRICE relative to current price (not smc direction)
         # Fiyatın altı = Destek, Fiyatın üstü = Direnç
