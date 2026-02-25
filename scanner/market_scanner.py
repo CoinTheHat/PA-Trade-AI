@@ -446,6 +446,27 @@ class MarketScanner:
                     ai_sl = ai_result["stop_loss"]
                     ai_rr = ai_result["risk_reward"]
 
+                    # FOMO / Breakout Top Filter (Programmatic Defense)
+                    # If this is a breakout, ensure a pullback (opposite color candle) occurred before entering
+                    if len(ltf_df) >= 3:
+                        recent_closes = ltf_df['close'].values[-3:]
+                        recent_opens = ltf_df['open'].values[-3:]
+                        recent_highs = ltf_df['high'].values[-3:]
+                        recent_lows = ltf_df['low'].values[-3:]
+                        
+                        if ai_result["direction"] == "long":
+                            # Check if last 2 candles were strong green and entry is near the top
+                            top_price = max(recent_highs)
+                            if (recent_closes[-1] > recent_opens[-1] and recent_closes[-2] > recent_opens[-2]) and (ai_entry >= top_price * 0.998):
+                                logger.info("[AI] %s: FOMO detected. Entry at %s is at the local top of momentum. Missing pullback. Rejected.", pair, ai_entry)
+                                return None
+                        else:  # short
+                            # Check if last 2 candles were strong red and entry is near the bottom
+                            bottom_price = min(recent_lows)
+                            if (recent_closes[-1] < recent_opens[-1] and recent_closes[-2] < recent_opens[-2]) and (ai_entry <= bottom_price * 1.002):
+                                logger.info("[AI] %s: FOMO detected. Entry at %s is at the local bottom of momentum. Missing pullback. Rejected.", pair, ai_entry)
+                                return None
+
                     # R:R filter
                     min_rr = self.risk_config.get("min_rr", self.risk_config.get("min_risk_reward", 2.0)) if self.risk_config else 2.0
                     if ai_rr < min_rr:

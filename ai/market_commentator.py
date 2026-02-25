@@ -752,23 +752,26 @@ Aşağıdaki her kriteri DİKKATLİCE ve OBJEKTİF değerlendir. Sırf sinyal ü
 - good_rr_location: Giriş yeri R:R açısından ideal mi (S/R, FVG, OB yakınında)?
 - concept_match_exists: Tanımlı konseptlerden en az biri bu setup'a uyuyor mu?
 
-ZAMANLAMA VE GİRİŞ KURALI (ŞART!):
-Botun görevi gelecekteki bir seviyeye limit emir koymak DEĞİLDİR. Eğer belirlediğin ideal giriş bölgesi (OB veya FVG) şu anki piyasa fiyatından (current_price) uzaksa, SİNYAL ÜRETME (Wait/No Setup diyerek sessiz kal, entry_price'i 0 veya null ver).
-SADECE VE SADECE 'current_price' o belirlediğin ideal OB veya FVG bölgesinin İÇİNE GİRMİŞSE veya ÇOK YAKINSA (±%0.2) anlık market girişi için ('entry_price' as current_price) sinyal üret. Uzaktaki hedeflere önden tetiği çekme.
+ZAMANLAMA VE GİRİŞ KURALI (FOMO YASAK! ŞART!):
+Botun görevi gelecekteki bir seviyeye limit emir koymak DEĞİLDİR (limit_entry hariç). Eğer belirlediğin ideal giriş bölgesi (OB, FVG veya Retest noktası) şu anki piyasa fiyatından (current_price) uzaksa, SİNYAL ÜRETME (Wait/No Setup diyerek sessiz kal, entry_price'i 0 veya null ver).
+SADECE VE SADECE 'current_price' o belirlediğin ideal bölgesinin İÇİNE GİRMİŞSE veya ÇOK YAKINSA anlık market girişi ('entry_price' as current_price) ver.
+
+KRİTİK BREAKOUT KURALI (NİYET OKUMA!):
+Eğer fiyat güçlü bir momentum mumuyla direnci/desteği yeni kırmışsa (Breakout) ve anlık fiyat o mumun tam tepesinde/dibindeyse KESİNLİKLE market emriyle içeri atlama! Breakout + Retest konsepti için fiyatın kırılan yere GERİ DÖNMESİ (Pullback / Kırmızı mum) ŞARTTIR. Fiyat henüz retest yapmadıysa işlemi pas geç (entry = 0) veya sadece limit_entry kullanarak aşağıya emir bırak. Tepeden FOMO ile girmek yasaktır.
 
 ÖRNEK 1 (DOĞRU GİRİŞ - LONG):
-- Durum: HTF Yükseliş trendinde. Fiyat, LTF'de bullish bir FVG içine geri çekilmiş (Current Price: 100.5, FVG Top: 101.0, Bottom: 100.0). R:R oranı harika.
-- Aksiyon: "entry_price": 100.5 (anlık fiyat girilir), "stop_loss": 99.5 (FVG altı), "take_profit": [102.5, 105.0]
+- Durum: HTF Yükseliş trendinde. Fiyat direnci kırmış, sonra LTF'de bullish bir FVG içine geri çekilmiş (Pullback gelmiş, Current Price: 100.5, FVG: 100.0).
+- Aksiyon: "entry_price": 100.5 (Geri çekilme anında market girişi), "stop_loss": 99.5.
 
-ÖRNEK 2 (YANLIŞ GİRİŞ - FİYAT UZAK):
-- Durum: HTF Yükseliş trendinde. Fiyat şu an 105.0 seviyesinde. Ancak en yakın güçlü FVG/OB destek bölgesi çok aşağıda (100.0). 
-- Aksiyon: "entry_price": 0.0 (Fiyat hedefe temas etmedi, limit emir asılmaz, skip edilir).
+ÖRNEK 2 (YANLIŞ GİRİŞ - FOMO / BREAKOUT TEPESİ):
+- Durum: Fiyat direnci (100.0) hacimli yeşil bir mumla yeni kırmış ve şu an tam tepede 105.0 seviyesinde. FVG aşağıda kaldı, retest yok.
+- Aksiyon: "entry_price": 0.0 (Tepeden atlanmaz, retest beklenmeli, işlem skip edilir).
 
-ÖRNEK 3 (YANLIŞ GİRİŞ - R:R KÖTÜ / STOP GENİŞ):
-- Durum: Fiyat direnci yeni kırmış (110.0) ama en yakın mantıklı stop yeri çok uzakta (Swing Low: 90.0). TP hedefi 120.0 (Risk=20, Kazanç=10 => RR 0.5).
-- Aksiyon: "entry_price": 0.0 (Geç kalınmış momentum girişi, R:R kuralını sağlamıyor).
+ÖRNEK 3 (YANLIŞ GİRİŞ - FİYAT UZAK):
+- Durum: Trend yükseliş ancak fiyat 105.0 seviyesinde konsolide. FVG 100.0'da.
+- Aksiyon: "entry_price": 0.0 (Fiyat hedefe temas etmedi, limit bölgesinde değil).
 
-Hiçbir konsepte uymayan durumda entry_price'i 0 ver (sinyal üretme).
+Hiçbir konsepte tam uymayan veya fomo/tepe girişi gerektiren durumda entry_price'i 0 ver.
 Türkçe yaz. JSON formatında yanıt ver."""
 
 # Analyze mode: same expert prompt but with flexible TP rules (no forced 2R minimum)
@@ -1010,16 +1013,17 @@ TP2: Range ötesi swing seviyesi""",
         "name": "Breakout + Retest",
         "markets": ["crypto", "forex"],
         "description": """\
-Yatay range kırılması sonrası retest ile giriş.
-Koşullar:
-- MTF'de yatay range (%0.4-8 genişlik, 30 bar lookback) tespit edilmeli
-- LTF'de range sınırının kırılması (displacement ile) gerçekleşmiş olmalı
-- Kırılma sonrası fiyat eski range sınırına geri dönmüş (retest) ve o seviyeden bounce yapmış olmalı
-- HTF/MTF trend kırılma yönü ile uyumlu olmalı
-Giriş: Retest seviyesi veya FVG midpoint
-SL: Retest seviyesinin altında/üstünde
-TP1: Range genişliği kadar extension (min 2R)
-TP2: Sonraki swing seviyesi""",
+Yatay range veya trend çizgisi kırılması sonrası 'Retest' (geri çekilme) ile giriş.
+Koşullar (ÇOK SIKI):
+- MTF'de bir range veya yapı kırılımı (Breakout) gerçekleşmiş olmalı.
+- KIRILMA ANINDA GİRMEK YASAKTIR: Fiyat sadece kırılım momentumundaysa (tepedeyse) pas geç.
+- RETEST ŞARTI: Kırılma sonrası fiyat mutlaka Geri Çekilme (Pullback) yapıp eski kırılan dirence/desteğe dönmüş olmalı.
+- Dönüş yerinde (Retest noktasında) LTF'de tutunma/bounce (engulfing/pinbar) görülmeli.
+- HTF/MTF trend kırılma yönü ile uyumlu olmalı.
+Giriş: Retest bölgesinden anlık market.
+SL: Retest iğnesinin veya kırılan yapının arkası.
+TP1: Kopuş yönündeki ilk likidite/swing bölgesi (min 2R).
+TP2: Sonraki swing seviyesi.""",
     },
     "oi_divergence": {
         "name": "OI Divergence",
