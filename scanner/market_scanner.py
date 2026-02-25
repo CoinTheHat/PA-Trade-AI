@@ -486,24 +486,24 @@ class MarketScanner:
                     ai_rr = ai_result["risk_reward"]
 
                     # FOMO / Breakout Top Filter (Programmatic Defense)
-                    # If this is a breakout, ensure a pullback (opposite color candle) occurred before entering
-                    if len(ltf_df) >= 3:
-                        recent_closes = ltf_df['close'].values[-3:]
-                        recent_opens = ltf_df['open'].values[-3:]
-                        recent_highs = ltf_df['high'].values[-3:]
-                        recent_lows = ltf_df['low'].values[-3:]
+                    # If this is a breakout, ensure a pullback occurred before entering
+                    if len(ltf_df) >= 2:
+                        last_c = float(ltf_df['close'].iloc[-1])
+                        last_o = float(ltf_df['open'].iloc[-1])
+                        last_h = float(ltf_df['high'].iloc[-1])
+                        last_l = float(ltf_df['low'].iloc[-1])
+                        
+                        body_pct = abs(last_c - last_o) / last_o * 100
                         
                         if ai_result["direction"] == "long":
-                            # Check if last 2 candles were strong green and entry is near the top
-                            top_price = max(recent_highs)
-                            if (recent_closes[-1] > recent_opens[-1] and recent_closes[-2] > recent_opens[-2]) and (ai_entry >= top_price * 0.998):
-                                logger.info("[AI] %s: FOMO detected. Entry at %s is at the local top of momentum. Missing pullback. Rejected.", pair, ai_entry)
+                            # Check if the last candle was a strong green (e.g. >0.4% body) and entry is near its top
+                            if last_c > last_o and body_pct > 0.4 and (ai_entry >= last_h * 0.998):
+                                logger.info("[AI] %s: FOMO detected. Entry at %s is at the absolute peak of a massive momentum candle. Missing pullback. Rejected.", pair, ai_entry)
                                 return None
                         else:  # short
-                            # Check if last 2 candles were strong red and entry is near the bottom
-                            bottom_price = min(recent_lows)
-                            if (recent_closes[-1] < recent_opens[-1] and recent_closes[-2] < recent_opens[-2]) and (ai_entry <= bottom_price * 1.002):
-                                logger.info("[AI] %s: FOMO detected. Entry at %s is at the local bottom of momentum. Missing pullback. Rejected.", pair, ai_entry)
+                            # Check if the last candle was a strong red (e.g. >0.4% body) and entry is near its bottom
+                            if last_c < last_o and body_pct > 0.4 and (ai_entry <= last_l * 1.002):
+                                logger.info("[AI] %s: FOMO detected. Entry at %s is at the absolute bottom of a massive momentum candle. Missing pullback. Rejected.", pair, ai_entry)
                                 return None
 
                     # R:R filter
