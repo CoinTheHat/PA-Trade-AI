@@ -120,20 +120,64 @@ def generate_chart(
         if col_map:
             df = df.rename(columns=col_map)
 
+        # ── RSI sub-panel (if rsi column exists with valid data) ─────
+        rsi_addplot = None
+        has_rsi_panel = False
+        if "rsi" in df_ltf.columns:
+            rsi_series = df_ltf["rsi"].iloc[-last_n:] if len(df_ltf) > last_n else df_ltf["rsi"]
+            rsi_aligned = rsi_series.reindex(df.index)
+            valid_rsi = rsi_aligned.dropna()
+            if len(valid_rsi) >= 5:
+                rsi_addplot = mpf.make_addplot(
+                    rsi_aligned,
+                    panel=2,
+                    color="#9C27B0",
+                    linewidths=1.2,
+                    ylabel="RSI",
+                )
+                has_rsi_panel = True
+
         # ── Build the chart ──────────────────────────────────────────
-        fig, axes = mpf.plot(
-            df,
+        plot_kwargs = dict(
             type="candle",
             style=DARK_STYLE,
             volume=True,
             returnfig=True,
-            figsize=(16, 9),
             tight_layout=True,
             warn_too_much_data=9999,
             scale_width_adjustment=dict(candle=1.2, volume=0.7),
         )
+        if has_rsi_panel:
+            plot_kwargs["figsize"] = (16, 10)
+            plot_kwargs["panel_ratios"] = (4, 1, 1)
+            plot_kwargs["addplot"] = [rsi_addplot]
+        else:
+            plot_kwargs["figsize"] = (16, 9)
+
+        fig, axes = mpf.plot(df, **plot_kwargs)
 
         ax = axes[0]  # price axis
+
+        # ── RSI panel lines (70 / 50 / 30) ───────────────────────────
+        if has_rsi_panel and len(axes) >= 3:
+            rsi_ax = axes[2]
+            rsi_ax.axhline(70, color="#f44336", linestyle="--", linewidth=0.8, alpha=0.7)
+            rsi_ax.axhline(50, color="#9E9E9E", linestyle="--", linewidth=0.8, alpha=0.5)
+            rsi_ax.axhline(30, color="#4CAF50", linestyle="--", linewidth=0.8, alpha=0.7)
+            rsi_ax.fill_between(
+                range(len(rsi_aligned)),
+                70, rsi_aligned.fillna(50),
+                where=(rsi_aligned.fillna(50) > 70),
+                alpha=0.15, color="#f44336",
+            )
+            rsi_ax.fill_between(
+                range(len(rsi_aligned)),
+                30, rsi_aligned.fillna(50),
+                where=(rsi_aligned.fillna(50) < 30),
+                alpha=0.15, color="#4CAF50",
+            )
+            rsi_ax.set_ylim(0, 100)
+            rsi_ax.set_ylabel("RSI", color="#9C27B0", fontsize=8)
 
         n_bars = len(df)
         price_min = float(df["Low"].min())
@@ -738,6 +782,26 @@ def extract_analysis_data(
         except Exception:
             pass
         # Keep trying both TFs — don't break, collect from both
+
+    # ── S/R Channels (LonesomeTheBlue pivot clustering) ──────────
+    try:
+        from core.sr_channels import get_sr_channels
+        for sr_tf, sr_df in [(htf, htf_df), (mtf, mtf_df), (ltf, ltf_df)]:
+            channels = get_sr_channels(sr_df, prd=10, channel_w_pct=5.0, loopback=290, min_strength=1, max_channels=3)
+            for ch in channels:
+                entry = {
+                    "price": ch["center"],
+                    "bottom": ch["bottom"],
+                    "top": ch["top"],
+                    "score": int(ch["strength"]),
+                    "label": f"SR Channel ({sr_tf})",
+                }
+                if ch["center"] < current_price:
+                    data["supports"].append(entry)
+                else:
+                    data["resistances"].append(entry)
+    except Exception:
+        pass
 
     # Re-classify by PRICE relative to current price (not smc direction)
     # Fiyatın altı = Destek, Fiyatın üstü = Direnç

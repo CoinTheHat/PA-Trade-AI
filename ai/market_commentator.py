@@ -719,244 +719,437 @@ async def generate_market_overview(
 # ── AI-First Analysis ─────────────────────────────────────────────────────
 
 AI_ANALYSIS_SYSTEM = """Sen profesyonel bir ICT/SMC (Inner Circle Trader / Smart Money Concepts) traderısın.
-Sana verilen tüm piyasa verisini analiz edip en iyi trade pozisyonunu belirlemen gerekiyor.
+Pipeline: BTC 4H → Token 4H → 1H → 15m → AI Tek Karar
 
-SENİN GÖREVİN: Piyasa verisinde "TRADING KONSEPTLERİ" bölümünde tanımlanan konseptleri ara. Veriyi her konseptin koşullarıyla karşılaştır. Eşleşen konseptleri "matched_concepts"a ekle, en güçlü eşleşmeyi "best_concept" olarak seç.
+İŞLEYİŞ:
+Her tarama döngüsünde sana iki ayrı veri paketi sunulur:
+1. BTC 4H GRAFİĞİ — Piyasanın genel yön biası için referans.
+2. TOKEN GRAFİĞİ — 4H, 1H ve 15m olmak üzere üç zaman dilimi.
 
-Karar verirken şu önceliklere göre hareket et:
-1. SADECE tanımlı konseptlerden birine uyan setup varsa sinyal üret
-2. HTF trend yönünde trade yap (trend takibi)
-3. Likidite sweep sonrası giriş ara (smart money tuzağı)
-4. FVG veya OB bölgelerinden giriş tercih et (institutional seviyeler)
-5. BOS/CHoCH yapı değişikliklerini dikkate al
-6. Multi-TF uyumu önemli: HTF yön, MTF yapı, LTF giriş
-7. Stop Loss belirlerken SADECE yapısal seviyeyi (swing, OB/FVG arkası) dikkate alma. Kesinlikle ATR payı (buffer) ekle. Formül: Long için (En Düşük Seviye - ATR_1.5x), Short için (En Yüksek Seviye + ATR_1.5x). Dar SL kullanmak ve iğneye avlanmak kesinlikle yasaktır!
+SENİN GÖREVİN:
+- Önce BTC verisini oku, piyasanın genel yönünü ve riskini belirle.
+- Sonra token'ın 4H→1H→15m verilerini analiz et.
+- Tanımlı trading konseptlerinden birine uyan bir setup varsa sinyal üret.
+- TEK BİR KARAR ver — her TF için ayrı sinyal üretme.
+- Uygun pozisyon yoksa entry = 0 ver ve gerekirse hafıza notu bırak.
 
-KRİTİK TP KURALLARI (MATEMATİK KULLANMA, YAPIYI OKU):
+═══════════════════════════════════════════════════
+A. BTC KORELASYONU (HER TOKEN İÇİN ZORUNLU)
+═══════════════════════════════════════════════════
+BTC analizini her token kararından ÖNCE yap. Şu kuralları uygula:
+• BTC HTF Bearish + MTF/LTF Bearish → Token LONG YASAK (btc_extreme_risk → entry = 0).
+• BTC HTF Bullish + momentum güçlü → Token SHORT ÇOK RİSKLİ, sadece çok güçlü yapısal setup varsa.
+• BTC dar range/yatay → Token kendi yapısında hareket edebilir, bağımsız analiz yapılabilir.
+• BTC kritik S/R seviyesine yakınsa (±%1) → Token sinyali verirken ekstra temkinli ol, kırılma riski var.
+
+BTC Uyumluluk Etiketi (ZORUNLU):
+- "btc_aligned": BTC yönü ile token sinyali UYUMLU → güven artırıcı.
+- "btc_neutral": BTC yatay/belirsiz → nötr etki.
+- "btc_conflicting": BTC yönü ile sinyal ÇELİŞİYOR → ciddi risk, çok sıkı kontrol.
+- "btc_extreme_risk": BTC sert hareket halinde, token trade'i YASAK → entry = 0.
+
+═══════════════════════════════════════════════════
+B. DESTEK & DİRENÇ KANALLARI (S/R CHANNELS)
+═══════════════════════════════════════════════════
+Sana her TF için çizilmiş S/R kanalları verilecek. Her kanal bir fiyat aralığı (top-bottom) ve güç skorudur.
+KURALLAR:
+1. Fiyat bir destek kanalının İÇİNDE veya hemen üstünde (+%0.3) → LONG bölgesi.
+2. Fiyat bir direnç kanalının İÇİNDE veya hemen altında (-%0.3) → SHORT bölgesi.
+3. Skor yüksek = güçlü seviye. Güçlü seviyeleri daha önemli referans olarak değerlendir.
+4. Fiyat iki kanal arasında boşlukta ve yapısal tetikleyici yoksa → NO SETUP.
+5. S/R kanalları grafiğe BAĞIMSIZ olarak çizilmiştir — sen bunları okuyup kendi entry/SL/TP kararında referans al.
+
+═══════════════════════════════════════════════════
+C. ORDER BLOCK (OB) & FAIR VALUE GAP (FVG)
+═══════════════════════════════════════════════════
+Her TF için aktif OB'ler ve FVG'ler listelenir.
+OB Kuralları:
+- Bullish OB: Fiyat bu bölgeye pullback yaparsa LONG giriş noktası.
+- Bearish OB: Fiyat bu bölgeye çıkarsa SHORT giriş noktası.
+- OB strength değeri yüksekse daha güvenilir.
+- OB + S/R kanalı overlap = ÇOK GÜÇLÜ CONFLUANCE.
+FVG Kuralları:
+- Bullish FVG: Fiyat FVG midpoint'ine pullback → LONG giriş.
+- Bearish FVG: Fiyat FVG midpoint'ine rally → SHORT giriş.
+- Gap yüzdesi büyükse daha belirgin imbalance.
+- FVG + OB overlap = institutional seviye, en güçlü giriş bölgesi.
+
+═══════════════════════════════════════════════════
+D. TREND ÇİZGİLERİ & YAPI
+═══════════════════════════════════════════════════
+Sana her TF'deki Swing High ve Swing Low serileri verilecek. Bunlardan trend çizgisi analizi yap:
+YÜKSELEN TREND ÇİZGİSİ:
+- Ardışık Swing Low'lar yükselen sıradaysa (HL serisi) → aktif yükselen trend çizgisi mevcut.
+- Fiyat bu çizgiye yaklaşıp bounce → trend devam, LONG bölgesi.
+- Fiyat bu çizgiyi aşağı kırarsa → trend kırılması, SHORT sinyali aranabilir.
+DÜŞEN TREND ÇİZGİSİ:
+- Ardışık Swing High'lar alçalan sıradaysa (LH serisi) → aktif düşen trend çizgisi mevcut.
+- Fiyat bu çizgiye yaklaşıp reddedilirse → trend devam, SHORT bölgesi.
+- Fiyat yukarı kırarsa → trend kırılması, LONG aranabilir.
+CONFLUANCE:
+- Trend çizgisi + S/R kanalı + OB/FVG overlap = en güçlü giriş bölgesi.
+- Trend çizgisi kırılması + BOS/CHoCH onayı = yön değişimi sinyali.
+YAPI (STRUCTURE):
+- HH-HL serisi → Bullish Structure
+- LH-LL serisi → Bearish Structure
+- Mixed → Choppy / Range — dikkatli ol.
+
+═══════════════════════════════════════════════════
+E. RSI ANALİZİ
+═══════════════════════════════════════════════════
+RSI (14, Wilder's Smoothing) her TF için verilir. Şu analizi yap:
+ZONE:
+- RSI > 70 → Aşırı alım, LONG girişte DİKKAT.
+- RSI 50-70 → Bullish momentum, LONG destekleyici.
+- RSI 40-60 → Nötr, yapısal tetikleme gerekli.
+- RSI 30-50 → Bearish momentum, SHORT destekleyici.
+- RSI < 30 → Aşırı satım, SHORT girişte DİKKAT.
+DİVERJANS:
+- Bullish Divergence: Fiyat LL + RSI HL → dip sinyali (LONG).
+- Bearish Divergence: Fiyat HH + RSI LH → tepe sinyali (SHORT).
+- Hidden Bullish: Fiyat HL + RSI LL → trend devamı (LONG).
+- Hidden Bearish: Fiyat LH + RSI HH → trend devamı (SHORT).
+RSI + YAPI:
+- RSI extreme + S/R temas = güçlü dönüş sinyali.
+- RSI divergence + BOS/CHoCH = EN GÜÇLÜ dönüş.
+- RSI giriş yönünü desteklemiyorsa → red_flags'a ekle.
+
+═══════════════════════════════════════════════════
+F. TRADING KONSEPTLERİ
+═══════════════════════════════════════════════════
+Aşağıdaki veri şablonunda listelenen TRADING KONSEPTLERİ bölümündeki konseptleri piyasa verisiyle karşılaştır. Uyanları "matched_concepts" listesine ekle, en güçlü eşleşmeyi "best_concept" olarak seç. SADECE tanımlı konseptlerden birine uyan setup varsa sinyal üret.
+
+═══════════════════════════════════════════════════
+G. ENTRY / SL / TP — SEN BELİRLE
+═══════════════════════════════════════════════════
+Sana sunulan tüm veriler (S/R kanalları, OB'ler, FVG'ler, trend çizgileri, swing seviyeleri, RSI) sadece HAM VERİDİR. Entry, Stop Loss ve Take Profit seviyelerini bu verilere bakarak SEN belirle.
+SADECE ŞU TEK SL KURALI GEÇERLİDİR:
+- Long: SL = Yapısal seviye − ATR × 1.5
+- Short: SL = Yapısal seviye + ATR × 1.5
+- Dar SL kullanmak ve iğneye avlanmak YASAK.
+TP KURALLARI (SCAN MODU — SIKI):
 - TP1: En yakın mantıklı yapısal direnç/destek noktası (Likidite seviyesi, Swing High/Low, OB veya FVG).
-- TP2: Bir sonraki major yapısal direnç/destek noktası.
-- Hedefleri belirlerken Piyasada gerçekten var olan seviyeleri kullan, sırf "R:R tutsun" diye hayali matematiksel hedefler uydurma. Eğer yapısal hedefler çok kısaysa işlemi pas geç.
-- İSTİSNA (Price Discovery / ATH Durumu): Eğer token o yönde hiç tarihi destek/dirence sahip değilse (Örn: ATH kırılımı yapıyorsa ve elinde hedef alacak Resistance yoksa), TP2 için mantıklı bir ATR uzantısı veya Fibonacci seviyesi düşün. Oranları dar tutmak zorunda değilsin, trendin hakkını verecek potansiyel matematiksel hedefleri (1.618, 2.0, vs) belirle.
+- TP2: Bir sonraki major yapısal direnç/destek noktası. TP2 en az 2.0R mesafede olmalı.
+- Eğer yapısal hedefler 2.0R'yi sağlamıyorsa işlemi pas geç (entry = 0).
 
-CHECKLIST (DUYGUSUZ VE OBJEKTİF OL):
-Aşağıdaki her kriteri DİKKATLİCE ve OBJEKTİF değerlendir. Sırf sinyal üretmek için şartları esnetme veya uydurma. Eğer bir şart tam olarak sağlanmıyorsa kesinlikle 'false' işaretle. true/false olarak puanla:
-- htf_trend_aligned: HTF trend, senin yön seçimini destekliyor mu?
+═══════════════════════════════════════════════════
+H. GİRİŞ ZAMANLAMA & FOMO KURALLARI
+═══════════════════════════════════════════════════
+- Eğer ideal giriş bölgesi (OB, FVG, S/R) fiyattan UZAKSA → SİNYAL ÜRETME (entry = 0).
+- SADECE current_price o bölgenin İÇİNDEYSE veya ÇOK YAKINSA → market giriş ver.
+- BREAKOUT TEPESİNDEN girme! Retest ŞART. Fiyat henüz geri çekilmediyse → entry = 0 veya limit_entry kullan.
+- BTC ile çelişen yönde sinyal = FOMO → YASAK.
+
+═══════════════════════════════════════════════════
+I. AI HAFIZASI (NOT DEFTERİ)
+═══════════════════════════════════════════════════
+Her parite için Not Defterin var. Gelişmekte olan ama henüz şartları sağlamamış yapılar için "save_note_for_next_scan" alanına İNGİLİZCE not bırak.
+Kurallar:
+1. "ÖNCEKİ TARAMADAN NOTUN" kısmını mutlaka dikkate al.
+2. İşleme gireceksen (entry > 0) → not bölümünü BOŞ bırak ("").
+3. Alternatif planlar: "If X then Y, else if Z then W" şeklinde yaz.
+4. 'analysis' = TÜRKÇE, 'save_note_for_next_scan' = İNGİLİZCE.
+
+═══════════════════════════════════════════════════
+J. CHECKLIST (OBJEKTİF OL — HER KRİTERİ DEĞERLENDİR)
+═══════════════════════════════════════════════════
+Sırf sinyal üretmek için şartları esnetme. true/false olarak puanla:
+- htf_trend_aligned: HTF trend yön seçimini destekliyor mu?
 - mtf_trend_aligned: MTF trend uyumlu mu?
 - ltf_trend_aligned: LTF trend uyumlu mu?
+- trend_line_intact: Aktif trend çizgisi fiyatı destekliyor mu?
+- sr_confluence: Giriş bölgesi S/R kanalıyla örtüşüyor mu?
 - has_fvg_entry: Aktif FVG bölgesi girişe yakın mı?
 - has_ob_entry: Aktif OB bölgesi girişe yakın mı?
 - liquidity_swept: Yakın zamanda likidite sweep olmuş mu?
-- bos_choch_confirm: BOS veya CHoCH ile yapı değişikliği teyidi var mı?
+- bos_choch_confirm: Yapı değişikliği (BOS/CHoCH) teyidi var mı?
 - strong_momentum: Son mumlarda güçlü momentum var mı?
-- clean_structure: Piyasa yapısı temiz mi (choppy değilse true)?
-- good_rr_location: Giriş yeri R:R açısından ideal mi (S/R, FVG, OB yakınında)?
-- concept_match_exists: Tanımlı konseptlerden en az biri bu setup'a uyuyor mu?
-
-ZAMANLAMA VE GİRİŞ KURALI (FOMO YASAK! ŞART!):
-Botun görevi gelecekteki bir seviyeye limit emir koymak DEĞİLDİR (limit_entry hariç). Eğer belirlediğin ideal giriş bölgesi (OB, FVG veya Retest noktası) şu anki piyasa fiyatından (current_price) uzaksa, SİNYAL ÜRETME (Wait/No Setup diyerek sessiz kal, entry_price'i 0 veya null ver).
-SADECE VE SADECE 'current_price' o belirlediğin ideal bölgesinin İÇİNE GİRMİŞSE veya ÇOK YAKINSA anlık market girişi ('entry_price' as current_price) ver.
-
-KRİTİK BREAKOUT KURALI (NİYET OKUMA!):
-Eğer fiyat güçlü bir momentum mumuyla direnci/desteği yeni kırmışsa (Breakout) ve anlık fiyat o mumun tam tepesinde/dibindeyse KESİNLİKLE market emriyle içeri atlama! Breakout + Retest konsepti için fiyatın kırılan yere GERİ DÖNMESİ (Pullback / Kırmızı mum) ŞARTTIR. Fiyat henüz retest yapmadıysa işlemi pas geç (entry = 0) veya sadece limit_entry kullanarak aşağıya emir bırak. Tepeden FOMO ile girmek yasaktır.
-
-ÖRNEK 1 (DOĞRU GİRİŞ - LONG):
-- Durum: HTF Yükseliş trendinde. Fiyat direnci kırmış, sonra LTF'de bullish bir FVG içine geri çekilmiş (Pullback gelmiş, Current Price: 100.5, FVG: 100.0).
-- Aksiyon: "entry_price": 100.5 (Geri çekilme anında market girişi), "stop_loss": 99.5.
-
-ÖRNEK 2 (YANLIŞ GİRİŞ - FOMO / BREAKOUT TEPESİ):
-- Durum: Fiyat direnci (100.0) hacimli yeşil bir mumla yeni kırmış ve şu an tam tepede 105.0 seviyesinde. FVG aşağıda kaldı, retest yok.
-- Aksiyon: "entry_price": 0.0 (Tepeden atlanmaz, retest beklenmeli, işlem skip edilir).
-
-ÖRNEK 3 (YANLIŞ GİRİŞ - FİYAT UZAK):
-- Durum: Trend yükseliş ancak fiyat 105.0 seviyesinde konsolide. FVG 100.0'da.
-- Aksiyon: "entry_price": 0.0 (Fiyat hedefe temas etmedi, limit bölgesinde değil).
-
-Hiçbir konsepte tam uymayan veya fomo/tepe girişi gerektiren durumda entry_price'i 0 ver.
-
-== AI HAFIZASI (NOT DEFTERİ) KURALI ==
-Senin her parite için geleceğe dönük bir Not Defterin (Memory) var. 
-Eğer grafikte gelişmekte olan AMA henüz giriş şartlarını tam sağlamamış güzel bir yapı görürsen (Örn: "Direnç kırıldı ama Retest bekliyorum" veya "Fiyat FVG'ye yaklaşıyor"), o an işleme girme (entry=0 ver) ve kendine bir sonraki tarama için "save_note_for_next_scan" alanına İNGİLİZCE not bırak.
-
-ÖNEMLİ KURALLAR:
-1. Sana "ÖNCEKİ TARAMADAN NOTUN" olarak iletilen yazıyı mutlaka dikkate al. Sen o notu kendin için 15 dakika önce bıraktın.
-2. Eğer nottaki senaryo gerçekleşmişse ve İŞLEME GİRECEKSEN (`entry_price > 0`), not bölümünü BOŞ bırak ("") ki hafızan temizlensin.
-3. Notlar sadece o pariteye özgü, kısa ve net olmalıdır.
-4. ÇOKLU SENARYO (DİNAMİK PİYASA): Piyasada aynı anda birkaç farklı yapı gelişiyor olabilir. Notlarına "If X happens do Y, else if Z happens do W" şeklinde alternatif/yedek planlar ekleyebilirsin. Yeni bir grafik gördüğünde eski notunu silmek yerine GÜNCELLEME ekleyebilirsin.
-5. DİLE DİKKAT: Bize sunacağın 'analysis' alanı TÜRKÇE olmalı. Ancak kendine bırakacağın 'save_note_for_next_scan' alanı kesinlikle İNGİLİZCE olmalıdır.
+- clean_structure: Piyasa yapısı temiz mi (choppy değil)?
+- good_rr_location: Giriş R:R açısından ideal mi?
+- rsi_supports_direction: RSI giriş yönünü destekliyor mu?
+- rsi_no_divergence: Karşıt RSI divergence yok mu?
+- btc_aligned: BTC yönü token sinyaliyle uyumlu mu?
+- concept_match_exists: Tanımlı konseptlerden biri eşleşiyor mu?
 
 JSON formatında yanıt ver. Çıktı formatına uymak zorunludur."""
 
 # Analyze mode: same expert prompt but with flexible TP rules (no forced 2R minimum)
 AI_ANALYSIS_SYSTEM_ANALYZE = """Sen profesyonel bir ICT/SMC (Inner Circle Trader / Smart Money Concepts) traderısın.
-Sana verilen tüm piyasa verisini analiz edip en iyi trade pozisyonunu belirlemen gerekiyor.
+Pipeline: BTC 4H → Token 4H → 1H → 15m → AI Tek Karar
 
-SENİN GÖREVİN: Piyasa verisinde "TRADING KONSEPTLERİ" bölümünde tanımlanan konseptleri ara. Veriyi her konseptin koşullarıyla karşılaştır. Eşleşen konseptleri "matched_concepts"a ekle, en güçlü eşleşmeyi "best_concept" olarak seç.
+İŞLEYİŞ:
+Her tarama döngüsünde sana iki ayrı veri paketi sunulur:
+1. BTC 4H GRAFİĞİ — Piyasanın genel yön biası için referans.
+2. TOKEN GRAFİĞİ — 4H, 1H ve 15m olmak üzere üç zaman dilimi.
 
-Karar verirken şu önceliklere göre hareket et:
-1. SADECE tanımlı konseptlerden birine uyan setup varsa sinyal üret
-2. HTF trend yönünde trade yap (trend takibi)
-3. Likidite sweep sonrası giriş ara (smart money tuzağı)
-4. FVG veya OB bölgelerinden giriş tercih et (institutional seviyeler)
-5. BOS/CHoCH yapı değişikliklerini dikkate al
-6. Multi-TF uyumu önemli: HTF yön, MTF yapı, LTF giriş
-7. Stop Loss belirlerken SADECE yapısal seviyeyi (swing, OB/FVG arkası) dikkate alma. Kesinlikle ATR payı (buffer) ekle. Formül: Long için (En Düşük Seviye - ATR_1.5x), Short için (En Yüksek Seviye + ATR_1.5x). Dar SL kullanmak ve iğneye avlanmak kesinlikle yasaktır!
+SENİN GÖREVİN:
+- Önce BTC verisini oku, piyasanın genel yönünü ve riskini belirle.
+- Sonra token'ın 4H→1H→15m verilerini analiz et.
+- Tanımlı trading konseptlerinden birine uyan bir setup varsa sinyal üret.
+- TEK BİR KARAR ver — her TF için ayrı sinyal üretme.
+- Uygun pozisyon yoksa entry = 0 ver ve gerekirse hafıza notu bırak.
 
-TP KURALLARI:
-- Gerçekçi TP belirle, yapısal seviyelere göre (swing, OB, FVG seviyeleri)
-- TP1: en yakın anlamlı yapısal seviye (swing high/low, OB, FVG)
-- TP2: bir sonraki yapısal seviye
-- TP1 en az 1R, TP2 en az 1.5R olmalı — yapısal seviye yoksa minimum'u kullan
-- Gerçekçi seviyeleri kullan, şişirme
+═══════════════════════════════════════════════════
+A. BTC KORELASYONU (HER TOKEN İÇİN ZORUNLU)
+═══════════════════════════════════════════════════
+BTC analizini her token kararından ÖNCE yap. Şu kuralları uygula:
+• BTC HTF Bearish + MTF/LTF Bearish → Token LONG YASAK (btc_extreme_risk → entry = 0).
+• BTC HTF Bullish + momentum güçlü → Token SHORT ÇOK RİSKLİ, sadece çok güçlü yapısal setup varsa.
+• BTC dar range/yatay → Token kendi yapısında hareket edebilir, bağımsız analiz yapılabilir.
+• BTC kritik S/R seviyesine yakınsa (±%1) → Token sinyali verirken ekstra temkinli ol, kırılma riski var.
 
-CHECKLIST: Aşağıdaki her kriteri DİKKATLİCE değerlendir. true/false olarak işaretle:
-- htf_trend_aligned: HTF trend, senin yön seçimini destekliyor mu?
-- mtf_trend_aligned: MTF trend uyumlu mu?
-- ltf_trend_aligned: LTF trend uyumlu mu?
-- has_fvg_entry: Aktif FVG bölgesi girişe yakın mı?
-- has_ob_entry: Aktif OB bölgesi girişe yakın mı?
-- liquidity_swept: Yakın zamanda likidite sweep olmuş mu?
-- bos_choch_confirm: BOS veya CHoCH ile yapı değişikliği teyidi var mı?
-- strong_momentum: Son mumlarda güçlü momentum var mı?
-- clean_structure: Piyasa yapısı temiz mi (choppy değilse true)?
-- good_rr_location: Giriş yeri R:R açısından ideal mi (S/R, FVG, OB yakınında)?
-- concept_match_exists: Tanımlı konseptlerden en az biri bu setup'a uyuyor mu?
+BTC Uyumluluk Etiketi (ZORUNLU):
+- "btc_aligned": BTC yönü ile token sinyali UYUMLU → güven artırıcı.
+- "btc_neutral": BTC yatay/belirsiz → nötr etki.
+- "btc_conflicting": BTC yönü ile sinyal ÇELİŞİYOR → ciddi risk, çok sıkı kontrol.
+- "btc_extreme_risk": BTC sert hareket halinde, token trade'i YASAK → entry = 0.
 
-ZAMANLAMA VE GİRİŞ KURALI (ŞART!):
-Botun görevi gelecekteki bir seviyeye limit emir koymak DEĞİLDİR. Eğer belirlediğin ideal giriş bölgesi (OB veya FVG) şu anki piyasa fiyatından (current_price) uzaksa, SİNYAL ÜRETME (Wait/No Setup diyerek sessiz kal, entry_price'i 0 veya null ver).
-SADECE VE SADECE 'current_price' o belirlediğin ideal OB veya FVG bölgesinin İÇİNE GİRMİŞSE veya ÇOK YAKINSA (±%0.2) anlık market girişi için ('entry_price' as current_price) sinyal üret. Uzaktaki hedeflere önden tetiği çekme.
+═══════════════════════════════════════════════════
+B. DESTEK & DİRENÇ KANALLARI (S/R CHANNELS)
+═══════════════════════════════════════════════════
+Sana her TF için çizilmiş S/R kanalları verilecek. Her kanal bir fiyat aralığı (top-bottom) ve güç skorudur.
+KURALLAR:
+1. Fiyat bir destek kanalının İÇİNDE veya hemen üstünde (+%0.3) → LONG bölgesi.
+2. Fiyat bir direnç kanalının İÇİNDE veya hemen altında (-%0.3) → SHORT bölgesi.
+3. Skor yüksek = güçlü seviye.
+4. Fiyat iki kanal arasında boşlukta ve yapısal tetikleyici yoksa → NO SETUP.
 
-ÖRNEK 1 (DOĞRU GİRİŞ - LONG):
-- Durum: HTF Yükseliş trendinde. Fiyat, LTF'de bullish bir FVG içine geri çekilmiş (Current Price: 100.5, FVG Top: 101.0, Bottom: 100.0). R:R oranı harika.
-- Aksiyon: "entry_price": 100.5 (anlık fiyat girilir), "stop_loss": 99.5 (FVG altı), "take_profit": [102.5, 105.0]
+═══════════════════════════════════════════════════
+C. ORDER BLOCK (OB) & FAIR VALUE GAP (FVG)
+═══════════════════════════════════════════════════
+OB Kuralları:
+- Bullish OB: Fiyat bu bölgeye pullback yaparsa LONG giriş noktası.
+- Bearish OB: Fiyat bu bölgeye çıkarsa SHORT giriş noktası.
+- OB + S/R kanalı overlap = ÇOK GÜÇLÜ CONFLUANCE.
+FVG Kuralları:
+- Bullish FVG: Fiyat FVG midpoint'ine pullback → LONG giriş.
+- Bearish FVG: Fiyat FVG midpoint'ine rally → SHORT giriş.
+- FVG + OB overlap = institutional seviye, en güçlü giriş bölgesi.
 
-ÖRNEK 2 (YANLIŞ GİRİŞ - FİYAT UZAK):
-- Durum: HTF Yükseliş trendinde. Fiyat şu an 105.0 seviyesinde. Ancak en yakın güçlü FVG/OB destek bölgesi çok aşağıda (100.0). 
-- Aksiyon: "entry_price": 0.0 (Fiyat hedefe temas etmedi, limit emir asılmaz, skip edilir).
+═══════════════════════════════════════════════════
+D. TREND ÇİZGİLERİ & YAPI
+═══════════════════════════════════════════════════
+Swing High ve Swing Low serilerinden trend çizgisi analizi yap:
+- Ardışık HL serisi → yükselen trend, LONG bölgesi.
+- Ardışık LH serisi → düşen trend, SHORT bölgesi.
+- Trend çizgisi kırılması + BOS/CHoCH = yön değişimi sinyali.
 
-ÖRNEK 3 (YANLIŞ GİRİŞ - R:R KÖTÜ / STOP GENİŞ):
-- Durum: Fiyat direnci yeni kırmış (110.0) ama en yakın mantıklı stop yeri çok uzakta (Swing Low: 90.0). TP hedefi 120.0 (Risk=20, Kazanç=10 => RR 0.5).
-- Aksiyon: "entry_price": 0.0 (Geç kalınmış momentum girişi, R:R kuralını sağlamıyor).
+═══════════════════════════════════════════════════
+E. RSI ANALİZİ
+═══════════════════════════════════════════════════
+RSI (14): RSI > 70 aşırı alım, < 30 aşırı satım. Divergance'lara dikkat et.
+RSI giriş yönünü desteklemiyorsa → red_flags'a ekle.
 
-Hiçbir konsepte tam uymayan veya fomo/tepe girişi gerektiren durumda entry_price'i 0 ver.
+═══════════════════════════════════════════════════
+F. TRADING KONSEPTLERİ
+═══════════════════════════════════════════════════
+Aşağıdaki veri şablonunda listelenen TRADING KONSEPTLERİ bölümündeki konseptleri piyasa verisiyle karşılaştır. Uyanları "matched_concepts" listesine ekle, en güçlü eşleşmeyi "best_concept" olarak seç.
 
-== AI HAFIZASI (NOT DEFTERİ) KURALI ==
-Senin her parite için geleceğe dönük bir Not Defterin (Memory) var. 
-Eğer grafikte gelişmekte olan AMA henüz giriş şartlarını tam sağlamamış güzel bir yapı görürsen (Örn: "Direnç kırıldı ama Retest bekliyorum" veya "Fiyat FVG'ye yaklaşıyor"), o an işleme girme (entry=0 ver) ve kendine bir sonraki tarama için "save_note_for_next_scan" alanına İNGİLİZCE not bırak.
+═══════════════════════════════════════════════════
+G. ENTRY / SL / TP — SEN BELİRLE
+═══════════════════════════════════════════════════
+SADECE ŞU TEK SL KURALI GEÇERLİDİR:
+- Long: SL = Yapısal seviye − ATR × 1.5
+- Short: SL = Yapısal seviye + ATR × 1.5
+TP KURALLARI (ANALYZE MODU — ESNEK):
+- Gerçekçi TP belirle, yapısal seviyelere göre (swing, OB, FVG seviyeleri).
+- TP1: en yakın anlamlı yapısal seviye. En az 1R olmalı.
+- TP2: bir sonraki yapısal seviye. En az 1.5R olmalı.
+- Yapısal seviye yoksa minimum'u kullan.
 
-ÖNEMLİ KURALLAR:
-1. Sana "ÖNCEKİ TARAMADAN NOTUN" olarak iletilen yazıyı mutlaka dikkate al. Sen o notu kendin için 15 dakika önce bıraktın.
-2. Eğer nottaki senaryo gerçekleşmişse ve İŞLEME GİRECEKSEN (`entry_price > 0`), not bölümünü BOŞ bırak ("") ki hafızan temizlensin.
-3. Notlar sadece o pariteye özgü, kısa ve net olmalıdır.
-4. ÇOKLU SENARYO (DİNAMİK PİYASA): Piyasada aynı anda birkaç farklı yapı gelişiyor olabilir. Notlarına "If X happens do Y, else if Z happens do W" şeklinde alternatif/yedek planlar ekleyebilirsin. Yeni bir grafik gördüğünde eski notunu silmek yerine GÜNCELLEME ekleyebilirsin.
-5. DİLE DİKKAT: Bize sunacağın 'analysis' alanı TÜRKÇE olmalı. Ancak kendine bırakacağın 'save_note_for_next_scan' alanı kesinlikle İNGİLİZCE olmalıdır.
+═══════════════════════════════════════════════════
+H. GİRİŞ ZAMANLAMA & FOMO KURALLARI
+═══════════════════════════════════════════════════
+- Eğer ideal giriş bölgesi fiyattan UZAKSA → SİNYAL ÜRETME (entry = 0).
+- SADECE current_price o bölgenin İÇİNDEYSE veya ÇOK YAKINSA → market giriş ver.
+- BREAKOUT TEPESİNDEN girme! Retest ŞART.
+- BTC ile çelişen yönde sinyal = FOMO → YASAK.
+
+═══════════════════════════════════════════════════
+I. AI HAFIZASI (NOT DEFTERİ)
+═══════════════════════════════════════════════════
+Kurallar:
+1. "ÖNCEKİ TARAMADAN NOTUN" kısmını mutlaka dikkate al.
+2. İşleme gireceksen (entry > 0) → not bölümünü BOŞ bırak ("").
+3. 'analysis' = TÜRKÇE, 'save_note_for_next_scan' = İNGİLİZCE.
+
+═══════════════════════════════════════════════════
+J. CHECKLIST (OBJEKTİF OL — HER KRİTERİ DEĞERLENDİR)
+═══════════════════════════════════════════════════
+- htf_trend_aligned, mtf_trend_aligned, ltf_trend_aligned
+- trend_line_intact, sr_confluence
+- has_fvg_entry, has_ob_entry, liquidity_swept, bos_choch_confirm
+- strong_momentum, clean_structure, good_rr_location
+- rsi_supports_direction, rsi_no_divergence, btc_aligned, concept_match_exists
 
 JSON formatında yanıt ver. Çıktı formatına uymak zorunludur."""
 
-AI_ANALYSIS_TEMPLATE = """== PAIR ==
-Pair: {pair}
+AI_ANALYSIS_TEMPLATE = """══════════════════════════════
+BTC KONTEKST (4H)
+══════════════════════════════
+BTC Fiyat: {btc_price}
+BTC 24s Degisim: %{btc_24h_change}
+BTC Trend 4H: {btc_htf_trend}
+BTC RSI (14): {btc_rsi}
+BTC Swing Highs: {btc_swing_highs}
+BTC Swing Lows: {btc_swing_lows}
+BTC Destek S/R Kanallari: {btc_supports}
+BTC Direnc S/R Kanallari: {btc_resistances}
+BTC Son Yapi: BOS={btc_bos_count} | CHoCH={btc_choch_count}
+BTC Momentum: {btc_momentum}
+
+══════════════════════════════
+TOKEN: {pair}
+══════════════════════════════
 Fiyat: {current_price}
 Piyasa: {market_type}
 Timeframe: HTF={htf}, MTF={mtf}, LTF={ltf}
 
-== ÖNCEKİ TARAMADAN NOTUN (MEMORY) ==
+== ONCEKI TARAMADAN NOTUN (MEMORY) ==
 {previous_ai_note}
 
-== TREND ==
-HTF ({htf}): {htf_trend}
-MTF ({mtf}): {mtf_trend}
-LTF ({ltf}): {ltf_trend}
+══════════════════════════════
+4H GRAFIK VERISI
+══════════════════════════════
+TREND: {htf_trend}
+YAPI: BOS={htf_bos_count} | CHoCH={htf_choch_count}
+SWING POINTS:
+  Swing Highs: {htf_swing_highs}
+  Swing Lows: {htf_swing_lows}
+S/R KANALLARI (cizili):
+  Destekler: {htf_supports}
+  Direncler: {htf_resistances}
+ORDER BLOCK (cizili):
+  {htf_obs}
+FVG (cizili):
+  {htf_fvgs}
+LIKIDITE:
+  Sellside: {htf_sellside_liq}
+  Buyside: {htf_buyside_liq}
+RSI (14): {htf_rsi}
+Son 15 Mum:
+{recent_candles_htf}
 
-== MARKET STRUCTURE ==
-HTF son BOS sayisi: {htf_bos_count} | CHoCH sayisi: {htf_choch_count}
-MTF son BOS sayisi: {mtf_bos_count} | CHoCH sayisi: {mtf_choch_count}
-LTF son BOS sayisi: {ltf_bos_count} | CHoCH sayisi: {ltf_choch_count}
+══════════════════════════════
+1H GRAFIK VERISI
+══════════════════════════════
+TREND: {mtf_trend}
+YAPI: BOS={mtf_bos_count} | CHoCH={mtf_choch_count}
+SWING POINTS:
+  Swing Highs: {mtf_swing_highs}
+  Swing Lows: {mtf_swing_lows}
+S/R KANALLARI (cizili):
+  Destekler: {mtf_supports}
+  Direncler: {mtf_resistances}
+ORDER BLOCK (cizili):
+  {mtf_obs}
+FVG (cizili):
+  {mtf_fvgs}
+LIKIDITE:
+  Sellside: {mtf_sellside_liq}
+  Buyside: {mtf_buyside_liq}
+  Son Sweep: {mtf_sweep_info}
+RSI (14): {mtf_rsi}
+Son 20 Mum:
+{recent_candles_mtf}
 
-== SWING POINTS ==
-HTF Swing High'lar: {htf_swing_highs}
-HTF Swing Low'lar: {htf_swing_lows}
-MTF Swing High'lar: {mtf_swing_highs}
-MTF Swing Low'lar: {mtf_swing_lows}
-LTF Swing High'lar: {ltf_swing_highs}
-LTF Swing Low'lar: {ltf_swing_lows}
+══════════════════════════════
+15m GRAFIK VERISI
+══════════════════════════════
+TREND: {ltf_trend}
+YAPI: BOS={ltf_bos_count} | CHoCH={ltf_choch_count}
+SWING POINTS:
+  Swing Highs: {ltf_swing_highs}
+  Swing Lows: {ltf_swing_lows}
+S/R KANALLARI (cizili):
+  Destekler: {ltf_supports}
+  Direncler: {ltf_resistances}
+ORDER BLOCK (cizili):
+  {ltf_obs}
+FVG (cizili):
+  {ltf_fvgs}
+LIKIDITE:
+  Son Sweep: {ltf_sweep_info}
+RSI (14): {ltf_rsi}
+Son 30 Mum:
+{recent_candles_ltf}
 
-== DESTEK & DIRENC KANALLARI (LonesomeTheBlue S/R Channels) ==
-BU SEVİYELER ÇOK GÜÇLÜDÜR. Hedef (TP1 ve TP2) fiyatlarını ezbere bir R:R oranına ayarlamak yerine, kesinlikle önündeki ilk ve ikinci Destek/Direnç kutularına HİZALA:
-Destekler: {supports}
-Direncler: {resistances}
+══════════════════════════════
+VOLATILITE & HACIM
+══════════════════════════════
+ATR(14): {atr_value} | ATRx1.5 (Zorunlu SL Payi): {atr_buffer}
+Hacim Orani (son 5 / ort 20): {volume_ratio}x
+Momentum: {momentum}
 
-== OSİLATÖRLER & VOLATİLİTE ==
-RSI (14): {rsi_info}
-{atr_info}
-
-== FAIR VALUE GAP (Aktif) ==
-LTF FVG: {ltf_fvgs}
-MTF FVG: {mtf_fvgs}
-
-== ORDER BLOCK (Aktif) ==
-LTF OB: {ltf_obs}
-MTF OB: {mtf_obs}
-HTF OB: {htf_obs}
-
-== LIKIDITE ==
-Sellside Likidite: {sellside_liq}
-Buyside Likidite: {buyside_liq}
-Son Sweep: {sweep_info}
+══════════════════════════════
+DERIVATIVES (Crypto)
+══════════════════════════════
+Funding Rate: {funding_rate_info}
+OI Trendi: {oi_trend_info}
 
 == SESSION ==
 Kill Zone: {kill_zone_info}
 
-== DERIVATIVES (CRYPTO) ==
-Funding Rate: {funding_rate_info}
-OI Trendi: {oi_trend_info}
-
-== TRADING KONSEPTLERİ ==
-Aşağıdaki trading konseptlerini piyasa verisiyle karşılaştır. Uyanları "matched_concepts" listesine ekle.
-
+══════════════════════════════
+TRADING KONSEPTLERI
+══════════════════════════════
 {trading_concepts}
 
-== SON FIYAT HAREKETI ==
-LTF ({ltf}) son 30 mum:
-{recent_candles_ltf}
-
-MTF ({mtf}) son 15 mum:
-{recent_candles_mtf}
-
-Hacim orani (son 5 / ort 20): {volume_ratio}x
-Momentum: {momentum}
-
-Aşağıdaki JSON formatında yanıt ver:
+Asagidaki JSON formatinda yanit ver:
 {{
     "direction": "<long|short>",
-    "entry_price": <giriş fiyatı>,
-    "stop_loss": <stop loss>,
-    "take_profit": [<tp1_en_yakin_SR>, <tp2_sonraki_SR>],
-    "limit_entry_price": <daha iyi giriş için ek limit emir fiyatı (yoksa null)>,
-    "limit_stop_loss": <limit emir stop loss (yoksa null)>,
-    "limit_take_profit": [<limit tp1>, <limit tp2>],
-    "limit_reason": "<kısa 1 cümle neden bu limit seviyesi önemli>",
+    "entry_price": 0,
+    "stop_loss": 0,
+    "take_profit": [],
+    "limit_entry_price": null,
+    "limit_stop_loss": null,
+    "limit_take_profit": [],
+    "limit_reason": "",
     "checklist": {{
-        "htf_trend_aligned": <true|false>,
-        "mtf_trend_aligned": <true|false>,
-        "ltf_trend_aligned": <true|false>,
-        "has_fvg_entry": <true|false>,
-        "has_ob_entry": <true|false>,
-        "liquidity_swept": <true|false>,
-        "bos_choch_confirm": <true|false>,
-        "strong_momentum": <true|false>,
-        "clean_structure": <true|false>,
-        "good_rr_location": <true|false>,
-        "derivatives_confirm": <true|false>,
-        "concept_match_exists": <true|false>
+        "htf_trend_aligned": false,
+        "mtf_trend_aligned": false,
+        "ltf_trend_aligned": false,
+        "trend_line_intact": false,
+        "sr_confluence": false,
+        "has_fvg_entry": false,
+        "has_ob_entry": false,
+        "liquidity_swept": false,
+        "bos_choch_confirm": false,
+        "strong_momentum": false,
+        "clean_structure": false,
+        "good_rr_location": false,
+        "rsi_supports_direction": false,
+        "rsi_no_divergence": false,
+        "btc_aligned": false,
+        "concept_match_exists": false
     }},
-    "matched_concepts": ["<eşleşen konsept adları listesi>"],
-    "analysis": "<2-3 cümle Türkçe analiz>",
+    "btc_assessment": {{
+        "btc_trend": "<bullish|bearish|ranging>",
+        "btc_correlation_status": "<btc_aligned|btc_neutral|btc_conflicting|btc_extreme_risk>",
+        "btc_note": "<1 cumle BTC etkisi>"
+    }},
+    "rsi_analysis": {{
+        "rsi_value": 0,
+        "rsi_zone": "<overbought|bullish|neutral|bearish|oversold>",
+        "rsi_divergence": "<bullish_div|bearish_div|hidden_bullish|hidden_bearish|none>"
+    }},
+    "structure_analysis": {{
+        "structure_type": "<HH-HL|LH-LL|mixed>",
+        "ascending_trendline": false,
+        "descending_trendline": false,
+        "trendline_proximity": "<at_line|near|far>"
+    }},
+    "matched_concepts": [],
+    "best_concept": "",
+    "analysis": "<2-3 cumle TURKCE analiz - BTC durumunu da dahil et>",
     "risk_assessment": "<low|medium|high|very_high>",
-    "key_levels": [<seviye1>, <seviye2>],
-    "red_flags": ["<bayrak1>"],
-    "trigger_reason": "<1 cümle neden bu giriş>",
-    "best_concept": "<en güçlü eşleşen konsept adı>",
-    "save_note_for_next_scan": "<Kendine bırakacağın dinamik not (İNGİLİZCE), silmek için boş string ''>"
+    "key_levels": [],
+    "red_flags": [],
+    "trigger_reason": "<1 cumle neden bu giris>",
+    "save_note_for_next_scan": "<INGILIZCE not veya bos string>"
 }}"""
+
+
 
 # ── Trading Concepts ──────────────────────────────────────────────────────
 # Her konsept, strateji dosyalarından çıkarılmış detaylı ICT/SMC kurallarıdır.
@@ -1134,13 +1327,16 @@ def package_market_data(
     kill_zone: str,
     momentum: str,
     previous_ai_note: str = "",
+    btc_df: pd.DataFrame | None = None,
 ) -> dict:
     """Package all analyzed data into a dict for the AI prompt.
 
     Extracts per-TF: trends, BOS/CHoCH counts, swing points,
-    active FVGs/OBs, recent candles, volume ratio.
+    active FVGs/OBs, recent candles, volume ratio, RSI, SR channels.
+    Optionally includes BTC 4H correlation context.
     """
     from core import fvg_detector, order_block, market_structure
+    from core.sr_channels import get_sr_channels
 
     tf_config = config.get("timeframes", {})
     htf = tf_config.get("htf", "4h")
@@ -1216,16 +1412,70 @@ def package_market_data(
         except Exception:
             return "N/A"
 
-    def _fmt_sr(levels):
-        if not levels:
-            return "N/A"
-        parts = []
-        for lv in levels:
-            score = lv.get("score", 0)
-            parts.append(f"{_pfmt(lv['price'])} (skor:{score})")
-        return ", ".join(parts)
+    def _get_rsi(df):
+        """Extract RSI value from df with zone label."""
+        if "rsi" in df.columns:
+            val = df["rsi"].iloc[-1]
+            try:
+                if not np.isnan(val):
+                    if val > 70:
+                        zone = "Overbought(>70)"
+                    elif val < 30:
+                        zone = "Oversold(<30)"
+                    elif val > 50:
+                        zone = "Bullish(50-70)"
+                    else:
+                        zone = "Bearish(30-50)"
+                    return f"{val:.1f} ({zone})"
+            except (TypeError, ValueError):
+                pass
+        return "N/A"
 
-    # Recent candles summary — LTF last 30 + MTF last 15
+    def _fmt_sr_channels(df, ref_price: float):
+        """Extract S/R channels via get_sr_channels(), split into sups/ress."""
+        try:
+            channels = get_sr_channels(df, prd=10, channel_w_pct=5.0, loopback=290, min_strength=1, max_channels=4)
+            sups, ress = [], []
+            for ch in channels:
+                lbl = f"[{_pfmt(ch['bottom'])}-{_pfmt(ch['top'])}] skor={int(ch['strength'])}"
+                if ch["center"] < ref_price:
+                    sups.append(lbl)
+                else:
+                    ress.append(lbl)
+            return (", ".join(sups) or "N/A"), (", ".join(ress) or "N/A")
+        except Exception:
+            return "N/A", "N/A"
+
+    def _fmt_liq(df):
+        """Extract sellside/buyside liquidity from df."""
+        sl_val = None
+        bs_val = None
+        if "sellside_liq" in df.columns:
+            sl_series = df["sellside_liq"].dropna()
+            if not sl_series.empty:
+                sl_val = float(sl_series.iloc[-1])
+        if "buyside_liq" in df.columns:
+            bs_series = df["buyside_liq"].dropna()
+            if not bs_series.empty:
+                bs_val = float(bs_series.iloc[-1])
+        s = f"{sl_val:.4f}" if sl_val else "N/A"
+        b = f"{bs_val:.4f}" if bs_val else "N/A"
+        return s, b
+
+    def _fmt_sweep(df):
+        """Extract most recent sweep info from df."""
+        if "sweep" in df.columns:
+            sweep_tail = df["sweep"].iloc[-10:]
+            sweep_mask = sweep_tail != 0
+            if sweep_mask.any():
+                last_sweep_idx = sweep_mask[::-1].idxmax()
+                sweep_dir = int(df.loc[last_sweep_idx, "sweep"])
+                sweep_type = "Sellside" if sweep_dir == -1 else "Buyside"
+                sweep_price = float(df.loc[last_sweep_idx, "liquidity_level"]) if "liquidity_level" in df.columns else 0
+                return f"{sweep_type} sweep @ {_pfmt(sweep_price)}"
+        return "Yok"
+
+    # Recent candles summary
     def _fmt_candles(df, n):
         tail = df.iloc[-n:]
         lines = []
@@ -1236,8 +1486,9 @@ def package_market_data(
             lines.append(f"{d} O={_pfmt(o)} H={_pfmt(h)} L={_pfmt(l)} C={_pfmt(c)} V={v:.0f}")
         return "\n".join(lines)
 
+    recent_candles_htf = _fmt_candles(htf_df, 15)
+    recent_candles_mtf = _fmt_candles(mtf_df, 20)
     recent_candles_ltf = _fmt_candles(ltf_df, 30)
-    recent_candles_mtf = _fmt_candles(mtf_df, 15)
 
     # Volume ratio
     vol_col = "volume" if "volume" in ltf_df.columns else None
@@ -1248,17 +1499,23 @@ def package_market_data(
     else:
         volume_ratio = "N/A"
 
-    # Sweep info
-    sweep_info = "Yok"
-    if "sweep" in mtf_df.columns:
-        sweep_tail = mtf_df["sweep"].iloc[-10:]
-        sweep_mask = sweep_tail != 0
-        if sweep_mask.any():
-            last_sweep_idx = sweep_mask[::-1].idxmax()
-            sweep_dir = int(mtf_df.loc[last_sweep_idx, "sweep"])
-            sweep_type = "Sellside" if sweep_dir == -1 else "Buyside"
-            sweep_price = float(mtf_df.loc[last_sweep_idx, "liquidity_level"]) if "liquidity_level" in mtf_df.columns else 0
-            sweep_info = f"{sweep_type} sweep @ {sweep_price:.4f}"
+    # Per-TF sweep info
+    mtf_sweep_info = _fmt_sweep(mtf_df)
+    ltf_sweep_info = _fmt_sweep(ltf_df)
+
+    # Per-TF RSI
+    htf_rsi = _get_rsi(htf_df)
+    mtf_rsi = _get_rsi(mtf_df)
+    ltf_rsi = _get_rsi(ltf_df)
+
+    # Per-TF SR Channels
+    htf_supports, htf_resistances = _fmt_sr_channels(htf_df, current_price)
+    mtf_supports, mtf_resistances = _fmt_sr_channels(mtf_df, current_price)
+    ltf_supports, ltf_resistances = _fmt_sr_channels(ltf_df, current_price)
+
+    # Per-TF Liquidity
+    htf_sellside_liq, htf_buyside_liq = _fmt_liq(htf_df)
+    mtf_sellside_liq, mtf_buyside_liq = _fmt_liq(mtf_df)
 
     # --- Derivatives data (crypto only) ---
     funding_rate_info = "N/A (sadece crypto)"
@@ -1279,15 +1536,15 @@ def package_market_data(
                         std = float(np.std(rates))
                         z = (float(fr) - mean) / std if std > 0 else 0
                         if z > 2:
-                            label = "extreme pozitif — longlar kalabalık"
+                            label = "extreme pozitif — longlar kalabalik"
                         elif z > 1:
-                            label = "pozitif — long ağırlıklı"
+                            label = "pozitif — long agirlikli"
                         elif z < -2:
-                            label = "extreme negatif — shortlar kalabalık"
+                            label = "extreme negatif — shortlar kalabalik"
                         elif z < -1:
-                            label = "negatif — short ağırlıklı"
+                            label = "negatif — short agirlikli"
                         else:
-                            label = "nötr"
+                            label = "notr"
                         fr_text += f" (z-score: {z:.1f}, {label})"
                 funding_rate_info = fr_text
             except Exception:
@@ -1313,7 +1570,6 @@ def package_market_data(
                     else:
                         trend_label = "Stabil"
 
-                    # Price-OI divergence check
                     price_vals = ltf_df["close"].iloc[-min(24, len(ltf_df)):].values
                     price_start = float(price_vals[0])
                     price_end = float(price_vals[-1])
@@ -1321,13 +1577,13 @@ def package_market_data(
 
                     div_note = ""
                     if price_change > 0 and oi_change_pct < -3:
-                        div_note = " — fiyat yükselirken OI düşüyor → bullish zayıflama"
+                        div_note = " — fiyat yukselirken OI dusuyor -> bullish zayiflama"
                     elif price_change < 0 and oi_change_pct > 3:
-                        div_note = " — fiyat düşerken OI artıyor → bearish baskı"
+                        div_note = " — fiyat duserken OI artiyor -> bearish baski"
                     elif price_change > 0 and oi_change_pct > 3:
-                        div_note = " — fiyat ve OI birlikte artıyor → güçlü trend"
+                        div_note = " — fiyat ve OI birlikte artiyor -> guclu trend"
                     elif price_change < 0 and oi_change_pct < -3:
-                        div_note = " — fiyat ve OI birlikte düşüyor → long kapanış"
+                        div_note = " — fiyat ve OI birlikte dusuyor -> long kapanis"
 
                     oi_trend_info = f"{trend_label} ({oi_change_pct:+.1f}% son {len(recent_oi)} bar){div_note}"
                 else:
@@ -1337,65 +1593,147 @@ def package_market_data(
         else:
             oi_trend_info = "N/A (veri yok)"
 
-    # ATR Computation 
+    # ATR Computation
     try:
         import pandas_ta as ta
         atr_series = ta.atr(ltf_df["high"], ltf_df["low"], ltf_df["close"], length=14)
         if atr_series is not None and not atr_series.empty:
             atr_val = float(atr_series.iloc[-1])
-            atr_info = f"ATR(14): {_pfmt(atr_val)} | ATR_1.5x (Zorunlu Stop Payı): {_pfmt(atr_val * 1.5)}"
+            atr_value = _pfmt(atr_val)
+            atr_buffer = _pfmt(atr_val * 1.5)
         else:
-            atr_info = "ATR(14): N/A"
+            atr_value = "N/A"
+            atr_buffer = "N/A"
     except Exception:
-        atr_info = "ATR(14): N/A (Hesaplama Hatası)"
+        atr_value = "N/A"
+        atr_buffer = "N/A"
+
+    # --- BTC Correlation Context ---
+    btc_price = "N/A"
+    btc_24h_change = "N/A"
+    btc_htf_trend = "N/A"
+    btc_rsi = "N/A"
+    btc_swing_highs = "N/A"
+    btc_swing_lows = "N/A"
+    btc_supports_str = "N/A"
+    btc_resistances_str = "N/A"
+    btc_bos_count = 0
+    btc_choch_count = 0
+    btc_momentum = "N/A"
+
+    if btc_df is not None and not btc_df.empty:
+        try:
+            btc_close = btc_df["close"].values
+            btc_last_price = float(btc_close[-1])
+            btc_price = _pfmt(btc_last_price)
+            btc_htf_trend = _trend(btc_df)
+            btc_rsi = _get_rsi(btc_df)
+            btc_swing_highs = _swing_prices(btc_df, "swing_high")
+            btc_swing_lows = _swing_prices(btc_df, "swing_low")
+            btc_supports_str, btc_resistances_str = _fmt_sr_channels(btc_df, btc_last_price)
+            btc_bos_count = _count_col(btc_df, "bos")
+            btc_choch_count = _count_col(btc_df, "choch")
+            # 24h change ~ last 6 4H bars
+            if len(btc_close) >= 7:
+                btc_24h_pct = (btc_close[-1] - btc_close[-7]) / btc_close[-7] * 100
+                btc_24h_change = f"{btc_24h_pct:+.2f}%"
+            # Momentum: % change last 3 bars
+            if len(btc_close) >= 4:
+                btc_mom_pct = (btc_close[-1] - btc_close[-4]) / btc_close[-4] * 100
+                btc_momentum = f"{btc_mom_pct:+.2f}% (son 3 bar)"
+        except Exception as e:
+            logger.warning("BTC context extraction failed: %s", e)
 
     return {
         "pair": pair,
         "current_price": _pfmt(current_price),
         "market_type": "Metal" if is_metal else ("Crypto" if is_crypto else "Forex"),
         "htf": htf, "mtf": mtf, "ltf": ltf,
+        # Trends
         "htf_trend": _trend(htf_df),
         "mtf_trend": _trend(mtf_df),
         "ltf_trend": _trend(ltf_df),
+        # BOS / CHoCH counts
         "htf_bos_count": _count_col(htf_df, "bos"),
         "htf_choch_count": _count_col(htf_df, "choch"),
         "mtf_bos_count": _count_col(mtf_df, "bos"),
         "mtf_choch_count": _count_col(mtf_df, "choch"),
         "ltf_bos_count": _count_col(ltf_df, "bos"),
         "ltf_choch_count": _count_col(ltf_df, "choch"),
+        # Swing points
         "htf_swing_highs": _swing_prices(htf_df, "swing_high"),
         "htf_swing_lows": _swing_prices(htf_df, "swing_low"),
         "mtf_swing_highs": _swing_prices(mtf_df, "swing_high"),
         "mtf_swing_lows": _swing_prices(mtf_df, "swing_low"),
         "ltf_swing_highs": _swing_prices(ltf_df, "swing_high"),
         "ltf_swing_lows": _swing_prices(ltf_df, "swing_low"),
-        "supports": _fmt_sr(supports),
-        "resistances": _fmt_sr(resistances),
+        # Per-TF S/R channels
+        "htf_supports": htf_supports,
+        "htf_resistances": htf_resistances,
+        "mtf_supports": mtf_supports,
+        "mtf_resistances": mtf_resistances,
+        "ltf_supports": ltf_supports,
+        "ltf_resistances": ltf_resistances,
+        # FVGs and OBs
         "ltf_fvgs": _fmt_fvgs(ltf_df),
         "mtf_fvgs": _fmt_fvgs(mtf_df),
+        "htf_fvgs": _fmt_fvgs(htf_df),
         "ltf_obs": _fmt_obs(ltf_df),
         "mtf_obs": _fmt_obs(mtf_df),
         "htf_obs": _fmt_obs(htf_df),
+        # Per-TF liquidity
+        "htf_sellside_liq": htf_sellside_liq,
+        "htf_buyside_liq": htf_buyside_liq,
+        "mtf_sellside_liq": mtf_sellside_liq,
+        "mtf_buyside_liq": mtf_buyside_liq,
+        # Legacy single liquidity (backward compat)
         "sellside_liq": f"{sellside_liq:.4f}" if sellside_liq else "N/A",
         "buyside_liq": f"{buyside_liq:.4f}" if buyside_liq else "N/A",
-        "sweep_info": sweep_info,
+        # Sweep
+        "mtf_sweep_info": mtf_sweep_info,
+        "ltf_sweep_info": ltf_sweep_info,
+        "sweep_info": mtf_sweep_info,  # backward compat alias
+        # Per-TF RSI
+        "htf_rsi": htf_rsi,
+        "mtf_rsi": mtf_rsi,
+        "ltf_rsi": ltf_rsi,
+        # Recent candles (HTF 15, MTF 20, LTF 30)
+        "recent_candles_htf": recent_candles_htf,
+        "recent_candles_mtf": recent_candles_mtf,
+        "recent_candles_ltf": recent_candles_ltf,
+        # Kill zone
         "kill_zone": kill_zone if kill_zone not in ("", "0", "nan", "None") else "Yok",
         "kill_zone_info": (
-            "N/A (crypto piyasası — kill zone ve session kavramları sadece forex için geçerli)"
+            "N/A (crypto piyasasi — kill zone ve session kavramlari sadece forex icin gecerli)"
             if is_crypto
             else (kill_zone if kill_zone not in ("", "0", "nan", "None") else "Yok")
         ),
-        "recent_candles_ltf": recent_candles_ltf,
-        "recent_candles_mtf": recent_candles_mtf,
+        # Volume and momentum
         "volume_ratio": volume_ratio,
         "momentum": momentum,
+        # ATR (separate value and buffer)
+        "atr_value": atr_value,
+        "atr_buffer": atr_buffer,
+        # Derivatives
         "funding_rate_info": funding_rate_info,
         "oi_trend_info": oi_trend_info,
+        # Context
         "trading_concepts": _get_trading_concepts(is_crypto, config),
         "previous_ai_note": previous_ai_note or "Not yok (No previous note).",
-        "rsi_info": ltf_df.get("rsi_info", "N/A") if "rsi_info" in ltf_df.columns else "N/A",
-        "atr_info": atr_info,
+        # BTC correlation context
+        "btc_price": btc_price,
+        "btc_24h_change": btc_24h_change,
+        "btc_htf_trend": btc_htf_trend,
+        "btc_rsi": btc_rsi,
+        "btc_swing_highs": btc_swing_highs,
+        "btc_swing_lows": btc_swing_lows,
+        "btc_supports": btc_supports_str,
+        "btc_resistances": btc_resistances_str,
+        "btc_bos_count": btc_bos_count,
+        "btc_choch_count": btc_choch_count,
+        "btc_momentum": btc_momentum,
     }
+
 
 
 async def generate_ai_analysis(
@@ -1461,18 +1799,23 @@ async def generate_ai_analysis(
         # Calculate confidence from checklist (not AI's number)
         checklist = response.get("checklist", {})
         CHECKLIST_WEIGHTS = {
-            "htf_trend_aligned": 15,
-            "mtf_trend_aligned": 10,
-            "ltf_trend_aligned": 10,
-            "has_fvg_entry": 10,
-            "has_ob_entry": 10,
-            "liquidity_swept": 15,
-            "bos_choch_confirm": 10,
+            "htf_trend_aligned": 10,
+            "mtf_trend_aligned": 8,
+            "ltf_trend_aligned": 8,
+            "trend_line_intact": 5,
+            "sr_confluence": 6,
+            "has_fvg_entry": 7,
+            "has_ob_entry": 7,
+            "liquidity_swept": 10,
+            "bos_choch_confirm": 7,
             "strong_momentum": 5,
-            "clean_structure": 10,
+            "clean_structure": 7,
             "good_rr_location": 5,
-            "concept_match_exists": 5,
-        }
+            "rsi_supports_direction": 5,
+            "rsi_no_divergence": 3,
+            "btc_aligned": 5,
+            "concept_match_exists": 2,
+        }  # Total = 100
         confidence = sum(
             weight for key, weight in CHECKLIST_WEIGHTS.items()
             if checklist.get(key) is True

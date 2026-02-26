@@ -643,6 +643,18 @@ class MarketScanner:
                 except Exception as e:
                     logger.debug(f"RSI calculation failed for {pair}: {e}")
 
+                # Fetch BTC 4H for correlation context (skip if scanning BTC itself)
+                btc_df = None
+                pair_norm = pair.replace("/", "").upper()
+                if pair_norm not in ("BTCUSDT", "BTCUSD"):
+                    try:
+                        btc_raw = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
+                        if btc_raw is not None and not btc_raw.empty:
+                            run_core_analysis(btc_raw, swing_length=5)
+                            btc_df = btc_raw
+                    except Exception as _btc_exc:
+                        logger.debug("BTC 4H fetch failed for correlation: %s", _btc_exc)
+
                 llm = get_provider(ai_cfg)
                 market_data = package_market_data(
                     pair=pair,
@@ -655,6 +667,7 @@ class MarketScanner:
                     kill_zone=kz,
                     momentum=momentum,
                     previous_ai_note=self.ai_memory.get(pair, ""),
+                    btc_df=btc_df,
                 )
 
                 ai_result = await generate_ai_analysis(llm, pair, market_data)
@@ -1138,6 +1151,19 @@ class MarketScanner:
                 from ai.llm_provider import get_provider
                 from ai.market_commentator import package_market_data, generate_ai_analysis
 
+                # Fetch BTC 4H for correlation context
+                btc_df_analyze = None
+                pair_norm_az = pair.replace("/", "").upper()
+                if pair_norm_az not in ("BTCUSDT", "BTCUSD") and self.exchange:
+                    try:
+                        from core.signal_engine import run_core_analysis as _rca
+                        btc_raw_az = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
+                        if btc_raw_az is not None and not btc_raw_az.empty:
+                            _rca(btc_raw_az, swing_length=5)
+                            btc_df_analyze = btc_raw_az
+                    except Exception as _btc_az_exc:
+                        logger.debug("BTC 4H fetch failed for /analyze correlation: %s", _btc_az_exc)
+
                 llm = get_provider(ai_cfg)
                 market_data = package_market_data(
                     pair=pair,
@@ -1149,6 +1175,7 @@ class MarketScanner:
                     buyside_liq=buyside_liq,
                     kill_zone=kz_name_raw,
                     momentum=momentum,
+                    btc_df=btc_df_analyze,
                 )
 
                 ai_result = await generate_ai_analysis(llm, pair, market_data, mode="analyze")
