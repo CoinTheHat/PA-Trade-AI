@@ -121,20 +121,31 @@ def generate_chart(
             df = df.rename(columns=col_map)
 
         # ── RSI sub-panel (if rsi column exists with valid data) ─────
-        rsi_addplot = None
+        rsi_addplots = []
         has_rsi_panel = False
+        rsi_aligned = None
         if "rsi" in df_ltf.columns:
             rsi_series = df_ltf["rsi"].iloc[-last_n:] if len(df_ltf) > last_n else df_ltf["rsi"]
             rsi_aligned = rsi_series.reindex(df.index)
             valid_rsi = rsi_aligned.dropna()
             if len(valid_rsi) >= 5:
-                rsi_addplot = mpf.make_addplot(
-                    rsi_aligned,
-                    panel=2,
-                    color="#9C27B0",
-                    linewidths=1.2,
-                    ylabel="RSI",
-                )
+                n_pts = len(df)
+                rsi_addplots.append(mpf.make_addplot(
+                    rsi_aligned, panel=2, color="#9C27B0", width=1.2, ylabel="RSI",
+                ))
+                # Reference lines as constant series (avoids axes indexing issues)
+                rsi_addplots.append(mpf.make_addplot(
+                    pd.Series([70] * n_pts, index=df.index), panel=2,
+                    color="#f44336", linestyle="--", width=0.7,
+                ))
+                rsi_addplots.append(mpf.make_addplot(
+                    pd.Series([50] * n_pts, index=df.index), panel=2,
+                    color="#9E9E9E", linestyle="--", width=0.7,
+                ))
+                rsi_addplots.append(mpf.make_addplot(
+                    pd.Series([30] * n_pts, index=df.index), panel=2,
+                    color="#4CAF50", linestyle="--", width=0.7,
+                ))
                 has_rsi_panel = True
 
         # ── Build the chart ──────────────────────────────────────────
@@ -150,7 +161,7 @@ def generate_chart(
         if has_rsi_panel:
             plot_kwargs["figsize"] = (16, 10)
             plot_kwargs["panel_ratios"] = (4, 1, 1)
-            plot_kwargs["addplot"] = [rsi_addplot]
+            plot_kwargs["addplot"] = rsi_addplots
         else:
             plot_kwargs["figsize"] = (16, 9)
 
@@ -158,24 +169,10 @@ def generate_chart(
 
         ax = axes[0]  # price axis
 
-        # ── RSI panel lines (70 / 50 / 30) ───────────────────────────
-        if has_rsi_panel and len(axes) >= 3:
-            rsi_ax = axes[2]
-            rsi_ax.axhline(70, color="#f44336", linestyle="--", linewidth=0.8, alpha=0.7)
-            rsi_ax.axhline(50, color="#9E9E9E", linestyle="--", linewidth=0.8, alpha=0.5)
-            rsi_ax.axhline(30, color="#4CAF50", linestyle="--", linewidth=0.8, alpha=0.7)
-            rsi_ax.fill_between(
-                range(len(rsi_aligned)),
-                70, rsi_aligned.fillna(50),
-                where=(rsi_aligned.fillna(50) > 70),
-                alpha=0.15, color="#f44336",
-            )
-            rsi_ax.fill_between(
-                range(len(rsi_aligned)),
-                30, rsi_aligned.fillna(50),
-                where=(rsi_aligned.fillna(50) < 30),
-                alpha=0.15, color="#4CAF50",
-            )
+        # ── RSI panel ylim fix ────────────────────────────────────────
+        if has_rsi_panel:
+            # Find the RSI axis: bottom-most axis in the figure
+            rsi_ax = min(fig.axes, key=lambda a: a.get_position().y0)
             rsi_ax.set_ylim(0, 100)
             rsi_ax.set_ylabel("RSI", color="#9C27B0", fontsize=8)
 
