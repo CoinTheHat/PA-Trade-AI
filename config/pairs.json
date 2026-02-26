@@ -4,8 +4,6 @@
     "ETH/USDT",
     "SOL/USDT",
     "XRP/USDT",
-    "XAU/USDT",
-
     "AZTEC/USDT",
     "ENSO/USDT",
     "DOGE/USDT",
@@ -23,10 +21,7 @@
     "RAVE/USDT",
     "LINK/USDT",
     "TRUMP/USDT",
-    "XAUT/USDT",
     "ARB/USDT",
-    "TSLA/USDT",
-    "PAXG/USDT",
     "OP/USDT",
     "BNB/USDT",
     "VVV/USDT",
@@ -45,9 +40,7 @@
     "WLFI/USDT",
     "PUMP/USDT",
     "PENGU/USDT",
-    "MSTR/USDT",
     "SPACE/USDT",
-    "NVDA/USDT",
     "AXS/USDT",
     "AWE/USDT",
     "SHIB/USDT",
@@ -61,16 +54,11 @@
     "DOT/USDT",
     "CYBER/USDT",
     "USELESS/USDT",
-    "PLTR/USDT",
     "SEI/USDT",
     "APT/USDT",
     "0G/USDT",
     "WIF/USDT",
     "CRCL/USDT"
   ],
-  "forex": [
-    "EURUSD",
-    "GBPUSD",
-    "XAUUSD"
-  ]
+  "forex": []
 }
