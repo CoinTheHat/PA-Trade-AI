@@ -92,9 +92,17 @@ class PairFetcher:
             if clean_symbol in blacklist:
                 continue
 
-            # Skip stablecoins and leveraged tokens
+            # Skip stablecoins, commodities, and stock tokens
             base = clean_symbol.split("/")[0]
-            skip_bases = {"USDC", "BUSD", "DAI", "TUSD", "FDUSD", "USDD", "USDP"}
+            skip_bases = {
+                # Stablecoins
+                "USDC", "BUSD", "DAI", "TUSD", "FDUSD", "USDD", "USDP",
+                # Commodities & precious metals (not real crypto)
+                "XAU", "XAUT", "PAXG", "XAG",
+                # Stocks / equities tokenized
+                "TSLA", "MSTR", "NVDA", "PLTR", "AAPL", "AMZN", "GOOG", "META",
+                "COIN", "GME", "AMC",
+            }
             if base in skip_bases:
                 continue
             # Skip leveraged tokens (3L, 3S, UP, DOWN, etc.)
@@ -119,14 +127,27 @@ class PairFetcher:
             if pair not in top_pairs:
                 top_pairs.append(pair)
 
+        # Validate tickers — remove pairs whose ticker/swap symbol doesn't work
+        validated = []
+        for pair in top_pairs:
+            try:
+                t = await self.exchange.exchange.fetch_ticker(pair)
+                if t and t.get("last"):
+                    validated.append(pair)
+            except Exception:
+                logger.warning("Ticker validation failed, removing: %s", pair)
+        removed = len(top_pairs) - len(validated)
+        top_pairs = validated
+
         self._last_fetch = datetime.utcnow()
 
         logger.info(
-            "Fetched %d pairs (from %d tickers, min_vol=%s, max=%d)",
+            "Fetched %d pairs (from %d tickers, min_vol=%s, max=%d, %d removed by ticker check)",
             len(top_pairs),
             len(tickers),
             f"${min_volume:,.0f}",
             max_pairs,
+            removed,
         )
 
         return top_pairs
