@@ -794,8 +794,9 @@ class MarketScanner:
                         metadata={
                             "ai_first": True,
                             "risk_assessment": ai_result["risk_assessment"],
-                            "matched_concepts": ai_result.get("matched_concepts", []),
+                            "concept_scores": ai_result.get("concept_scores", {}),
                             "best_concept": ai_result.get("best_concept", ""),
+                            "best_concept_score": ai_result.get("best_concept_score", 0),
                         },
                         ai_analysis={
                             "analysis": ai_result["analysis"],

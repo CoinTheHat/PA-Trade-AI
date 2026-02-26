@@ -815,9 +815,29 @@ RSI + YAPI:
 - RSI giriş yönünü desteklemiyorsa → red_flags'a ekle.
 
 ═══════════════════════════════════════════════════
-F. TRADING KONSEPTLERİ
+F. TRADING KONSEPTLERİ — PUANLAMA SİSTEMİ
 ═══════════════════════════════════════════════════
-Aşağıdaki veri şablonunda listelenen TRADING KONSEPTLERİ bölümündeki konseptleri piyasa verisiyle karşılaştır. Uyanları "matched_concepts" listesine ekle, en güçlü eşleşmeyi "best_concept" olarak seç. SADECE tanımlı konseptlerden birine uyan setup varsa sinyal üret.
+Veri şablonundaki HER konsepti piyasa verisiyle karşılaştır ve her biri için UYUM PUANI (0-100) ver.
+
+PUANLAMA KURALLARI:
+1. Her konseptin "Koşullar" bölümündeki maddeleri TEK TEK kontrol et.
+2. Her koşul sağlanıyorsa puan ekle, sağlanmıyorsa 0. Ağırlıklar eşit: 100 / koşul_sayısı.
+3. Sonucu "concept_scores" objesine yaz: {"konsept_id": puan, ...}
+4. En yüksek puanlı konsepti "best_concept" olarak seç, puanını "best_concept_score" olarak yaz.
+5. Birden fazla konsept yüksek puan alabilir — bu normal. EN YÜKSEK puanlıyı seç.
+6. best_concept_score < 75 ise → SİNYAL ÜRETME (entry = 0). Hiçbir konsepte yeterince uymayan setup güvenilir değil.
+
+KONSEPT ÖNCELİK SIRASI (eşit puanda bunu kullan):
+sweep_fvg > unicorn > po3_amd > trend_pullback > fvg_continuation > fakey_reversal > oi_divergence > breakout_retest
+
+ÖNEMLİ: "breakout_retest" EN SON SEÇENEKTİR. Başka konsept de >=75 puan alıyorsa O tercih edilir.
+
+BREAKOUT + RETEST İÇİN EK SIKI KONTROL:
+- Sadece "bir seviye kırılmış" demek YETERSİZ. NET BİR RETEST (pullback dalgası) ŞART.
+- Retest = Kırılma sonrası en az 2-3 mum geri çekilme + eski seviyeye dokunma/yaklaşma.
+- Tek bir wick/iğne retest SAYILMAZ — net bir pullback dalgası olmalı.
+- Retest noktasında tutunma kanıtı (engulfing, pinbar, hacim artışı) olmalı.
+- Bu koşullar yoksa breakout_retest puanı = 0.
 
 ═══════════════════════════════════════════════════
 G. ENTRY / SL / TP — SEN BELİRLE
@@ -941,9 +961,20 @@ RSI (14): RSI > 70 aşırı alım, < 30 aşırı satım. Divergance'lara dikkat 
 RSI giriş yönünü desteklemiyorsa → red_flags'a ekle.
 
 ═══════════════════════════════════════════════════
-F. TRADING KONSEPTLERİ
+F. TRADING KONSEPTLERİ — PUANLAMA SİSTEMİ
 ═══════════════════════════════════════════════════
-Aşağıdaki veri şablonunda listelenen TRADING KONSEPTLERİ bölümündeki konseptleri piyasa verisiyle karşılaştır. Uyanları "matched_concepts" listesine ekle, en güçlü eşleşmeyi "best_concept" olarak seç.
+Veri şablonundaki HER konsepti piyasa verisiyle karşılaştır ve her biri için UYUM PUANI (0-100) ver.
+
+PUANLAMA KURALLARI:
+1. Her konseptin "Koşullar" bölümündeki maddeleri TEK TEK kontrol et.
+2. Her koşul sağlanıyorsa puan ekle, sağlanmıyorsa 0. Ağırlıklar eşit: 100 / koşul_sayısı.
+3. Sonucu "concept_scores" objesine yaz: {"konsept_id": puan, ...}
+4. En yüksek puanlı konsepti "best_concept" olarak seç, puanını "best_concept_score" olarak yaz.
+5. Birden fazla konsept yüksek puan alabilir — bu normal. EN YÜKSEK puanlıyı seç.
+6. best_concept_score < 60 ise → SİNYAL ÜRETME (entry = 0).
+
+KONSEPT ÖNCELİK SIRASI (eşit puanda bunu kullan):
+sweep_fvg > unicorn > po3_amd > trend_pullback > fvg_continuation > fakey_reversal > oi_divergence > breakout_retest
 
 ═══════════════════════════════════════════════════
 G. ENTRY / SL / TP — SEN BELİRLE
@@ -1139,8 +1170,18 @@ Asagidaki JSON formatinda yanit ver:
         "descending_trendline": false,
         "trendline_proximity": "<at_line|near|far>"
     }},
-    "matched_concepts": [],
+    "concept_scores": {{
+        "sweep_fvg": 0,
+        "po3_amd": 0,
+        "trend_pullback": 0,
+        "fvg_continuation": 0,
+        "fakey_reversal": 0,
+        "breakout_retest": 0,
+        "oi_divergence": 0,
+        "unicorn": 0
+    }},
     "best_concept": "",
+    "best_concept_score": 0,
     "analysis": "<2-3 cumle TURKCE analiz - BTC durumunu da dahil et>",
     "risk_assessment": "<low|medium|high|very_high>",
     "key_levels": [],
@@ -1896,6 +1937,41 @@ async def generate_ai_analysis(
                 
         limit_reason = response.get("limit_reason", "")
 
+        # ── Konsept puanlama doğrulaması ──
+        concept_scores = response.get("concept_scores", {})
+        best_concept = response.get("best_concept", "")
+        best_concept_score = 0
+        try:
+            best_concept_score = int(response.get("best_concept_score", 0))
+        except (ValueError, TypeError):
+            best_concept_score = 0
+
+        # AI'ın seçimiyle hesaplanan en yüksek puanı çapraz doğrula
+        if concept_scores and isinstance(concept_scores, dict):
+            numeric_scores = {}
+            for k, v in concept_scores.items():
+                try:
+                    numeric_scores[k] = int(v)
+                except (ValueError, TypeError):
+                    numeric_scores[k] = 0
+            if numeric_scores:
+                actual_best = max(numeric_scores, key=numeric_scores.get)
+                actual_score = numeric_scores[actual_best]
+                if actual_score > best_concept_score:
+                    best_concept = actual_best
+                    best_concept_score = actual_score
+                concept_scores = numeric_scores
+
+        # Konsept eşik kontrolü: scan=75, analyze=60
+        min_concept_score = 75 if mode == "scan" else 60
+        if entry > 0 and best_concept_score < min_concept_score:
+            logger.info(
+                "AI-first skipped %s: best concept '%s' score %d < min %d (scores: %s)",
+                pair, best_concept, best_concept_score, min_concept_score,
+                {k: v for k, v in sorted(concept_scores.items(), key=lambda x: x[1], reverse=True) if v > 0},
+            )
+            return None
+
         return {
             "direction": direction,
             "entry_price": entry,
@@ -1908,9 +1984,10 @@ async def generate_ai_analysis(
             "key_levels": response.get("key_levels", []),
             "red_flags": response.get("red_flags", []),
             "trigger_reason": response.get("trigger_reason", ""),
-            "strategy_type": response.get("best_concept", response.get("strategy_type", "ai_analysis")),
-            "matched_concepts": response.get("matched_concepts", response.get("matching_strategies", [])),
-            "best_concept": response.get("best_concept", response.get("strategy_type", "ai_analysis")),
+            "strategy_type": best_concept or response.get("strategy_type", "ai_analysis"),
+            "concept_scores": concept_scores,
+            "best_concept": best_concept,
+            "best_concept_score": best_concept_score,
             "limit_entry_price": limit_entry,
             "limit_stop_loss": limit_sl,
             "limit_take_profit": limit_tps,
