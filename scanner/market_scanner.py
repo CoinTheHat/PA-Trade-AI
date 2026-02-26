@@ -36,9 +36,9 @@ TF_HIERARCHIES = {
 # Each hierarchy has a cooldown (seconds) based on LTF — no point rescanning
 # before a new candle forms.
 SCAN_HIERARCHIES = [
-    {"htf": "4h", "mtf": "1h", "ltf": "15m", "cooldown": 300},    # 5 min
-    {"htf": "1d", "mtf": "4h", "ltf": "1h",  "cooldown": 900},    # 15 min
-    {"htf": "1w", "mtf": "1d", "ltf": "4h",  "cooldown": 3600},   # 1 hour
+    {"htf": "4h", "mtf": "1h", "ltf": "15m", "cooldown": 300},    # 5 min  — primary (intraday)
+    {"htf": "1d", "mtf": "4h", "ltf": "1h",  "cooldown": 3600},   # 1 hour — swing (was 15min)
+    {"htf": "1w", "mtf": "1d", "ltf": "4h",  "cooldown": 14400},  # 4 hours — position (was 1h)
 ]
 
 # After sending a signal for a pair, don't send another for this many seconds.
@@ -48,6 +48,13 @@ SIGNAL_PAIR_COOLDOWN = 7200  # 2 hours
 # Same pair + same strategy + same direction + similar SL zone = duplicate.
 # If SL moved significantly (>2x risk), it's a new setup — allow it.
 DUPLICATE_MEMORY_HOURS = 12  # Remember last signal for 12 hours
+
+# After AI says "no setup" for a pair+hierarchy, don't rescan for this many seconds.
+# Prevents wasting ~17s per LLM call on pairs that just got rejected.
+NO_SETUP_COOLDOWN = 600  # 10 minutes
+
+# Max concurrent AI calls during batch scan (prevents API rate-limit issues)
+MAX_CONCURRENT_AI_SCANS = 5
 
 # All unique TFs needed for multi-hierarchy scanning
 ALL_SCAN_TFS = ["15m", "1h", "4h", "1d", "1w"]
@@ -207,6 +214,10 @@ class MarketScanner:
         self.ai_memory: dict[str, str] = {}
         self.ai_memory_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "ai_memory.json")
         self._init_ai_memory()
+
+        # No-setup cooldown: {(pair, hierarchy_ltf): timestamp} — skip rescanning if AI
+        # recently said "no setup" for this pair+hierarchy combo.
+        self._no_setup_cooldowns: dict[tuple[str, str], float] = {}
 
     def _init_ai_memory(self):
         """Loads the saved AI memory from disk to persist long-term state/notes."""
@@ -453,6 +464,7 @@ class MarketScanner:
         df_dict: dict | None = None,
         force_entry: bool = False,
         market_type: str | None = None,
+        cached_btc_df=None,
     ) -> Optional[Signal]:
         """Scan a single pair for trading signals.
 
@@ -643,17 +655,20 @@ class MarketScanner:
                 except Exception as e:
                     logger.debug(f"RSI calculation failed for {pair}: {e}")
 
-                # Fetch BTC 4H for correlation context (skip if scanning BTC itself)
+                # BTC 4H for correlation context (use cached if available)
                 btc_df = None
                 pair_norm = pair.replace("/", "").upper()
                 if pair_norm not in ("BTCUSDT", "BTCUSD"):
-                    try:
-                        btc_raw = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
-                        if btc_raw is not None and not btc_raw.empty:
-                            run_core_analysis(btc_raw, swing_length=5)
-                            btc_df = btc_raw
-                    except Exception as _btc_exc:
-                        logger.debug("BTC 4H fetch failed for correlation: %s", _btc_exc)
+                    if cached_btc_df is not None:
+                        btc_df = cached_btc_df
+                    else:
+                        try:
+                            btc_raw = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
+                            if btc_raw is not None and not btc_raw.empty:
+                                run_core_analysis(btc_raw, swing_length=5)
+                                btc_df = btc_raw
+                        except Exception as _btc_exc:
+                            logger.debug("BTC 4H fetch failed for correlation: %s", _btc_exc)
 
                 llm = get_provider(ai_cfg)
                 market_data = package_market_data(
@@ -794,8 +809,8 @@ class MarketScanner:
             except Exception as e:
                 logger.error("AI-first scan failed for %s: %s", pair, e)
 
-                # Retry once if configured
-                if ai_cfg.get("retry_on_failure", True):
+                # Retry once if explicitly enabled (default: off to save ~17s per failure)
+                if ai_cfg.get("retry_on_failure", False):
                     try:
                         await asyncio.sleep(2)
                         
@@ -1678,21 +1693,48 @@ class MarketScanner:
         scan_tfs: list[str],
         now: float,
     ) -> int:
-        """Scan a batch of pairs with given hierarchies. Returns signal count."""
-        if pairs:
-            mtype = pairs[0][1]
-            pair_names = [p for p, _ in pairs]
-            logger.info("Scanning %d %s pairs: %s", len(pairs), mtype, pair_names)
+        """Scan a batch of pairs with given hierarchies. Returns signal count.
+
+        Optimizations vs. original:
+        - BTC 4H fetched once per batch, reused for all pairs
+        - No-setup cooldown: skip pair+hierarchy if AI said 'no setup' recently
+        - Concurrent scanning: up to MAX_CONCURRENT_AI_SCANS pairs in parallel
+        """
+        if not pairs:
+            return 0
+
+        mtype = pairs[0][1]
+        logger.info("Scanning %d %s pairs (%d hierarchies)", len(pairs), mtype, len(hierarchies))
+
+        # ── Pre-fetch BTC 4H once for the entire batch ──
+        cached_btc_df = None
+        if mtype == "crypto":
+            try:
+                from core.signal_engine import run_core_analysis
+                btc_raw = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
+                if btc_raw is not None and not btc_raw.empty:
+                    run_core_analysis(btc_raw, swing_length=5)
+                    cached_btc_df = btc_raw
+                    logger.info("BTC 4H cached for batch (%d candles)", len(btc_raw))
+            except Exception as e:
+                logger.debug("BTC 4H pre-fetch failed: %s", e)
+
+        # ── Clean expired no-setup cooldowns ──
+        expired_keys = [k for k, ts in self._no_setup_cooldowns.items() if now - ts > NO_SETUP_COOLDOWN]
+        for k in expired_keys:
+            del self._no_setup_cooldowns[k]
 
         signals_found = 0
+        sem = asyncio.Semaphore(MAX_CONCURRENT_AI_SCANS)
 
-        for pair, market_type in pairs:
+        async def _scan_one_pair(pair: str, market_type: str) -> int:
+            """Scan a single pair through active hierarchies. Returns 0 or 1."""
             if not self._running:
-                break
+                return 0
 
             pair_exchange = self._get_exchange_for(market_type)
             if pair_exchange is None:
-                continue
+                return 0
 
             # Fetch all unique TFs once per pair
             all_data = {}
@@ -1701,20 +1743,29 @@ class MarketScanner:
                     all_data[tf] = await pair_exchange.get_ohlcv(pair, tf)
             except Exception as e:
                 logger.error("Failed to fetch multi-TF data for %s: %s", pair, e)
-                continue
+                return 0
 
             # Try only the active (due) hierarchies, stop at first signal
             for idx, hierarchy in hierarchies:
                 if not self._running:
                     break
 
+                # Skip if AI recently said "no setup" for this pair+hierarchy
+                cooldown_key = (pair, hierarchy["ltf"])
+                if cooldown_key in self._no_setup_cooldowns:
+                    remaining = int(NO_SETUP_COOLDOWN - (now - self._no_setup_cooldowns[cooldown_key]))
+                    logger.debug("No-setup cooldown: %s %s skipped (%ds remaining)", pair, hierarchy["ltf"], remaining)
+                    continue
+
                 try:
-                    signal = await self.scan_pair(
-                        pair,
-                        tf_hierarchy=hierarchy,
-                        df_dict=all_data,
-                        market_type=market_type,
-                    )
+                    async with sem:
+                        signal = await self.scan_pair(
+                            pair,
+                            tf_hierarchy=hierarchy,
+                            df_dict=all_data,
+                            market_type=market_type,
+                            cached_btc_df=cached_btc_df,
+                        )
                 except Exception as e:
                     logger.error(
                         "Scan failed for %s (%s/%s/%s): %s",
@@ -1722,61 +1773,76 @@ class MarketScanner:
                     )
                     continue
 
-                if signal is not None:
-                    # Per-pair signal cooldown
-                    last_sent = self._signal_cooldowns.get(signal.pair, 0)
-                    if now - last_sent < SIGNAL_PAIR_COOLDOWN:
-                        remaining = int(SIGNAL_PAIR_COOLDOWN - (now - last_sent))
-                        logger.info(
-                            "Signal cooldown: %s skipped (%ds remaining)",
-                            signal.pair, remaining,
-                        )
-                        break
+                if signal is None:
+                    # AI said "no setup" — record cooldown so we don't rescan immediately
+                    self._no_setup_cooldowns[cooldown_key] = now
+                    continue
 
-                    # Duplicate check
-                    last_sig = self._last_signal_levels.get(signal.pair)
-                    if last_sig and (now - last_sig["time"]) < DUPLICATE_MEMORY_HOURS * 3600:
-                        same_direction = last_sig.get("direction") == signal.direction
-
-                        # Direction cooldown: same pair + same direction → 4h minimum
-                        if same_direction:
-                            hours_since = (now - last_sig["time"]) / 3600
-                            if hours_since < 4:
-                                logger.info(
-                                    "Direction cooldown: %s %s skipped (%.1fh < 4h)",
-                                    signal.pair, signal.direction, hours_since,
-                                )
-                                break
-
-                        same_strategy = last_sig.get("strategy") == signal.strategy_name
-                        if same_strategy and same_direction:
-                            old_risk = abs(last_sig["entry"] - last_sig["sl"])
-                            sl_shift = abs(signal.stop_loss - last_sig["sl"])
-                            if old_risk == 0 or sl_shift < old_risk * 3:
-                                hours_ago = (now - last_sig["time"]) / 3600
-                                logger.info(
-                                    "Duplicate signal skipped: %s %s %s (same setup as %.1fh ago, SL shift=%.4f < 3x risk=%.4f)",
-                                    signal.pair, signal.strategy_name, signal.direction,
-                                    hours_ago, sl_shift, old_risk * 3,
-                                )
-                                break
-
-                    # Convert signal to TradeSetup and store for monitoring
-                    setup = self._signal_to_setup(signal, hierarchy, market_type)
-
-                    async with self._setup_lock:
-                        self._remove_superseded_setups(setup)
-                        self._active_setups[setup.setup_id] = setup
-
-                    signals_found += 1
+                # Per-pair signal cooldown
+                last_sent = self._signal_cooldowns.get(signal.pair, 0)
+                if now - last_sent < SIGNAL_PAIR_COOLDOWN:
+                    remaining = int(SIGNAL_PAIR_COOLDOWN - (now - last_sent))
                     logger.info(
-                        "SETUP STORED: %s %s zone=[%.4f - %.4f] conf=%d strategy=%s tf=%s/%s/%s",
-                        setup.pair, setup.direction,
-                        setup.entry_zone_low, setup.entry_zone_high,
-                        setup.confidence_score, setup.strategy_name,
-                        hierarchy["htf"], hierarchy["mtf"], hierarchy["ltf"],
+                        "Signal cooldown: %s skipped (%ds remaining)",
+                        signal.pair, remaining,
                     )
                     break
+
+                # Duplicate check
+                last_sig = self._last_signal_levels.get(signal.pair)
+                if last_sig and (now - last_sig["time"]) < DUPLICATE_MEMORY_HOURS * 3600:
+                    same_direction = last_sig.get("direction") == signal.direction
+
+                    # Direction cooldown: same pair + same direction → 4h minimum
+                    if same_direction:
+                        hours_since = (now - last_sig["time"]) / 3600
+                        if hours_since < 4:
+                            logger.info(
+                                "Direction cooldown: %s %s skipped (%.1fh < 4h)",
+                                signal.pair, signal.direction, hours_since,
+                            )
+                            break
+
+                    same_strategy = last_sig.get("strategy") == signal.strategy_name
+                    if same_strategy and same_direction:
+                        old_risk = abs(last_sig["entry"] - last_sig["sl"])
+                        sl_shift = abs(signal.stop_loss - last_sig["sl"])
+                        if old_risk == 0 or sl_shift < old_risk * 3:
+                            hours_ago = (now - last_sig["time"]) / 3600
+                            logger.info(
+                                "Duplicate signal skipped: %s %s %s (same setup as %.1fh ago, SL shift=%.4f < 3x risk=%.4f)",
+                                signal.pair, signal.strategy_name, signal.direction,
+                                hours_ago, sl_shift, old_risk * 3,
+                            )
+                            break
+
+                # Convert signal to TradeSetup and store for monitoring
+                setup = self._signal_to_setup(signal, hierarchy, market_type)
+
+                async with self._setup_lock:
+                    self._remove_superseded_setups(setup)
+                    self._active_setups[setup.setup_id] = setup
+
+                logger.info(
+                    "SETUP STORED: %s %s zone=[%.4f - %.4f] conf=%d strategy=%s tf=%s/%s/%s",
+                    setup.pair, setup.direction,
+                    setup.entry_zone_low, setup.entry_zone_high,
+                    setup.confidence_score, setup.strategy_name,
+                    hierarchy["htf"], hierarchy["mtf"], hierarchy["ltf"],
+                )
+                return 1  # signal found
+
+            return 0  # no signal for any hierarchy
+
+        # ── Run all pairs concurrently (bounded by semaphore) ──
+        tasks = [_scan_one_pair(pair, mt) for pair, mt in pairs]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        for i, result in enumerate(results):
+            if isinstance(result, Exception):
+                logger.error("Pair scan task failed for %s: %s", pairs[i][0], result)
+            elif isinstance(result, int):
+                signals_found += result
 
         return signals_found
 
