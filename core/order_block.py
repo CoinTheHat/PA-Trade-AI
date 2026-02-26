@@ -213,6 +213,8 @@ def check_ob_mitigation(df: pd.DataFrame) -> pd.DataFrame:
 
 def get_active_obs(df: pd.DataFrame, lookback: int = 150) -> list[dict]:
     """Return list of unmitigated Order Blocks within lookback, sorted by strength."""
+    if "ob" not in df.columns:
+        return []
     if "ob_mitigated" not in df.columns:
         check_ob_mitigation(df)
 
