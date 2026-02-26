@@ -60,7 +60,7 @@ def _fmt_price(price: float) -> str:
     elif price >= 100:
         return f"${price:,.2f}"
     elif price >= 1:
-        return f"${price:,.2f}"
+        return f"${price:,.4f}"
     elif price >= 0.01:
         return f"${price:,.4f}"
     elif price > 0:
