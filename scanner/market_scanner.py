@@ -10,6 +10,7 @@ import os
 import json
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Optional
 
 from core.utils import get_logger, load_json_config
@@ -280,8 +281,6 @@ class MarketScanner:
 
     def _setup_to_signal(self, setup: TradeSetup, current_price: float) -> Signal:
         """Convert a triggered TradeSetup back to Signal for notification."""
-        from datetime import datetime, timezone
-
         metadata = dict(setup.metadata)
         metadata["scan_hierarchy"] = setup.scan_ltf
         metadata["scan_htf"] = setup.scan_htf
@@ -785,7 +784,6 @@ class MarketScanner:
                 # Retry once if configured
                 if ai_cfg.get("retry_on_failure", True):
                     try:
-                        import asyncio
                         await asyncio.sleep(2)
                         
                         if llm and market_data:
@@ -1976,7 +1974,10 @@ class MarketScanner:
 
         # 5. Send notifications (outside lock)
         for setup in triggered_setups:
-            price = prices[setup.pair]
+            price = prices.get(setup.pair)
+            if price is None:
+                logger.error("Price missing for %s at notification time — skipping", setup.pair)
+                continue
             logger.info(
                 "ENTRY ZONE HIT: %s %s @ %.4f (zone=[%.4f - %.4f]) conf=%d",
                 setup.pair, setup.direction, price,
