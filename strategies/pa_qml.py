@@ -156,6 +156,9 @@ class PaQml(BaseStrategy):
         atr = calc_atr(ltf_df)
         # Head is invalidation anchor for QML
         ref_level = float(analysis["head_level"])
+        # ICT teorisi: SL head'den biraz ötesinde olmalı (0.2 ATR buffer)
+        buf = atr * 0.2
+        ref_level = ref_level + buf if direction == -1 else ref_level - buf
         result = self.calc_structural_sl_tp(direction, entry_price, ref_level, ltf_df, mtf_df, atr)
         if result is None:
             return None

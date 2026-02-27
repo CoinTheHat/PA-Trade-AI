@@ -29,7 +29,7 @@ LEFT_BARS = 7        # Pivot lookback (left)
 RIGHT_BARS = 3       # Pivot confirmation (right)
 MEMORY = 3           # Last N swing points to keep in memory
 ATR_LENGTH = 40      # ATR period for tolerance
-ATR_MULT = 2.0       # ATR multiplier for tolerance
+ATR_MULT = 1.0       # ATR multiplier for tolerance
 
 
 def _pivot_highs(df: pd.DataFrame, left: int, right: int) -> list[tuple[int, float]]:
@@ -89,8 +89,8 @@ class PaBreakoutRetest(BaseStrategy):
             "memory": MEMORY,
             "atr_length": ATR_LENGTH,
             "atr_multiplier": ATR_MULT,
-            "min_rr": 1.8,
-            "min_rr_tp1": 0.9,
+            "min_rr": 2.5,
+            "min_rr_tp1": 1.2,
         }
 
     def analyze(self, df_dict: dict[str, pd.DataFrame], config: dict) -> Optional[dict]:

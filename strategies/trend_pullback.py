@@ -42,9 +42,9 @@ class TrendPullback(BaseStrategy):
             # ATR multiplier for zone proximity (replaces fixed %)
             "proximity_atr_mult": 0.6,
             # Max SL distance in ATR units — prevents absurdly wide stops
-            "max_sl_atr": 1.8,
+            "max_sl_atr": 1.5,
             # Min pullback retracement (%) to confirm genuine pullback occurred
-            "min_rejection_pct": 0.3,
+            "min_rejection_pct": 0.8,
             # Trend exhaustion: max HTF ATR distance from last swing
             "exhaustion_atr_mult": 6.0,
             # OB/FVG lookbacks
@@ -210,7 +210,7 @@ class TrendPullback(BaseStrategy):
         if ltf_trend == htf_trend:
             aligned_count += 1
 
-        if aligned_count < 2:
+        if aligned_count < 3:
             return self._no_setup(f"TF alignment yetersiz ({aligned_count}/3)")
 
         direction = htf_trend

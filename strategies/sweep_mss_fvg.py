@@ -39,7 +39,7 @@ class SweepMssFvg(BaseStrategy):
             "min_rr": 2.0,
             "fvg_min_gap_pct": 0.02,
             "sweep_min_wick_pct": 0.05,
-            "sweep_lookback": 50,
+            "sweep_lookback": 25,
             "mss_lookback": 20,
             "fvg_lookback": 30,
         }
@@ -163,7 +163,7 @@ class SweepMssFvg(BaseStrategy):
 
         # Also allow if price is close to the zone
         dist_pct = abs(fvg_mid - current_price) / current_price * 100
-        near_zone = dist_pct <= 3.0
+        near_zone = dist_pct <= 1.5
 
         if not in_zone and not near_zone:
             return self._no_setup("Price not near FVG zone")

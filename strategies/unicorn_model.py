@@ -38,8 +38,8 @@ class UnicornModel(BaseStrategy):
     def get_config(self) -> dict:
         return {
             "min_rr": 2.0,
-            "min_overlap_pct": 30.0,  # relaxed from 50
-            "breaker_max_age": 150,
+            "min_overlap_pct": 50.0,  # ICT orijinal teorisi: min %50 overlap
+            "breaker_max_age": 50,
             "fvg_lookback": 80,
         }
 

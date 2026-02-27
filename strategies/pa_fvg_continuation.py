@@ -44,9 +44,9 @@ class PaFvgContinuation(BaseStrategy):
             "fvg_lookback": 40,
             "min_gap_pct": 0.015,
             "max_fvg_age": 18,
-            "near_zone_pct": 2.5,
+            "near_zone_pct": 1.5,
             "near_zone_atr": 1.5,
-            "require_mtf_support": False,
+            "require_mtf_support": True,
         }
 
     def analyze(self, df_dict: dict[str, pd.DataFrame], config: dict) -> Optional[dict]:

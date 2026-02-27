@@ -49,7 +49,7 @@ class Po3Crypto(BaseStrategy):
             "min_rr": 2.0,
             "min_rr_tp1": 1.0,
             "box_min_pct": 0.3,
-            "box_max_pct": 5.0,
+            "box_max_pct": 2.5,
             "sweep_min_wick_pct": 15.0,  # min wick as % of range width
             "manip_lookback": 20,
             "fvg_lookback": 20,

@@ -62,7 +62,7 @@ class PaFakey(BaseStrategy):
             "range_max_pct": 6.0,
             "fakey_lookback": 10,
             "fvg_lookback": 20,
-            "breakout_buffer_atr": 0.10,   # breakout should exceed range by at least 0.1 ATR
+            "breakout_buffer_atr": 0.20,   # breakout should exceed range by at least 0.2 ATR
         }
 
     def analyze(self, df_dict: dict[str, pd.DataFrame], config: dict) -> Optional[dict]:
