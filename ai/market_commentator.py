@@ -849,8 +849,8 @@ SADECE ŞU TEK SL KURALI GEÇERLİDİR:
 - Dar SL kullanmak ve iğneye avlanmak YASAK.
 TP KURALLARI (SCAN MODU — SIKI):
 - TP1: En yakın mantıklı yapısal direnç/destek noktası (Likidite seviyesi, Swing High/Low, OB veya FVG).
-- TP2: Bir sonraki major yapısal direnç/destek noktası. TP2 en az 2.0R mesafede olmalı.
-- Eğer yapısal hedefler 2.0R'yi sağlamıyorsa işlemi pas geç (entry = 0).
+- TP2: Bir sonraki major yapısal direnç/destek noktası. TP2 en az 1.9R mesafede olmalı.
+- Eğer yapısal hedefler 1.9R'yi sağlamıyorsa işlemi pas geç (entry = 0).
 
 ═══════════════════════════════════════════════════
 H. GİRİŞ ZAMANLAMA & FOMO KURALLARI
@@ -1880,8 +1880,8 @@ async def generate_ai_analysis(
             tp2_distance = (tp_list[1] - entry) if direction == "long" else (entry - tp_list[1])
             tp2_rr = tp2_distance / risk
             
-            if tp2_rr < 2.0:
-                logger.info("AI-first skipped %s: Natural TP2 R:R is %.2f (requires >= 2.0R for TP2 in scan mode)", pair, tp2_rr)
+            if tp2_rr < 1.9:
+                logger.info("AI-first skipped %s: Natural TP2 R:R is %.2f (requires >= 1.9R for TP2 in scan mode)", pair, tp2_rr)
                 return None
         else:
             # Analyze mode: keep AI's realistic TPs but enforce min 1R/1.5R
