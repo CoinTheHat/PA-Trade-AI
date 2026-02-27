@@ -63,8 +63,16 @@ class TelegramBot:
 
     async def start(self) -> None:
         """Initialize and start the Telegram bot."""
-        # Suppress Conflict traceback spam from python-telegram-bot internal polling
-        logging.getLogger("telegram.ext._utils.networkloop").setLevel(logging.CRITICAL)
+        # Suppress Conflict traceback spam from python-telegram-bot internal polling.
+        # propagate=False prevents messages from leaking to the root logger even when
+        # the child logger's level check would otherwise pass.
+        for _nl in (
+            "telegram.ext._utils.networkloop",
+            "telegram.ext._updater",
+        ):
+            _l = logging.getLogger(_nl)
+            _l.setLevel(logging.CRITICAL)
+            _l.propagate = False
 
         self.app = (
             Application.builder()
@@ -91,6 +99,10 @@ class TelegramBot:
 
         # Plain text → treat as coin name and trigger analyze
         self.app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self._handle_text))
+
+        # Swallow Conflict errors that arise in the normal polling cycle when an
+        # old container is still alive after a redeploy (expected transient state).
+        self.app.add_error_handler(self._on_polling_error)
 
         await self.app.initialize()
 
@@ -126,6 +138,16 @@ class TelegramBot:
 
         self._running = True
         logger.info("Telegram bot started")
+
+    async def _on_polling_error(self, update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Application-level error handler.
+
+        Silently discards TelegramConflict errors that occur when an old container
+        is still polling after a redeploy.  All other errors are logged normally.
+        """
+        if isinstance(context.error, TelegramConflict):
+            return  # transient — resolves once the old instance shuts down
+        logger.error("Telegram error: %s", context.error, exc_info=context.error)
 
     async def stop(self) -> None:
         """Stop the Telegram bot."""
