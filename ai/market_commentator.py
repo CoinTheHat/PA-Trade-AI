@@ -861,7 +861,7 @@ PUANLAMA KURALLARI:
 6. best_concept_score < 75 ise → SİNYAL ÜRETME (entry = 0). Hiçbir konsepte yeterince uymayan setup güvenilir değil.
 
 KONSEPT ÖNCELİK SIRASI (eşit puanda bunu kullan):
-sweep_fvg > unicorn > po3_amd > trend_pullback > fvg_continuation > fakey_reversal > oi_divergence > breakout_retest
+sweep_fvg > unicorn > po3_crypto > trend_pullback > fvg_continuation > fakey_reversal > oi_divergence > breakout_retest
 
 ÖNEMLİ: "breakout_retest" EN SON SEÇENEKTİR. Başka konsept de >=75 puan alıyorsa O tercih edilir.
 
@@ -1007,7 +1007,7 @@ PUANLAMA KURALLARI:
 6. best_concept_score < 60 ise → SİNYAL ÜRETME (entry = 0).
 
 KONSEPT ÖNCELİK SIRASI (eşit puanda bunu kullan):
-sweep_fvg > unicorn > po3_amd > trend_pullback > fvg_continuation > fakey_reversal > oi_divergence > breakout_retest
+sweep_fvg > unicorn > po3_crypto > trend_pullback > fvg_continuation > fakey_reversal > oi_divergence > breakout_retest
 
 ═══════════════════════════════════════════════════
 G. ENTRY / SL / TP — SEN BELİRLE
@@ -1205,7 +1205,7 @@ Asagidaki JSON formatinda yanit ver:
     }},
     "concept_scores": {{
         "sweep_fvg": 0,
-        "po3_amd": 0,
+        "po3_crypto": 0,
         "trend_pullback": 0,
         "fvg_continuation": 0,
         "fakey_reversal": 0,
@@ -1245,20 +1245,19 @@ SL: Sweep seviyesinin arkası (swing low/high + yarım ATR buffer)
 TP1: En yakın karşıt Destek/Direnç seviyesi
 TP2: Bir sonraki yapısal Destek/Direnç seviyesi""",
     },
-    "po3_amd": {
-        "name": "Power of Three / AMD",
-        "markets": ["crypto", "forex"],
+    "po3_crypto": {
+        "name": "Power of Three - Crypto (Po3)",
+        "markets": ["crypto"],
         "description": """\
-Accumulation-Manipulation-Distribution modeli.
+Accumulation-Manipulation-Distribution modeli (Kripto / 24-7).
 Koşullar:
-- Son 20-40 barda dar konsolidasyon/range bölgesi tespit edilmeli (range genişliği %0.3-5 arası)
-- Range sınırının dışına çıkılma (manipulation/fake breakout) gerçekleşmiş olmalı
-- Fake breakout'un wicki range dışına çıkmalı ama close range içinde veya gerçek yöne dönmüş olmalı
+- Son 20-40 barda dar konsolidasyon/range bölgesi tespit edilmeli (range genişliği %0.3-2.5 arası)
+- Range sınırının dışına çıkılma (manipulation/deviation) gerçekleşmiş olmalı
+- Deviation iğne VEYA gövde olabilir — fiyat kutu dışına çıkar, 5 bar içinde kutu içine döner
 - Dönüş yönünde LTF BOS veya CHoCH olmalı
-- [Forex için ek]: Manipulation London veya NY kill zone'da olmalı (Asian range birikim alanı)
-- [Crypto için ek]: Sweep HTF/MTF OB veya FVG'ye tap etmiş olmalı (ALFA kuralı)
+- Sweep/Deviation HTF/MTF OB veya FVG'ye tap etmiş olmalı (ALFA kuralı)
 Giriş: FVG midpoint veya range edge (manipulation yönünün tersi tarafında)
-SL: Manipulation wicki arkası
+SL: Deviation'ın en düşük/yüksek noktası arkası
 TP1: Range'in karşı tarafı veya ilk S/R seviyesi
 TP2: Range genişliği kadar extension veya ikinci S/R seviyesi""",
     },
