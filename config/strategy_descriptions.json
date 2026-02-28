@@ -1,0 +1,197 @@
+{
+  "sweep_fvg": {
+    "visual_description": "Grafikte fiyat önce likiditeyi süpürmek için düşük seviyeleri kırarak kırmızı mumlarla agresif düşüş gösterir, ardından ani Market Structure Shift (MSS) ile yeşil mum dizisi yükselerek yapıyı bozar. MSS sonrası hızlı bir FVG boşluğu oluşur ve fiyat bu boşluğu hedefleyerek yeşil barlarla yukarı yönlü güçlü momentum sergiler. Kritik bölgeler düşük likidite süpürme seviyesi, MSS kırılım noktası ve FVG bloğudur.",
+    "key_visual_elements": [
+      "Kırmızı mumlarla belirgin düşük seviye kırılımı (Sweep/Likidite avı)",
+      "Ani yeşil mum dizisi ile MSS (yüksek yapısal kırılım)",
+      "MSS sonrası net FVG boşluğu (yeşil kutu ile işaretli gap)",
+      "FVG sonrası güçlü yeşil momentum barları",
+      "Düşük hacimli Sweep bölgesi (ince kırmızı barlar)",
+      "MSS hattı üzerinde net fiyat kapanışı",
+      "FVG bloğunun Sweep seviyesinin üzerinde konumlanması"
+    ],
+    "pattern_quality_markers": [
+      "Sweep sonrası hızlı MSS (1-2 mum içinde kırılım)",
+      "FVG genişliği minimum 1 ATR (güçlü momentum işareti)",
+      "MSS mumunun Sweep mumundan büyük gövdesi",
+      "FVG'ye displacement ile hızlı giriş",
+      "Temiz FVG - mum gölgeleri içermeyen net boşluk"
+    ],
+    "what_to_avoid": [
+      "Yavaş, kararsız MSS (3+ mum süren kırılım)",
+      "FVG içinde mum gölgesi veya kapanış (bozulmuş gap)",
+      "Sweep sonrası hemen ters dönüş (fakeout)",
+      "MSS hattının tekrar test edilmesi (zayıf momentum)"
+    ],
+    "image_file": "sweep_fvg.png",
+    "scanned_at": "2026-02-28T12:15:10.002284+00:00"
+  },
+  "po3_crypto": {
+    "visual_description": "Grafik, yatay bir yatak (consolidation) bölgesinden sonra belirgin bir Accumulation fazı ile başlar, ardından kısa bir Distribution düşüşüyle devam eder ve güçlü bir Expansion yükselişiyle Profit Target'a ulaşır. Yeşil mumlar yatak içinde düşük volatilite gösterirken, kırmızı mumlar Distribution'da ani hacimli düşüşü, siyah okla işaretli yeşil mumlar ise Expansion'daki agresif yükselişi vurgular. Kritik bölgeler yatak seviyesi, Distribution dibi ve Profit Target çizgileriyle net bir şekilde tanımlanmıştır.",
+    "key_visual_elements": [
+      "Yatak bölgesinde (light blue shaded) sıkışmış yeşil/küçük kırmızı mumlar (Accumulation)",
+      "Yatak altından ani kırmızı mum düşüşü (Distribution, red arrow işaretli)",
+      "Distribution dibinden güçlü yeşil mum serisi (Expansion, black arrow)",
+      "Yatay yatak seviyesi (dashed line) ve Profit Target çizgisi (upper dashed line)",
+      "Düşük volatilite yatak → yüksek volatilite Expansion geçişi",
+      "Artan yeşil mum boyutu ve hacim Expansion fazında"
+    ],
+    "pattern_quality_markers": [
+      "Net yatak tanımlı, mumlar yatak içinde sıkışmış (güçlü Accumulation)",
+      "Distribution ani ve hacimli, derin geri çekilme (%20-30 ideal)",
+      "Expansion mumları önceki mumların 2-3 katı boyutta ve seri",
+      "Yatak seviyesi yatay ve test edilmiş (multiple touch)",
+      "Profit Target yatak yüksekliğinin 1.5-2 katı mesafede"
+    ],
+    "what_to_avoid": [
+      "Yatakta genişleyen volatilite veya trend kırılımı (yanlış Accumulation)",
+      "Distribution'da yavaş, merdiven düşüş (zayıf momentum)",
+      "Expansion'da hemen reddedilme veya ikili tepe oluşumu",
+      "Yatak seviyesi eğimli veya tek dokunuşlu"
+    ],
+    "image_file": "po3_crypto.png",
+    "scanned_at": "2026-02-28T12:15:18.223564+00:00"
+  },
+  "fvg_continuation": {
+    "visual_description": "Grafikte güçlü bir impulsif yükseliş trendi sonrası belirgin bir Fair Value Gap (FVG) oluşur, ardından hafif bir pullback ile FVG'nin üst kısmına (aligned FVG) dokunulur ve gap kapanmaz. Bu aligned FVG bölgesinden yeni bir impulsif yükseliş başlar, FVG'yi gap olarak koruyarak take profit seviyesine doğru devam eder. Alt kısımda yeşil hacim profili güçlü alım baskısını, kırmızı risk seviyeleri ise stop-loss konumunu gösterir.",
+    "key_visual_elements": [
+      "Keskin impulsif yeşil mumlar sonrası 3 mum'luk FVG boşluğu (gap)",
+      "Pullback sonrası FVG üst kenarına tam temas eden aligned FVG kutusu",
+      "Aligned FVG'den başlayan yeni impulsif yeşil mum serisi",
+      "FVG gap'inin hiç kapanmaması ve fiyatın gap üstünde kalması",
+      "Yeşil hacim profilinde güçlü bullish volume spike'ları",
+      "Kırmızı çizgilerle işaretlenmiş net risk/reward seviyeleri",
+      "Gap breakout sonrası BOS (Break of Structure) oluşumu"
+    ],
+    "pattern_quality_markers": [
+      "FVG gap'i %100 korunmuş, hiç kapanmamış",
+      "Aligned FVG'ye minimal wick ile clean touch",
+      "Impulsif continuation'da artan hacim (yeşil profil geniş)",
+      "Pullback mumları küçük body'li, güçlü rejection wick'li",
+      "Take profit seviyesi önceden belirlenmiş HTF resistance"
+    ],
+    "what_to_avoid": [
+      "FVG gap'inin %50'den fazla kapanması",
+      "Aligned FVG bölgesinde uzun kırmızı wick (rejection yok)",
+      "Continuation hareketinde azalan hacim",
+      "Pullback'in FVG'yi tamamen engulf etmesi"
+    ],
+    "image_file": "fvg_continuation.png",
+    "scanned_at": "2026-02-28T12:15:29.760616+00:00"
+  },
+  "fakey_reversal": {
+    "visual_description": "Grafikte, yatay bir PA (Premium Array) bölgesinin hemen altında veya üstünde sıkışmış yeşil ve kırmızı mumlar bulunur, ardından ince bir yeşil mum (range high/low breakout) ile false breakout oluşur. Bu breakout mumu hızla ters yönde güçlü bir kırmızı mumla (reversal) reddedilir ve fiyat ana yöne geri döner. Kritik bölge, breakout sonrası reversal mumunun gövdesi ve fitili ile belirginleşir, giriş noktası reversal mumunun kapanışında işaretlenir.",
+    "key_visual_elements": [
+      "İnce breakout mumu (yeşil/kırmızı) range high/low'u minimal geçer",
+      "Hemen ardından güçlü reversal mumu (karşı renk, büyük gövde)",
+      "Breakout öncesi 3-5 mumluk sıkışma (yeşil/kırmızı dengesi)",
+      "PA bölgesine yakın konum (grafik üst/alt kenarı)",
+      "Reversal mumunun fitili breakout'u reddeder",
+      "Giriş oku reversal mum kapanışında belirir",
+      "Düşük volatilite sonrası ani spike görünümü"
+    ],
+    "pattern_quality_markers": [
+      "Reversal mumu gövdesi breakout mumundan 2x büyük",
+      "Temiz PA seviyesi (önceki mumlar saygılı)",
+      "Breakout mumu fitilsiz (ince gövde)",
+      "Reversal sonrası momentum artışı (ardışık mumlar)",
+      "Sıkışma bölgesinde dar range (düşük volatilite)"
+    ],
+    "what_to_avoid": [
+      "Reversal mumu breakout mumundan küçük gövdeli",
+      "Çoklu breakout denemesi (ikinci false)",
+      "PA bölgesinde gap veya yüksek volatilite",
+      "Reversal sonrası hemen ters fitil oluşumu"
+    ],
+    "image_file": "fakey_reversal.png",
+    "scanned_at": "2026-02-28T12:15:37.442988+00:00"
+  },
+  "breakout_retest": {
+    "visual_description": "Grafikte yatay bir direnç seviyesi üzerinde güçlü bir breakout mumları ile fiyatın ani yukarı kırılımı görülür, ardından fiyat seviyeye geri çekilerek temiz bir retest yapar ve yeşil onay mumları ile yükselişe devam eder. Retest sırasında düşük hacimli kırmızı mumlar tolerance bandı içinde kalır, breakout sonrası yüksek hacimli yeşil mumlar güçlü momentumu gösterir. Kritik bölgeler: breakout seviyesi (mavi çizgi), tolerance bandı (kırmızı çizgiler) ve 1st/2nd retest noktalarıdır.",
+    "key_visual_elements": [
+      "Yatay direnç çizgisi üzerinde keskin breakout (yeşil güçlü mumlar)",
+      "Retest sırasında fiyatın tolerance bandı içinde düşük hacimli geri çekilme",
+      "Retest sonrası yeşil onay mumları ile güçlü continuation",
+      "High volume yeşil mumlar breakout ve retest sonrası",
+      "Clean price action - wicks minimum, body dominant",
+      "1st Level ve 2nd Level retest işaretleri",
+      "New Highs oluşumu breakout sonrası"
+    ],
+    "pattern_quality_markers": [
+      "Retest tolerance bandının dar alanında (tight retest)",
+      "High volume breakout + low volume retest kontrastı",
+      "Multiple yeşil onay mumları (2-3 consecutive)",
+      "Clean structure - choppy action yok",
+      "Higher timeframe alignment (daha geniş trend yönü)"
+    ],
+    "what_to_avoid": [
+      "Retest sırasında tolerance bandını aşan derin wick'ler",
+      "High volume retest (satış baskısı)",
+      "Choppy/wick-heavy price action retest bölgesinde",
+      "Breakout sonrası immediate reversal (fakeout)"
+    ],
+    "image_file": "breakout_retest.png",
+    "scanned_at": "2026-02-28T12:15:44.044847+00:00"
+  },
+  "unicorn": {
+    "visual_description": "Grafikte güçlü bir boğa trendi içinde önce bir bearish breaker oluşur: fiyat bir FVG bırakarak düşük seviyeye iner, ardından breaker bloğunu kırıp bullish engulfing mumla güçlü bir reversal yapar. Breaker bloğundan sonra bir FVG gap'i belirgin şekilde görülür ve fiyat bu FVG'yi test ederek yükselişe devam eder. Kritik bölgeler yatay olarak breaker bloğu, FVG gap'i ve take profit seviyesi (önceki swing high) ile işaretlenmiştir.",
+    "key_visual_elements": [
+      "Net bearish breaker bloğu: Düşük seviyede kırmızı mumlar ve yatay breaker çizgisi",
+      "Breaker kırılımı sonrası bullish engulfing mum (yeşil büyük mum)",
+      "Breaker bloğundan hemen sonra belirgin FVG gap'i (boşluk)",
+      "FVG'ye geri test eden wick'li mum",
+      "Yükselen trend çizgisi ve swing low/high seviyeleri",
+      "TP seviyesi olarak işaretli önceki swing high",
+      "Breaker bloğunun altında kalan bearish mumlar (confirmation)"
+    ],
+    "pattern_quality_markers": [
+      "Breaker bloğu net ve temiz keskin kırılım (wick yok)",
+      "FVG geniş ve belirgin (küçük gap değil)",
+      "Bullish engulfing mum breaker mumunu tamamen yutmuş",
+      "FVG testinde güçlü rejection wick'i",
+      "Genel trend güçlü uptrend (higher highs/lows)"
+    ],
+    "what_to_avoid": [
+      "Breaker bloğunda wick ile kararsız kırılım",
+      "FVG çok dar veya kapanmış gap",
+      "Engulfing mum yerine doji/indecision candle",
+      "FVG testinde gap'in altına sarkma",
+      "Downtrend içinde breaker oluşumu"
+    ],
+    "image_file": "unicorn.png",
+    "scanned_at": "2026-02-28T12:15:54.813046+00:00"
+  },
+  "trend_pullback": {
+    "visual_description": "Grafikte güçlü bir trend (yükseliş için yeşil mumlar, düşüş için kırmızı) belirgin şekilde görülür ve ardından yatay bir pullback bandı oluşur, bu bant trend yönüne karşı hafif bir sapma gösterir. Pullback bandının alt/üst kenarından keskin bir rejection mumu (uzun fitilli pinbar veya engulfing) çıkar ve trend devamı için OB/FVG bölgesinde güçlü bir itme başlar. Kritik bölge trend pullback bandının kenarı ile OB/FVG kutusunun kesişim noktasıdır, buradan fiyatın hızlı breakout yapması pattern'ı doğrular.",
+    "key_visual_elements": [
+      "Net trend yönü: Solda 3+ ardışık yeşil/kırmızı mumlar",
+      "Yatay pullback bandı: 3-5 mum arası konsolidasyon, trend karşıt renkte",
+      "Rejection mumu: Pullback bandı kenarında uzun fitilli mum (shadow body'den 2x büyük)",
+      "OB/FVG kutusu: Boşluk veya order block bölgesi, pullback bandıyla örtüşen",
+      "Breakout itişi: Rejection sonrası 2+ mum trend yönünde güçlü kapanış",
+      "Hacim artışı: Rejection mumunda bar hacmi ortalamadan yüksek",
+      "Zona dokunuşu: Fiyatın tam pullback bandı kenarından dönmesi"
+    ],
+    "pattern_quality_markers": [
+      "Pullback bandı dar ve yatay (genişleyen üçgen değil)",
+      "Rejection mumu body küçük, shadow çok uzun ve band kenarına değiyor",
+      "OB/FVG içinde temiz fiyat hareketi, karışık wick yok",
+      "Breakout sonrası hızlı momentum (ardışık güçlü mumlar)",
+      "Trend öncesi swing high/low net ve güçlü"
+    ],
+    "what_to_avoid": [
+      "Pullback bandı genişliyor veya üçgen formasyonu oluşturuyor",
+      "Rejection mumu zayıf (kısa shadow, dengeli body)",
+      "OB/FVG bölgesinde tekrar test veya kırılım yok",
+      "Breakout sonrası hemen ters dönüş wickleri"
+    ],
+    "image_file": "trend_pullback.png",
+    "scanned_at": "2026-02-28T12:16:02.456678+00:00"
+  },
+  "_metadata": {
+    "generated_at": "2026-02-28T12:16:02.456783+00:00",
+    "model": "grok-4-1-fast-non-reasoning",
+    "version": 1,
+    "total_strategies": 7
+  }
+}

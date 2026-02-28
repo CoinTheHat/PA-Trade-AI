@@ -38,7 +38,7 @@ STRATEGY_IDS = [
 
 STRATEGY_DISPLAY_NAMES = {
     "sweep_fvg":        "Sweep + MSS + FVG",
-    "po3_crypto":       "Power of Three / AMD (Crypto)",
+    "po3_crypto":       "Power of Three - Crypto (Po3)",
     "fvg_continuation": "FVG Continuation",
     "fakey_reversal":   "Fakey (False Breakout) Reversal",
     "breakout_retest":  "Breakout + Retest",
@@ -108,14 +108,27 @@ def _encode_image(image_path: Path) -> tuple:
 def _parse_json_response(text: str) -> dict:
     """AI yanıtından JSON çıkar (markdown kod bloğu dahil)."""
     text = text.strip()
-    if text.startswith("```"):
+    # Markdown kod bloğu varsa içini al
+    if "```" in text:
         parts = text.split("```")
-        # İlk bloğu al
-        inner = parts[1] if len(parts) > 1 else text
-        if inner.startswith("json"):
-            inner = inner[4:]
-        text = inner.strip()
-    return json.loads(text)
+        for part in parts:
+            part = part.strip()
+            if part.startswith("json"):
+                part = part[4:].strip()
+            try:
+                return json.loads(part)
+            except json.JSONDecodeError:
+                continue
+    # Doğrudan JSON dene
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        # Son çare: { ... } arasını bul
+        start = text.find("{")
+        end = text.rfind("}") + 1
+        if start != -1 and end > start:
+            return json.loads(text[start:end])
+        raise
 
 
 # ── Ana tarama fonksiyonu ───────────────────────────────────────────────────
