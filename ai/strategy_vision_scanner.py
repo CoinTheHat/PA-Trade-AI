@@ -34,6 +34,7 @@ STRATEGY_IDS = [
     "oi_divergence",
     "unicorn",
     "trend_pullback",
+    "pa_qml",
 ]
 
 STRATEGY_DISPLAY_NAMES = {
@@ -45,6 +46,7 @@ STRATEGY_DISPLAY_NAMES = {
     "oi_divergence":    "OI Divergence",
     "unicorn":          "Unicorn Model (Breaker + FVG)",
     "trend_pullback":   "Trend Pullback + OB/FVG Rejection",
+    "pa_qml":           "Quasimodo (QML) Structure",
 }
 
 # ── Vision prompt şablonu ───────────────────────────────────────────────────

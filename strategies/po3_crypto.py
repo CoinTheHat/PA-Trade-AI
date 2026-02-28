@@ -3,13 +3,13 @@ PO3 Crypto: Power of Three — Consolidation Box AMD
 
 Crypto-only PO3 strategy (session-independent, 24/7):
 - Accumulation: dynamic consolidation box detection (MTF sliding window)
-- Manipulation: sweep of box boundary (fake breakout, liquidity grab)
+- Manipulation: price deviates beyond box boundary (wick OR body), recovers within N bars
 - Distribution: displacement + LTF BOS/CHoCH + FVG confirmation
 
 LONG:
 1. HTF bullish bias
 2. Accumulation: tight consolidation range on MTF (0.3-5% width, 6-30 bars)
-3. Manipulation: price sweeps box low (wick below, close inside), min wick 15% of range
+3. Manipulation: price deviates below box low (wick or body), closes back inside within 5 bars, min deviation 15% of range
 4. Displacement: strong momentum candle after manipulation
 5. Distribution confirmation: LTF BOS or CHoCH in direction
 6. Entry: FVG midpoint (limit) or market
@@ -50,7 +50,8 @@ class Po3Crypto(BaseStrategy):
             "min_rr_tp1": 1.0,
             "box_min_pct": 0.3,
             "box_max_pct": 2.5,
-            "sweep_min_wick_pct": 15.0,  # min wick as % of range width
+            "sweep_min_wick_pct": 15.0,  # min deviation as % of range width (wick or body)
+            "deviation_recovery_bars": 5,  # max bars for price to recover back inside box
             "manip_lookback": 20,
             "fvg_lookback": 20,
         }
@@ -145,29 +146,44 @@ class Po3Crypto(BaseStrategy):
         range_width = box_high - box_low
         range_pct = (range_width / current_price) * 100
 
-        # Manipulation: sweep of box boundary
-        min_wick = range_width * (cfg["sweep_min_wick_pct"] / 100)
+        # Manipulation: deviation beyond box boundary (wick OR body) with recovery
+        # Aşama A: low < box_low (herhangi bir bar, iğne veya gövde fark etmez)
+        # Aşama B: Deviation HTF POI'ye temas etti mi? (sonraki blokta kontrol)
+        # Aşama C: deviation_recovery_bars içinde fiyat kutu içine döndü mü?
+        min_deviation = range_width * (cfg["sweep_min_wick_pct"] / 100)
+        recovery_bars = cfg["deviation_recovery_bars"]
         manipulation = None
         recent = mtf_df.iloc[-cfg["manip_lookback"]:]
 
         if htf_trend == 1:
-            # Bullish: need sweep below box low (fake breakout down)
+            # Bullish: deviation below box_low with recovery back inside
             for i in range(len(recent)):
                 low = float(recent["low"].iloc[i])
-                close = float(recent["close"].iloc[i])
-                if low < box_low and close >= box_low:
-                    wick_below = box_low - low
-                    if wick_below >= min_wick:
-                        manipulation = {"direction": 1, "sweep_price": low, "side": "sellside_sweep"}
+                if low >= box_low:
+                    continue
+                if (box_low - low) < min_deviation:
+                    continue  # gürültü, çok küçük sapma
+                # Aynı bar veya sonraki N bar içinde kutu içine geri dönüş
+                lookahead_end = min(i + recovery_bars + 1, len(recent))
+                lookahead_closes = recent["close"].iloc[i:lookahead_end].values
+                if any(c >= box_low for c in lookahead_closes):
+                    sweep_price = float(recent["low"].iloc[i:lookahead_end].min())
+                    side = "sellside_sweep" if i == 0 or float(recent["close"].iloc[i]) >= box_low else "deviation_below"
+                    manipulation = {"direction": 1, "sweep_price": sweep_price, "side": side}
         else:
-            # Bearish: need sweep above box high (fake breakout up)
+            # Bearish: deviation above box_high with recovery back inside
             for i in range(len(recent)):
                 high = float(recent["high"].iloc[i])
-                close = float(recent["close"].iloc[i])
-                if high > box_high and close <= box_high:
-                    wick_above = high - box_high
-                    if wick_above >= min_wick:
-                        manipulation = {"direction": -1, "sweep_price": high, "side": "buyside_sweep"}
+                if high <= box_high:
+                    continue
+                if (high - box_high) < min_deviation:
+                    continue
+                lookahead_end = min(i + recovery_bars + 1, len(recent))
+                lookahead_closes = recent["close"].iloc[i:lookahead_end].values
+                if any(c <= box_high for c in lookahead_closes):
+                    sweep_price = float(recent["high"].iloc[i:lookahead_end].max())
+                    side = "buyside_sweep" if i == 0 or float(recent["close"].iloc[i]) <= box_high else "deviation_above"
+                    manipulation = {"direction": -1, "sweep_price": sweep_price, "side": side}
 
         if manipulation is None:
             return self._no_setup("Manipulation yok (box sweep bekleniyor)")
