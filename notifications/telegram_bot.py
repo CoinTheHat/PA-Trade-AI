@@ -64,15 +64,34 @@ class TelegramBot:
     async def start(self) -> None:
         """Initialize and start the Telegram bot."""
         # Suppress Conflict traceback spam from python-telegram-bot internal polling.
-        # propagate=False prevents messages from leaking to the root logger even when
-        # the child logger's level check would otherwise pass.
+        # During Railway redeploys, old and new instances overlap briefly, causing
+        # expected Conflict errors.  Suppress ALL internal telegram loggers that
+        # might print these tracebacks.
         for _nl in (
             "telegram.ext._utils.networkloop",
             "telegram.ext._updater",
+            "telegram._bot",
+            "telegram.ext._extbot",
+            "telegram.request._baserequest",
+            "telegram.request._httpxrequest",
         ):
             _l = logging.getLogger(_nl)
             _l.setLevel(logging.CRITICAL)
             _l.propagate = False
+
+        # Safety net: catch Conflict exceptions that slip through asyncio's loop
+        _orig_handler = asyncio.get_event_loop().get_exception_handler()
+
+        def _conflict_filter(loop, context):
+            exc = context.get("exception")
+            if isinstance(exc, TelegramConflict):
+                return  # silently discard — transient redeploy noise
+            if _orig_handler:
+                _orig_handler(loop, context)
+            else:
+                loop.default_exception_handler(context)
+
+        asyncio.get_event_loop().set_exception_handler(_conflict_filter)
 
         self.app = (
             Application.builder()
