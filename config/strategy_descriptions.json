@@ -189,9 +189,36 @@
     "scanned_at": "2026-02-28T12:16:02.456678+00:00"
   },
   "_metadata": {
-    "generated_at": "2026-02-28T12:16:02.456783+00:00",
+    "generated_at": "2026-02-28T12:18:15.457309+00:00",
     "model": "grok-4-1-fast-non-reasoning",
     "version": 1,
-    "total_strategies": 7
+    "total_strategies": 8
+  },
+  "pa_qml": {
+    "visual_description": "Grafik, bearish Quasimodo yapısını gösterir: Sol omuzda ilk yüksek (left shoulder), ardından daha düşük bir dip (left low), orta zirve (head) ile yeni yüksek oluşumu, sağ omzun (right shoulder) head'in altında kalması ve neckline'ın (left low seviyesi) sağ omuz sonrası kırılması. Fiyat aksiyonu yeşil yükselen mumlar ile sol omuz-head rallisini, kırmızı düşen mumlar ile head-right shoulder düşüşünü ve neckline kırılımında güçlü bearish mumları vurgular. Kritik bölgeler sol omuz-right shoulder arasında yatay destek/direnç ve neckline kırılım noktasıdır.",
+    "key_visual_elements": [
+      "Sol omuz: İlk belirgin yüksek, ardından keskin düşüşle left low'a iniş",
+      "Head: Sol omuzdan daha yüksek zirve, güçlü yeşil mum rallisi ile oluşum",
+      "Sağ omuz: Head seviyesinin altında kalan daha düşük yüksek, simetrik mum yapısı",
+      "Neckline: Left low seviyesinde yatay çizgi, sağ omuz sonrası kırmızı mum kırılımı",
+      "Yapı kırılımı: Neckline altında 2+ bearish bar kapanışı, yeşil mum ret denemesi",
+      "Bearish momentum: Kırılımdan sonra hızlanan kırmızı mum dizisi ve hacim artışı",
+      "Simetri: Omuzlar benzer yükseklik/mum sayısı, head ortada baskın"
+    ],
+    "pattern_quality_markers": [
+      "Güçlü: Omuzlar naber simetrik, head belirgin daha yüksek, neckline temiz kırılım",
+      "Güçlü: Kırılımdan sonra hızlı target hareketi, ret yok, yüksek hacimli mumlar",
+      "Orta: Hafif asimetri ama neckline kırılımı net, momentum yeterli",
+      "Zayıf: Omuzlar dengesiz yükseklik, head baskın değil, kırılım sonrası hemen ret",
+      "Zayıf: Düşük hacim kırılım, choppy mumlar, trend dışı oluşum"
+    ],
+    "what_to_avoid": [
+      "Neckline kırılımı olmadan işlem: Fiyat hala neckline üstünde oscillate ediyor",
+      "Asimetrik omuzlar: Sağ omuz head'e çok yakın veya soldan çok düşük",
+      "Erken kırılım: Tek mum kırılımı, onay bar yok, hemen yeşil ret mum",
+      "Trend içi çakışma: Güçlü uptrend'de QML, displacement yok"
+    ],
+    "image_file": "pa_qml.png",
+    "scanned_at": "2026-02-28T12:18:15.456967+00:00"
   }
 }
