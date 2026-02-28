@@ -27,7 +27,7 @@ from pathlib import Path
 
 STRATEGY_IDS = [
     "sweep_fvg",
-    "po3_amd",
+    "po3_crypto",
     "fvg_continuation",
     "fakey_reversal",
     "breakout_retest",
@@ -38,7 +38,7 @@ STRATEGY_IDS = [
 
 STRATEGY_DISPLAY_NAMES = {
     "sweep_fvg":        "Sweep + MSS + FVG",
-    "po3_amd":          "Power of Three / AMD",
+    "po3_crypto":       "Power of Three / AMD (Crypto)",
     "fvg_continuation": "FVG Continuation",
     "fakey_reversal":   "Fakey (False Breakout) Reversal",
     "breakout_retest":  "Breakout + Retest",
