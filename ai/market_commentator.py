@@ -17,6 +17,39 @@ from ai.llm_provider import LLMProvider
 
 logger = get_logger(__name__)
 
+
+# ── Strateji Görsel Tanımları (import anında bir kez yüklenir) ─────────────
+def _load_strategy_descriptions() -> dict:
+    """config/strategy_descriptions.json dosyasını yükle.
+
+    Dosya yoksa boş dict döner (graceful degradation).
+    Dosya oluşturmak için: python ai/strategy_vision_scanner.py
+    """
+    import json as _j
+    import os as _o
+    p = _o.path.join(
+        _o.path.dirname(_o.path.dirname(__file__)),
+        "config",
+        "strategy_descriptions.json",
+    )
+    if not _o.path.exists(p):
+        return {}
+    try:
+        data = _j.loads(open(p, encoding="utf-8").read())
+        return {k: v for k, v in data.items() if not k.startswith("_")}
+    except Exception as _e:
+        logger.warning("strategy_descriptions.json yuklenemedi: %s", _e)
+        return {}
+
+
+STRATEGY_VISUAL_DESCRIPTIONS: dict = _load_strategy_descriptions()
+if STRATEGY_VISUAL_DESCRIPTIONS:
+    logger.info(
+        "Strateji gorsel tanimlari yuklendi: %d strateji",
+        len(STRATEGY_VISUAL_DESCRIPTIONS),
+    )
+
+
 # ICT/SMC expert system prompt (Turkish)
 SYSTEM_PROMPT = """Sen deneyimli bir ICT/SMC (Inner Circle Trader / Smart Money Concepts) uzmanısın.
 Görevin kripto ve forex piyasalarında Price Action analizi yapmak.
@@ -1349,7 +1382,24 @@ def _get_trading_concepts(is_crypto: bool, config: dict | None = None) -> str:
             continue
         if market not in concept["markets"]:
             continue
-        lines.append(f"{idx}. {concept['name']}:\n{concept['description']}")
+        concept_text = f"{idx}. {concept['name']}:\n{concept['description']}"
+
+        # Görsel referans açıklaması varsa ekle
+        vis = STRATEGY_VISUAL_DESCRIPTIONS.get(cid)
+        if vis and not vis.get("error"):
+            parts = []
+            if vis.get("visual_description"):
+                parts.append(f"[Gorsel Referans] {vis['visual_description']}")
+            if vis.get("key_visual_elements"):
+                parts.append("Gorsel unsurlar: " + " | ".join(vis["key_visual_elements"]))
+            if vis.get("pattern_quality_markers"):
+                parts.append("Kalite isaretleri: " + " | ".join(vis["pattern_quality_markers"]))
+            if vis.get("what_to_avoid"):
+                parts.append("Kacin: " + " | ".join(vis["what_to_avoid"]))
+            if parts:
+                concept_text += "\n" + "\n".join(parts)
+
+        lines.append(concept_text)
         idx += 1
 
     result = "\n\n".join(lines)

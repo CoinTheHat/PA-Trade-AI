@@ -194,6 +194,39 @@ class GrokProvider(LLMProvider):
         except Exception:
             return False
 
+    async def generate_with_image(
+        self,
+        prompt: str,
+        image_base64: str,
+        image_media_type: str = "image/png",
+        system: str = "",
+        max_tokens: int = 1500,
+    ) -> str:
+        """Vision: prompt + base64 görsel → Grok yanıtı (OpenAI image_url formatı)."""
+        client = self._get_client()
+        try:
+            messages = []
+            if system:
+                messages.append({"role": "system", "content": system})
+            data_url = f"data:{image_media_type};base64,{image_base64}"
+            messages.append({
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                    {"type": "text", "text": prompt},
+                ],
+            })
+            response = await client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                max_tokens=max_tokens,
+                temperature=0.3,
+            )
+            return response.choices[0].message.content or ""
+        except Exception as e:
+            logger.error("Grok vision API error: %s", e)
+            raise
+
 
 class DeepSeekProvider(LLMProvider):
     """DeepSeek API provider (OpenAI-compatible)."""

@@ -69,8 +69,8 @@
     },
     "ai": {
         "enabled": true,
-        "provider": "deepseek",
-        "model": "deepseek-chat",
+        "provider": "grok",
+        "model": "grok-4-1-fast-non-reasoning",
         "openai_api_key": "",
         "anthropic_api_key": "",
         "deepseek_api_key": "",
