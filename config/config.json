@@ -74,7 +74,7 @@
         "openai_api_key": "",
         "anthropic_api_key": "",
         "deepseek_api_key": "",
-        "grok_api_key": "",
+        "grok_api_key": "xai-irg6XaXgQ6YDfpBAHooXCD9e3KLg7XdpwGkQR7lqWW2qr6tfqTwOTiF4hrsyU7df0Xtu9ioemIl1rqBA",
         "retry_on_failure": false,
         "commentary_language": "tr"
     },
