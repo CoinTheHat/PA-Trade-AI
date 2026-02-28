@@ -28,13 +28,18 @@ STRATEGY_DISPLAY = {
 # AI concept display names (for ai_only mode)
 CONCEPT_DISPLAY = {
     "sweep_fvg": "Sweep+FVG",
-    "po3_amd": "PO3/AMD",
+    "po3_crypto": "PO3 Crypto",
     "trend_pullback": "Trend Pullback",
     "fvg_continuation": "FVG Continuation",
     "fakey_reversal": "Fakey Reversal",
     "breakout_retest": "Breakout+Retest",
     "oi_divergence": "OI Divergence",
     "unicorn": "Unicorn",
+    "pa_qml": "QML",
+    "pa_fakey": "PA Fakey",
+    "pa_breakout_retest": "PA Breakout+Retest",
+    "pa_fvg_continuation": "PA FVG Cont.",
+    "pa_pullback_confirmation": "PA Pullback",
 }
 
 # Bonus labels for confidence breakdown display

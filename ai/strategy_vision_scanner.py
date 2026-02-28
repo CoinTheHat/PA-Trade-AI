@@ -12,8 +12,8 @@ Görsel isimlendirme kuralı:
     config/strategy_images/{strategy_id}.png   veya   .jpg
 
 Desteklenen strateji ID'leri:
-    sweep_fvg, po3_amd, fvg_continuation, fakey_reversal,
-    breakout_retest, oi_divergence, unicorn, trend_pullback
+    sweep_fvg, po3_crypto, fvg_continuation, fakey_reversal,
+    breakout_retest, oi_divergence, unicorn, trend_pullback, pa_qml
 """
 
 import asyncio

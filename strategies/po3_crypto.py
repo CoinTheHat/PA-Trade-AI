@@ -168,8 +168,9 @@ class Po3Crypto(BaseStrategy):
                 lookahead_closes = recent["close"].iloc[i:lookahead_end].values
                 if any(c >= box_low for c in lookahead_closes):
                     sweep_price = float(recent["low"].iloc[i:lookahead_end].min())
-                    side = "sellside_sweep" if i == 0 or float(recent["close"].iloc[i]) >= box_low else "deviation_below"
+                    side = "sellside_sweep" if float(recent["close"].iloc[i]) >= box_low else "deviation_below"
                     manipulation = {"direction": 1, "sweep_price": sweep_price, "side": side}
+                    break
         else:
             # Bearish: deviation above box_high with recovery back inside
             for i in range(len(recent)):
@@ -182,8 +183,9 @@ class Po3Crypto(BaseStrategy):
                 lookahead_closes = recent["close"].iloc[i:lookahead_end].values
                 if any(c <= box_high for c in lookahead_closes):
                     sweep_price = float(recent["high"].iloc[i:lookahead_end].max())
-                    side = "buyside_sweep" if i == 0 or float(recent["close"].iloc[i]) <= box_high else "deviation_above"
+                    side = "buyside_sweep" if float(recent["close"].iloc[i]) <= box_high else "deviation_above"
                     manipulation = {"direction": -1, "sweep_price": sweep_price, "side": side}
+                    break
 
         if manipulation is None:
             return self._no_setup("Manipulation yok (box sweep bekleniyor)")
