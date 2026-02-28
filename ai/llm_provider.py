@@ -313,7 +313,12 @@ def get_provider(config: dict) -> LLMProvider:
     provider_name = config.get("provider", "grok")
 
     # Config'den al (once specific key name, if not then fallback to general), yoksa environment variable'dan al
-    api_key = config.get(f"{provider_name}_api_key", config.get("api_key", "")) or os.environ.get("AI_API_KEY", "")
+    api_key = (
+        config.get(f"{provider_name}_api_key")
+        or config.get("api_key", "")
+        or os.environ.get("GROK_API_KEY", "")
+        or os.environ.get("AI_API_KEY", "")
+    )
 
     if provider_name == "grok":
         model = config.get("model", "grok-4-1-fast-non-reasoning")

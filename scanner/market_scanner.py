@@ -2597,20 +2597,20 @@ class MarketScanner:
                 else:
                     msg = "AI BAGLANTI HATASI — sinyal uretilemeyecek!"
                     logger.error(msg)
-                    if self.telegram_bot:
-                        await self.telegram_bot.send_message(f"⚠️ {msg}")
+                    if self.telegram:
+                        await self.telegram.send_message(f"⚠️ {msg}")
             except Exception as e:
                 msg = f"AI BAGLANTI HATASI: {e}"
                 logger.error(msg)
-                if self.telegram_bot:
-                    await self.telegram_bot.send_message(f"⚠️ {msg}")
+                if self.telegram:
+                    await self.telegram.send_message(f"⚠️ {msg}")
         else:
             decision_mode = self.config.get("decision_mode", "ai_only")
             if decision_mode == "ai_only":
                 msg = "AI DEVRE DISI ama decision_mode=ai_only — HICBIR sinyal uretilmeyecek!"
                 logger.error(msg)
-                if self.telegram_bot:
-                    await self.telegram_bot.send_message(f"⚠️ {msg}")
+                if self.telegram:
+                    await self.telegram.send_message(f"⚠️ {msg}")
             else:
                 logger.warning("AI devre disi — sadece rule-based stratejiler calisacak")
 

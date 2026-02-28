@@ -177,7 +177,7 @@ def _generate_config_from_env(path: str) -> dict | None:
         # Main config — build from env vars
         bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
         chat_id = os.environ.get("TELEGRAM_CHAT_ID", "0")
-        ai_key = os.environ.get("AI_API_KEY", "") or os.environ.get("GROK_API_KEY", "")
+        ai_key = os.environ.get("GROK_API_KEY", "") or os.environ.get("AI_API_KEY", "")
 
         if not bot_token:
             return None  # No env vars set — can't generate
