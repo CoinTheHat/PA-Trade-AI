@@ -861,6 +861,15 @@ class MarketScanner:
                     except Exception as retry_err:
                         logger.error("AI retry also failed for %s: %s", pair, retry_err)
 
+        # AI-first devre dışıysa bir kere uyar
+        if not (ai_cfg.get("enabled", False) and ai_first_enabled):
+            if not getattr(self, "_ai_skip_warned", False):
+                logger.warning(
+                    "AI-first DEVRE DISI (enabled=%s, ai_first=%s)",
+                    ai_cfg.get("enabled"), ai_first_enabled,
+                )
+                self._ai_skip_warned = True
+
         # Fallback: strategy-based signal generation (only if decision_mode != ai_only)
         decision_mode = self.config.get("decision_mode", "ai_only")
         if decision_mode != "ai_only":
@@ -2572,6 +2581,38 @@ class MarketScanner:
 
         # 4c. Restore signal memory from DB (prevents duplicates after restart)
         await self._restore_signal_memory()
+
+        # 4d. AI Health Check — AI yoksa uyar
+        ai_cfg = self.config.get("ai", {})
+        if ai_cfg.get("enabled") and ai_cfg.get("ai_first_enabled", True):
+            try:
+                from ai.llm_provider import get_provider
+                _test_llm = get_provider(ai_cfg)
+                _healthy = await _test_llm.health_check()
+                if _healthy:
+                    logger.info(
+                        "AI baglantisi BASARILI (%s / %s)",
+                        ai_cfg.get("provider", "?"), ai_cfg.get("model", "?"),
+                    )
+                else:
+                    msg = "AI BAGLANTI HATASI — sinyal uretilemeyecek!"
+                    logger.error(msg)
+                    if self.telegram_bot:
+                        await self.telegram_bot.send_message(f"⚠️ {msg}")
+            except Exception as e:
+                msg = f"AI BAGLANTI HATASI: {e}"
+                logger.error(msg)
+                if self.telegram_bot:
+                    await self.telegram_bot.send_message(f"⚠️ {msg}")
+        else:
+            decision_mode = self.config.get("decision_mode", "ai_only")
+            if decision_mode == "ai_only":
+                msg = "AI DEVRE DISI ama decision_mode=ai_only — HICBIR sinyal uretilmeyecek!"
+                logger.error(msg)
+                if self.telegram_bot:
+                    await self.telegram_bot.send_message(f"⚠️ {msg}")
+            else:
+                logger.warning("AI devre disi — sadece rule-based stratejiler calisacak")
 
         self._running = True
 

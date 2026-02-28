@@ -184,8 +184,21 @@ def _generate_config_from_env(path: str) -> dict | None:
 
         return {
             "mode": "signal_only",
+            "decision_mode": "ai_only",
+            "active_concepts": [
+                "sweep_fvg", "po3_crypto", "fvg_continuation",
+                "fakey_reversal", "breakout_retest", "oi_divergence", "unicorn",
+            ],
+            "strategy_mode": "hybrid",
+            "strategy_allowlist": [
+                "pa_fakey", "pa_pullback_confirmation", "pa_breakout_retest",
+                "pa_fvg_continuation", "pa_qml", "po3_forex", "po3_crypto",
+                "sweep_mss_fvg", "unicorn_model", "funding_rate_squeeze",
+                "oi_divergence", "silver_bullet",
+            ],
             "active_strategy": "sweep_mss_fvg",
             "scan_interval": 60,
+            "analysis_interval": 300,
             "auto_trade": {
                 "enabled": False,
                 "min_confidence": 85,
@@ -211,7 +224,7 @@ def _generate_config_from_env(path: str) -> dict | None:
             },
             "ai": {
                 "enabled": bool(ai_key),
-                "ai_first_enabled": False,
+                "ai_first_enabled": True,
                 "candidate_judge_enabled": True,
                 "trade_planner_enabled": True,
                 "post_signal_scoring_enabled": True,
@@ -228,7 +241,7 @@ def _generate_config_from_env(path: str) -> dict | None:
             "pair_filter": {
                 "auto_fetch": True,
                 "min_daily_volume_usdt": 10_000_000,
-                "max_pairs": 100,
+                "max_pairs": 40,
                 "blacklist": [],
                 "always_include": ["BTC/USDT", "ETH/USDT", "SOL/USDT"],
             },
