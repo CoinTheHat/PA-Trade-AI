@@ -1963,6 +1963,25 @@ def _validate_single_setup(
 
         rr = round(abs(tp_list[-1] - entry) / risk, 2) if tp_list else 0
 
+        # --- R:R quality penalty on confidence ---
+        # AI checklist doesn't weigh R:R enough; apply post-processing penalty
+        # so that terrible R:R setups (like 0.8R) can't show "İyi" grades.
+        tp1_dist = abs(tp_list[0] - entry) if tp_list else 0
+        tp1_rr = round(tp1_dist / risk, 2) if risk > 0 else 0
+        if rr < 1.0:
+            # TP2 below 1R — risk exceeds reward, heavy penalty
+            confidence = int(confidence * 0.50)
+        elif rr < 1.5:
+            # TP2 below 1.5R — mediocre, moderate penalty
+            confidence = int(confidence * 0.70)
+        elif rr < 2.0:
+            # TP2 below 2R — acceptable but not great, mild penalty
+            confidence = int(confidence * 0.85)
+        # Also penalize if TP1 is negligible (< 0.5R)
+        if tp1_rr < 0.5 and confidence > 30:
+            confidence = max(30, confidence - 10)
+        confidence = max(0, min(100, confidence))
+
         # Parse limit entry fields
         limit_entry = response.get("limit_entry_price")
         if limit_entry:
