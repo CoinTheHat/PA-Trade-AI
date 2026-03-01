@@ -1166,6 +1166,11 @@ class MarketScanner:
                     except Exception as _btc_az_exc:
                         logger.debug("BTC 4H fetch failed for /analyze correlation: %s", _btc_az_exc)
 
+                # Extract BTC trend for messaging
+                btc_trend_int_az = 0
+                if btc_df_analyze is not None and "trend" in btc_df_analyze.columns:
+                    btc_trend_int_az = int(btc_df_analyze["trend"].iloc[-1])
+
                 llm = get_provider(ai_cfg)
                 market_data = package_market_data(
                     pair=pair,
@@ -1211,6 +1216,13 @@ class MarketScanner:
                                 "ai_first": True,
                                 "setup_index": idx + 1,
                                 "risk_assessment": ai_result["risk_assessment"],
+                                "best_concept": ai_result.get("best_concept", ""),
+                                "btc_trend": btc_trend_int_az,
+                                "pair_trend": htf_trend_int,
+                                "bias_alignment": sum(
+                                    1 for t in [htf_trend_int, mtf_trend_int, ltf_trend_int, btc_trend_int_az]
+                                    if t == (1 if ai_result["direction"] == "long" else -1)
+                                ),
                             },
                             ai_analysis={
                                 "analysis": ai_result["analysis"],
@@ -1246,6 +1258,7 @@ class MarketScanner:
                             "analysis": ai_result.get("analysis", ""),
                             "risk_assessment": ai_result.get("risk_assessment", ""),
                             "red_flags": ai_result.get("red_flags", []),
+                            "trigger_conditions": ai_result.get("trigger_conditions", []),
                         })
 
                     if setups:
@@ -1418,7 +1431,7 @@ class MarketScanner:
         chart_analysis = extract_analysis_data(pair, df_dict, analyze_config, signal)
         chart_analysis["score"] = score
         signal_2 = setups[1]["signal"] if len(setups) > 1 else None
-        chart_path = generate_chart(pair, ltf_df, chart_analysis, signal=signal, signal_2=signal_2)
+        chart_path = generate_chart(pair, mtf_df, chart_analysis, signal=signal, signal_2=signal_2)
 
         # 10. Build message — Algola-style professional format
         pair_clean = pair.replace("/", "")
@@ -1493,96 +1506,167 @@ class MarketScanner:
                 _breakdown_parts.append(f"{_bl}:{'+' if _bv_int > 0 else ''}{_bv_int}")
         breakdown_line = " | ".join(_breakdown_parts) if _breakdown_parts else ""
 
-        if has_setup and setups:
-            # ── DUAL SETUP FORMAT ──
-            _ra_map = {"low": "Düşük", "medium": "Orta", "high": "Yüksek", "very_high": "Çok Yüksek"}
+        # BTC trend for messaging (safe access)
+        _btc_t_az = btc_trend_int_az if "btc_trend_int_az" in dir() else 0
+        _trend_map_tr = {1: "YUKARI TREND\u0130", -1: "D\u00dc\u015e\u00dc\u015e TREND\u0130", 0: "YATAY"}
+        _btc_label = _trend_map_tr.get(_btc_t_az, "YATAY")
+        _pair_label = _trend_map_tr.get(htf_trend_int, "YATAY")
 
+        if has_setup and setups:
+            # ── ALGOLA-STYLE DUAL SETUP FORMAT ──
             lines = [
-                f"\U0001f3af <b>{pair_clean} Analizi</b>",
-                f"\U0001f4ca 4H \u2192 1H \u2192 15m",
+                f"\U0001f4ca <b>{pair_clean} Analizi</b>",
                 f"",
+                f"\U0001f4c8 <b>Piyasa Yap\u0131s\u0131:</b>",
+                f"\u2022 BTC: {_btc_label}",
+                f"\u2022 Parite: {_pair_label}",
+                f"",
+                f"\u2501" * 16,
             ]
 
             for s_idx, s in enumerate(setups[:2], 1):
                 _sig = s["signal"]
                 _conf = s["confidence"]
                 _concept = s.get("concept_name", f"setup_{s_idx}")
-                _analysis = s.get("analysis", "")[:200]
-                _risk = s.get("risk_assessment", "")
-                _flags = s.get("red_flags", [])
+                _analysis = s.get("analysis", "")[:300]
                 _dir_emoji = "\U0001f7e2" if _sig.direction == "long" else "\U0001f534"
-                _dir_text = "LONG" if _sig.direction == "long" else "SHORT"
+                _dir_text = "LONG (Al\u0131\u015f)" if _sig.direction == "long" else "SHORT (Sat\u0131\u015f)"
                 _entry_risk = abs(_sig.entry_price - _sig.stop_loss)
 
+                # KOŞULLU / HAZIR
+                _is_cond = bool(_sig.limit_entry_price and abs(_sig.limit_entry_price - _sig.entry_price) / _sig.entry_price > 0.001)
+                _status_emoji = "\U0001f7e1" if _is_cond else "\U0001f7e2"
+                _status_text = "KO\u015eULLU" if _is_cond else "HAZIR"
+
+                # Grade
+                if _conf >= 80:
+                    _grade_text = f"\u2b50 M\u00fckemmel ({_conf}/100)"
+                elif _conf >= 65:
+                    _grade_text = f"\U0001f7e1 \u0130yi ({_conf}/100)"
+                elif _conf >= 50:
+                    _grade_text = f"\U0001f7e0 Orta ({_conf}/100)"
+                else:
+                    _grade_text = f"\U0001f534 Zay\u0131f ({_conf}/100)"
+
+                # Entry zone
+                if _is_cond:
+                    _entry_zone = f"{_fmt_price(_sig.limit_entry_price)} \u2014 {_fmt_price(_sig.entry_price)}"
+                else:
+                    _entry_zone = f"{_fmt_price(_sig.entry_price)} \u2014 {_fmt_price(_sig.entry_price)}"
+
                 # TP lines
-                _tp_parts = []
+                _tp_lines = []
                 for i, tp in enumerate(_sig.take_profit[:2], 1):
                     _tp_r = abs(tp - _sig.entry_price) / _entry_risk if _entry_risk > 0 else 0
-                    _tp_parts.append(f"TP{i}: {_fmt_price(tp)} ({_tp_r:.1f}R)")
-                _tp_text = " | ".join(_tp_parts)
+                    _tp_pct = abs(tp - _sig.entry_price) / _sig.entry_price * 100
+                    _tp_lines.append(f"\u2022 Hedef {i}: {_fmt_price(tp)} ({_tp_r:.1f}R %{_tp_pct:.2f})")
 
-                # Flags
-                _flag_text = ""
-                if _flags:
-                    _flag_text = f"\n  \u26a0\ufe0f {', '.join(str(f) for f in _flags[:2])}"
+                # Trigger conditions (prefer structured list from AI)
+                _trigger_lines = []
+                _trigger_conds = s.get("trigger_conditions", [])
+                if _trigger_conds and isinstance(_trigger_conds, list):
+                    for cond in _trigger_conds[:3]:
+                        if cond and str(cond).strip():
+                            _trigger_lines.append(f"\u2022 {str(cond).strip()}")
+                if not _trigger_lines:
+                    _trigger_reason = _sig.trigger_reason or ""
+                    if _trigger_reason:
+                        for part in _trigger_reason.split(". "):
+                            part = part.strip().rstrip(".")
+                            if part:
+                                _trigger_lines.append(f"\u2022 {part}")
+                if _is_cond and _sig.limit_reason:
+                    _trigger_lines.append(f"\u2022 {_sig.limit_reason}")
+                if not _trigger_lines:
+                    _trigger_lines.append(f"\u2022 Mevcut fiyattan market giri\u015f" if not _is_cond else f"\u2022 Yap\u0131sal seviyeye gerilemeyi bekleyin")
 
                 lines.extend([
-                    f"\u2550\u2550 <b>SETUP {s_idx}: {_concept}</b> \u2550\u2550",
-                    f"{_dir_emoji} <b>{_dir_text}</b> | G\u00fcven: <b>{_conf}/100</b>",
-                    f"  \u2022 Giri\u015f: {_fmt_price(_sig.entry_price)} | SL: {_fmt_price(_sig.stop_loss)}",
-                    f"  \u2022 {_tp_text}",
-                    f"  \u2022 Risk: {_ra_map.get(_risk, _risk)}{_flag_text}",
-                    f"\U0001f9e0 <i>{_analysis}</i>" if _analysis else None,
+                    f"{_dir_emoji} <b>Setup #{s_idx}: {_concept}</b>",
+                    f"{_status_emoji} {_status_text} | {_grade_text}",
                     f"",
+                    f"\U0001f4cd <b>\u0130\u015flem Plan\u0131:</b>",
+                    f"\u2022 Y\u00f6n: <b>{_dir_text}</b>",
+                    f"\u2022 Giri\u015f B\u00f6lgesi: {_entry_zone}",
+                    f"\u2022 Zarar Durdur: {_fmt_price(_sig.stop_loss)}",
                 ])
+                lines.extend(_tp_lines)
+                lines.append("")
+                lines.append(f"\U0001f3af <b>Tetik Ko\u015fullar\u0131:</b>")
+                lines.extend(_trigger_lines)
+                lines.append("")
+                lines.append(f"\u2501" * 16)
 
             if len(setups) < 2:
-                lines.append(f"\u2139\ufe0f <i>İkinci alternatif setup bulunamad\u0131.</i>")
+                lines.append(f"\u2139\ufe0f <i>\u0130kinci alternatif setup bulunamad\u0131.</i>")
+                lines.append(f"\u2501" * 16)
+
+            # AI Commentary (from first setup)
+            _first_analysis = setups[0].get("analysis", "")
+            if _first_analysis:
+                _sentences = [s.strip() for s in _first_analysis.replace(". ", ".\n").split("\n") if s.strip()]
+                _labels = ["Genel y\u00f6n", "Sebep", "Plan", "Dikkat"]
+                lines.append(f"\U0001f916 <b>AI Yorumu:</b>")
+                for _ai_idx, _sent in enumerate(_sentences[:4]):
+                    _lbl = _labels[_ai_idx] if _ai_idx < len(_labels) else ""
+                    lines.append(f"\u2022 {_lbl}: {_sent}" if _lbl else f"\u2022 {_sent}")
                 lines.append("")
+                lines.append(f"\u2501" * 16)
+
+            # Example account calculation ($100 / 3x)
+            _s1 = setups[0]["signal"]
+            _s1_risk_pct = abs(_s1.entry_price - _s1.stop_loss) / _s1.entry_price * 100 if _s1.entry_price > 0 else 0
+            _pos_size = 300.0
+            _loss_amt = _pos_size * (_s1_risk_pct / 100)
+            _tp1_pct = abs(_s1.take_profit[0] - _s1.entry_price) / _s1.entry_price * 100 if _s1.take_profit else 0
+            _tp2_pct = abs(_s1.take_profit[1] - _s1.entry_price) / _s1.entry_price * 100 if len(_s1.take_profit) > 1 else 0
 
             lines.extend([
-                f"\U0001f4ca <b>\u00d6nemli seviyeler:</b>",
-                f"  \u2022 Fiyat: {_fmt_price(current_price)}",
-                f"\U0001f6e1 {sup_block}",
-                f"\U0001f9f1 {res_block}",
+                f"\U0001f4b0 <b>\u00d6rnek Hesap ($100 / 3x kald\u0131ra\u00e7):</b>",
+                f"\u2022 Pozisyon b\u00fcy\u00fckl\u00fc\u011f\u00fc: $300",
+                f"\u2022 Zarar (SL): -${_pos_size * (_s1_risk_pct / 100):.2f}",
+                f"\u2022 Kazan\u00e7 (TP1): +${_pos_size * (_tp1_pct / 100):.2f}",
+                f"\u2022 Kazan\u00e7 (TP2): +${_pos_size * (_tp2_pct / 100):.2f}",
                 f"",
-                f"\U0001f4c8 E\u011filim: {trend_label} {trend_arrow} | RSI: {rsi_display} | G\u00fc\u00e7: {trend_strength_pct}%",
-                f"\U0001f4bc <i>\u0130lk hedefe ula\u015f\u0131nca: %50 k\u00e2r al, stopu ba\u015fa \u00e7ek.</i>",
-                f"",
-                f"\u26a0\ufe0f <i>Otomatik analiz. \u0130\u015flem karar\u0131 sizin sorumlulu\u011funuzdad\u0131r.</i>",
+                f"\u26a0\ufe0f <i>Bu bir yap\u0131sal analiz sonucudur. \u0130\u015flem kararlar\u0131n\u0131z\u0131 kendi sorumlulu\u011funuzda verin.</i>",
             ])
         elif has_setup and signal:
             # ── FALLBACK: single setup from scan_pair ──
             dir_emoji = "\U0001f7e2" if signal.direction == "long" else "\U0001f534"
             dir_text = "LONG (Al\u0131\u015f)" if signal.direction == "long" else "SHORT (Sat\u0131\u015f)"
             entry_risk = abs(signal.entry_price - signal.stop_loss)
+
             tp_parts = []
             for i, tp in enumerate(signal.take_profit[:2], 1):
                 tp_r = abs(tp - signal.entry_price) / entry_risk if entry_risk > 0 else 0
-                tp_parts.append(f"TP{i}: {_fmt_price(tp)} ({tp_r:.1f}R)")
+                tp_pct = abs(tp - signal.entry_price) / signal.entry_price * 100
+                tp_parts.append(f"\u2022 Hedef {i}: {_fmt_price(tp)} ({tp_r:.1f}R %{tp_pct:.2f})")
 
             ai_block = ""
             if ai_commentary:
-                ai_block = f"\n\U0001f9e0 <i>{ai_commentary[:300]}</i>"
+                ai_block = f"\n\U0001f916 <b>AI Yorumu:</b>\n<i>{ai_commentary[:300]}</i>"
 
             lines = [
-                f"\U0001f3af <b>{pair_clean} Analizi</b>",
-                f"\U0001f4ca 4H \u2192 1H \u2192 15m",
+                f"\U0001f4ca <b>{pair_clean} Analizi</b>",
                 f"",
+                f"\U0001f4c8 <b>Piyasa Yap\u0131s\u0131:</b>",
+                f"\u2022 BTC: {_btc_label}",
+                f"\u2022 Parite: {_pair_label}",
+                f"",
+                f"\u2501" * 16,
                 f"{dir_emoji} <b>{dir_text}</b> | G\u00fcven: <b>{score}/100</b>",
-                f"  \u2022 Giri\u015f: {_fmt_price(signal.entry_price)} | SL: {_fmt_price(signal.stop_loss)}",
-                f"  \u2022 {' | '.join(tp_parts)}",
+                f"",
+                f"\U0001f4cd <b>\u0130\u015flem Plan\u0131:</b>",
+                f"\u2022 Giri\u015f: {_fmt_price(signal.entry_price)}",
+                f"\u2022 Zarar Durdur: {_fmt_price(signal.stop_loss)}",
+            ]
+            lines.extend(tp_parts)
+            lines.extend([
                 f"{ai_block}" if ai_block else None,
                 f"",
-                f"\U0001f4ca Fiyat: {_fmt_price(current_price)}",
-                f"\U0001f6e1 {sup_block}",
-                f"\U0001f9f1 {res_block}",
-                f"\U0001f4c8 E\u011filim: {trend_label} {trend_arrow} | RSI: {rsi_display}",
-                f"",
                 f"\u26a0\ufe0f <i>Otomatik analiz. \u0130\u015flem karar\u0131 sizin sorumlulu\u011funuzdad\u0131r.</i>",
-            ]
+            ])
         else:
-            # ── SETUP YOK — yine de detaylı analiz göster ──
+            # ── SETUP YOK ──
             trends = [htf_trend_int, mtf_trend_int, ltf_trend_int]
             long_count = sum(1 for t in trends if t == 1)
             short_count = sum(1 for t in trends if t == -1)
@@ -1598,21 +1682,22 @@ class MarketScanner:
 
             ai_block = ""
             if ai_commentary:
-                ai_block = f"\n\U0001f9e0 <i>{ai_commentary[:300]}</i>"
+                ai_block = f"\n\U0001f916 <b>AI Yorumu:</b>\n<i>{ai_commentary[:300]}</i>"
 
             lines = [
-                f"\U0001f3af <b>{pair_clean} Analizi</b>",
-                f"\U0001f4ca 4H \u2192 1H \u2192 15m",
+                f"\U0001f4ca <b>{pair_clean} Analizi</b>",
+                f"",
+                f"\U0001f4c8 <b>Piyasa Yap\u0131s\u0131:</b>",
+                f"\u2022 BTC: {_btc_label}",
+                f"\u2022 Parite: {_pair_label}",
                 f"",
                 f"{rec_emoji} <b>Y\u00f6n: {rec_dir}</b>",
-                f"Fiyat: {_fmt_price(current_price)}",
-                f"G\u00fcven Skoru: <b>{score}/100</b>",
+                f"\U0001f4c8 E\u011filim: {trend_label} {trend_arrow} | RSI: {rsi_display}",
                 f"",
                 f"\U0001f6e1 {sup_block}",
                 f"\U0001f9f1 {res_block}",
-                f"",
-                f"\U0001f4c8 E\u011filim: {trend_label} {trend_arrow} | RSI: {rsi_display} | Momentum: {momentum}",
                 f"{ai_block}" if ai_block else None,
+                f"",
                 f"\u23f3 <b>AI \u00d6nerisi: BEKLE</b> \u2014 Uygun pozisyon bulunamad\u0131.",
                 f"\u26a0\ufe0f <i>Fiyat \u00f6nemli bir seviyeye geldi\u011finde sinyal verilecek.</i>",
             ]
@@ -1620,7 +1705,7 @@ class MarketScanner:
         lines = [l for l in lines if l is not None]
         analysis_text = "\n".join(lines)
 
-        chart_caption = f"\U0001f4ca {pair_clean} 4H\u21921H\u219215m analiz"
+        chart_caption = f"\U0001f4ca {pair_clean} 1h | {_trend_map_tr.get(dominant_trend, 'YATAY')}"
 
         return {
             "analysis_text": analysis_text,

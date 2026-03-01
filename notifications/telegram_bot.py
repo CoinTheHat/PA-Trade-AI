@@ -199,12 +199,12 @@ class TelegramBot:
                 swing_lengths = {"4h": 5, "1h": 3, "15m": 2, "1d": 7, "1w": 10}
                 for tf_name, df_tf in df_dict.items():
                     run_core_analysis(df_tf, swing_lengths.get(tf_name, 5))
-                ltf_df = df_dict.get(ltf, list(df_dict.values())[-1])
+                mtf_df = df_dict.get(mtf, list(df_dict.values())[1] if len(df_dict) > 1 else list(df_dict.values())[-1])
                 sig_config = dict(self.config)
                 sig_config["timeframes"] = {"htf": htf, "mtf": mtf, "ltf": ltf}
                 chart_data = extract_analysis_data(signal.pair, df_dict, sig_config, signal)
                 chart_data["score"] = signal.confidence_score
-                chart_path = generate_chart(signal.pair, ltf_df, chart_data, signal=signal)
+                chart_path = generate_chart(signal.pair, mtf_df, chart_data, signal=signal)
         except Exception as e:
             logger.debug("Signal chart generation failed: %s", e)
 

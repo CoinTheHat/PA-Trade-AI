@@ -1228,7 +1228,8 @@ Asagidaki JSON formatinda yanit ver:
             "risk_assessment": "<low|medium|high|very_high>",
             "key_levels": [],
             "red_flags": [],
-            "trigger_reason": "<1 cumle neden bu giris>"
+            "trigger_reason": "<1 cumle neden bu giris>",
+            "trigger_conditions": ["<kosul 1>", "<kosul 2>"]
         }},
         {{
             "direction": "<long|short>",
@@ -1273,7 +1274,8 @@ Asagidaki JSON formatinda yanit ver:
             "risk_assessment": "<low|medium|high|very_high>",
             "key_levels": [],
             "red_flags": [],
-            "trigger_reason": "<1 cumle neden bu giris>"
+            "trigger_reason": "<1 cumle neden bu giris>",
+            "trigger_conditions": ["<kosul 1>", "<kosul 2>"]
         }}
     ],
     "save_note_for_next_scan": "<INGILIZCE not veya bos string>"
@@ -2027,6 +2029,7 @@ def _validate_single_setup(
             "key_levels": response.get("key_levels", []),
             "red_flags": response.get("red_flags", []),
             "trigger_reason": response.get("trigger_reason", ""),
+            "trigger_conditions": response.get("trigger_conditions", []),
             "strategy_type": best_concept or "ai_analysis",
             "concept_scores": concept_scores,
             "best_concept": best_concept,

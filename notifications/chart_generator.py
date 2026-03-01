@@ -86,13 +86,13 @@ def generate_chart(
     analysis_data: dict,
     signal=None,
     signal_2=None,
-    last_n: int = 60,
+    last_n: int = 200,
 ) -> Optional[str]:
     """Generate a professional candlestick chart with ICT/SMC levels.
 
     Args:
         pair: Trading pair name (e.g. "BTC/USDT")
-        df_ltf: LTF (15m) OHLCV DataFrame with analysis columns
+        df_ltf: OHLCV DataFrame (typically MTF 1H) with analysis columns
         analysis_data: Dict with extracted supports, resistances, fvgs, obs, etc.
         signal: Optional Signal object (adds entry/SL/TP lines)
         last_n: Number of candles to show
@@ -241,9 +241,11 @@ def generate_chart(
             if bottom > 0 and top > 0 and _in_view(bottom, top, price_min, price_max):
                 ax.axhspan(bottom, top, alpha=0.15, color=CLR_FVG, zorder=1)
                 mid = (bottom + top) / 2
+                _fvg_tf = fvg.get("tf", "").upper()
+                _fvg_dir = "Bull" if fvg.get("direction", 0) == 1 else "Bear"
                 ax.text(
                     n_bars + 0.5, mid,
-                    f" FVG",
+                    f" FVG {_fvg_tf} {_fvg_dir}",
                     color=CLR_FVG, fontsize=10, va="center", alpha=0.9, fontweight="bold",
                 )
 
@@ -255,9 +257,11 @@ def generate_chart(
             if bottom > 0 and top > 0 and _in_view(bottom, top, price_min, price_max):
                 ax.axhspan(bottom, top, alpha=0.15, color=CLR_OB, zorder=1)
                 mid = (bottom + top) / 2
+                _ob_tf = ob.get("tf", "").upper()
+                _ob_dir = "Bull" if ob.get("direction", 0) == 1 else "Bear"
                 ax.text(
                     n_bars + 0.5, mid,
-                    " OB",
+                    f" OB {_ob_tf} {_ob_dir}",
                     color=CLR_OB, fontsize=10, va="center", alpha=0.9, fontweight="bold",
                 )
 
@@ -338,7 +342,7 @@ def generate_chart(
             )
             ax.text(
                 n_bars + 0.5, sellside_liq,
-                f" SSL ${sellside_liq:,.{_decimals(sellside_liq)}f}",
+                f" LIQ SSL ${sellside_liq:,.{_decimals(sellside_liq)}f}",
                 color=CLR_SELLSIDE_LIQ, fontsize=10, va="center", fontweight="bold",
             )
             drawn_levels.append(sellside_liq)
@@ -350,7 +354,7 @@ def generate_chart(
             )
             ax.text(
                 n_bars + 0.5, buyside_liq,
-                f" BSL ${buyside_liq:,.{_decimals(buyside_liq)}f}",
+                f" LIQ BSL ${buyside_liq:,.{_decimals(buyside_liq)}f}",
                 color=CLR_BUYSIDE_LIQ, fontsize=10, va="center", fontweight="bold",
             )
             drawn_levels.append(buyside_liq)
@@ -548,14 +552,16 @@ def generate_chart(
                             color=CLR_TP_2, fontsize=9, va="center")
 
         # ── Title bar ────────────────────────────────────────────────
-        strategy_name = analysis_data.get("strategy_name", "")
-        direction_text = analysis_data.get("direction", "")
         score = analysis_data.get("score", 0)
-        timeframe = analysis_data.get("timeframe", "15M")
+        timeframe = analysis_data.get("timeframe", "1H")
 
-        title_left = f"{pair} {timeframe}"
-        if strategy_name and direction_text:
-            title_left += f" | {strategy_name} | {direction_text.upper()}"
+        # Trend label for Algola-style title
+        _trend_map_title = {1: "YUKARI TREND", -1: "ASAGI TREND", 0: "RANGING"}
+        _dom_trend = analysis_data.get("dominant_trend", 0)
+        _trend_text = _trend_map_title.get(_dom_trend, "RANGING")
+
+        pair_clean = pair.replace("/", "")
+        title_left = f"{pair_clean} {timeframe.lower()} | {_trend_text}"
 
         title_right = ""
         if score > 0:
@@ -688,16 +694,25 @@ def extract_analysis_data(
     mtf_df = df_dict.get(mtf, list(df_dict.values())[1] if len(df_dict) > 1 else ltf_df)
     htf_df = df_dict.get(htf, list(df_dict.values())[0])
 
-    current_price = float(ltf_df["close"].iloc[-1])
+    current_price = float(mtf_df["close"].iloc[-1])
 
-    # Range high/low from last 50 LTF candles (ALWAYS available)
-    last_50 = ltf_df.iloc[-50:] if len(ltf_df) >= 50 else ltf_df
+    # Range high/low from last 50 MTF candles (ALWAYS available)
+    last_50 = mtf_df.iloc[-50:] if len(mtf_df) >= 50 else mtf_df
     range_high = float(last_50["high"].max())
     range_low = float(last_50["low"].min())
 
+    # Dominant trend for chart title (HTF priority, fallback MTF)
+    try:
+        _htf_t = int(htf_df["trend"].iloc[-1]) if "trend" in htf_df.columns else 0
+        _mtf_t = int(mtf_df["trend"].iloc[-1]) if "trend" in mtf_df.columns else 0
+        dominant_trend = _htf_t if _htf_t != 0 else _mtf_t
+    except Exception:
+        dominant_trend = 0
+
     data = {
         "pair": pair,
-        "timeframe": ltf.upper(),
+        "timeframe": mtf.upper(),
+        "dominant_trend": dominant_trend,
         "current_price": current_price,
         "range_high": range_high,
         "range_low": range_low,
@@ -712,8 +727,8 @@ def extract_analysis_data(
         "score": 0,
     }
 
-    # ── Collect FVGs ──────────────────────────────────────────────
-    for search_tf, search_df in [(ltf, ltf_df), (mtf, mtf_df)]:
+    # ── Collect FVGs (all TFs — HTF first for chart priority) ─────
+    for search_tf, search_df in [(htf, htf_df), (mtf, mtf_df), (ltf, ltf_df)]:
         try:
             fvgs = fvg_detector.get_active_fvgs(search_df, lookback=100)
             for fvg in fvgs[:3]:
@@ -725,11 +740,10 @@ def extract_analysis_data(
                 })
         except Exception:
             pass
-        if data["fvgs"]:
-            break
+    data["fvgs"] = data["fvgs"][:MAX_LEVELS]
 
-    # ── Collect OBs ───────────────────────────────────────────────
-    for search_tf, search_df in [(ltf, ltf_df), (mtf, mtf_df), (htf, htf_df)]:
+    # ── Collect OBs (all TFs — HTF first for chart priority) ────
+    for search_tf, search_df in [(htf, htf_df), (mtf, mtf_df), (ltf, ltf_df)]:
         try:
             obs = order_block.get_active_obs(search_df, lookback=150)
             for ob in obs[:3]:
@@ -742,8 +756,7 @@ def extract_analysis_data(
                 })
         except Exception:
             pass
-        if data["obs"]:
-            break
+    data["obs"] = data["obs"][:MAX_LEVELS]
 
     # ── Supports & Resistances ────────────────────────────────────
 

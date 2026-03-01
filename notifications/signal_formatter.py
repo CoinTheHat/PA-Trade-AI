@@ -57,6 +57,49 @@ _BONUS_LABELS = {
     "vpoc_confluence_bonus": "VPOC",
 }
 
+# Concept → Trade type mapping (Algola-style "Tip" field)
+CONCEPT_TYPE_MAP = {
+    "sweep_fvg": "D\u00f6n\u00fc\u015f (Reversal)",
+    "sweep_mss_fvg": "D\u00f6n\u00fc\u015f (Reversal)",
+    "fakey_reversal": "D\u00f6n\u00fc\u015f (Reversal)",
+    "pa_fakey": "D\u00f6n\u00fc\u015f (Reversal)",
+    "pa_qml": "D\u00f6n\u00fc\u015f (Reversal)",
+    "unicorn": "D\u00f6n\u00fc\u015f (Reversal)",
+    "unicorn_model": "D\u00f6n\u00fc\u015f (Reversal)",
+    "trend_pullback": "Devam (Continuation)",
+    "fvg_continuation": "Devam (Continuation)",
+    "pa_fvg_continuation": "Devam (Continuation)",
+    "pa_pullback_confirmation": "Devam (Continuation)",
+    "breakout_retest": "K\u0131r\u0131l\u0131m (Breakout)",
+    "pa_breakout_retest": "K\u0131r\u0131l\u0131m (Breakout)",
+    "po3_crypto": "PO3 (AMD)",
+    "po3_forex": "PO3 (AMD)",
+    "ob_fvg_confluence": "OB+FVG",
+    "oi_divergence": "OI Diverjans",
+    "vpoc_fvg_confluence": "VPOC+FVG",
+    "funding_rate_squeeze": "Funding Squeeze",
+}
+
+
+def _grade(conf: int) -> str:
+    """Confidence → letter grade."""
+    if conf >= 80:
+        return "A"
+    if conf >= 65:
+        return "B"
+    if conf >= 50:
+        return "C"
+    return "D"
+
+
+def _trend_label(trend_int: int) -> tuple[str, str]:
+    """Trend int → (Turkish label, emoji)."""
+    return {
+        1: ("Yukar\u0131", "\U0001f4c8"),
+        -1: ("A\u015fa\u011f\u0131", "\U0001f4c9"),
+        0: ("Yatay", "\U0001f4ca"),
+    }.get(trend_int, ("Yatay", "\U0001f4ca"))
+
 
 def _fmt_price(price: float) -> str:
     """Smart price formatting — dynamic decimals for micro-cap coins."""
@@ -85,17 +128,18 @@ def _calc_rr(entry: float, sl: float, tp: float) -> float:
 
 
 def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
-    """Format a trading signal — clean Algola-style Telegram message.
+    """Format a trading signal — Algola-style Telegram message.
 
     Returns:
         (message_text, inline_keyboard)
     """
     pair_clean = signal.pair.replace("/", "")
     dir_emoji = "\U0001f7e2" if signal.direction == "long" else "\U0001f534"
-    dir_text = "LONG (Alış)" if signal.direction == "long" else "SHORT (Satış)"
+    dir_text = "LONG (Al\u0131\u015f)" if signal.direction == "long" else "SHORT (Sat\u0131\u015f)"
 
     conf = signal.confidence_score
-    score_emoji = "\U0001f7e2" if conf >= 85 else "\U0001f7e1" if conf >= 75 else "\U0001f534"
+    grade = _grade(conf)
+    meta = signal.metadata or {}
 
     entry_p = _fmt_price(signal.entry_price)
     sl_p = _fmt_price(signal.stop_loss)
@@ -104,78 +148,61 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
     # SL percentage
     sl_pct = abs(signal.entry_price - signal.stop_loss) / signal.entry_price * 100
 
-    # TP lines
+    # Trade type from concept
+    concept_id = meta.get("best_concept", "")
+    if not concept_id:
+        sn = signal.strategy_name or ""
+        if sn.startswith("AI ("):
+            concept_id = sn[4:-1] if sn.endswith(")") else sn[4:]
+        else:
+            concept_id = sn
+    trade_type = CONCEPT_TYPE_MAP.get(concept_id, "Analiz")
+
+    # TP lines with R multiples and instructions
     tp_lines = []
     for i, tp in enumerate(signal.take_profit[:2], 1):
         tp_pct = abs(tp - signal.entry_price) / signal.entry_price * 100
-        tp_lines.append(f"Hedef {i}: {_fmt_price(tp)} ({tp_pct:.2f}%)")
+        tp_rr = _calc_rr(signal.entry_price, signal.stop_loss, tp)
+        instruction = "%50 kapat" if i == 1 else "kalan trailing stop"
+        tp_lines.append(
+            f"Hedef {i} (TP{i}): {_fmt_price(tp)} ({tp_rr:.1f}R %{tp_pct:.2f}) \u2014 {instruction}"
+        )
 
-    # Strategy / Concept display name
-    strat_name = STRATEGY_DISPLAY.get(signal.strategy_name, signal.strategy_name or "?")
-    # AI concept signals come as "AI (concept_id)" — resolve concept display name
-    if strat_name.startswith("AI ("):
-        concept_id = strat_name[4:-1] if strat_name.endswith(")") else strat_name[4:]
-        concept_label = CONCEPT_DISPLAY.get(concept_id, concept_id)
-        strat_name = f"AI \u2022 {concept_label}"
+    # Regime: BTC trend + Pair trend
+    btc_label, btc_emoji = _trend_label(meta.get("btc_trend", 0))
+    pair_label, pair_emoji = _trend_label(meta.get("pair_trend", 0))
+    bias_alignment = meta.get("bias_alignment", 0)
 
-    # Confidence breakdown — compact, only active bonuses
-    breakdown_parts = []
-    bd = signal.confidence_breakdown or {}
-    base = bd.get("base_score", 0)
-    if base:
-        breakdown_parts.append(f"Baz: {int(base)}")
-    for key, label in _BONUS_LABELS.items():
-        val = bd.get(key, 0)
-        if val and val > 0:
-            breakdown_parts.append(f"{label}: +{int(val)}")
-        elif val and val < 0:
-            breakdown_parts.append(f"{label}: {int(val)}")
-    breakdown_line = " | ".join(breakdown_parts) if breakdown_parts else ""
-
-    # AI commentary
-    ai_line = ""
+    # AI commentary as bullet points
+    ai_block = ""
     if signal.ai_analysis:
         text = signal.ai_analysis.get("analysis", "")
         if text:
-            text = text[:300] + "..." if len(text) > 300 else text
-            ai_line = f"\n\U0001f9e0 <b>AI Yorumu:</b>\n<i>{text}</i>\n"
-
-    # Market state line
-    market_state = signal.metadata.get("market_state", "")
-    market_state_line = ""
-    if market_state:
-        state_emoji = {"YUKARI": "\U0001f7e2", "ASAGI": "\U0001f534", "YATAY": "\U0001f7e1"}.get(market_state, "\u26aa")
-        market_state_line = f"{state_emoji} Piyasa: <b>{market_state}</b>"
-
-    # RSI line
-    rsi_val = signal.metadata.get("rsi")
-    rsi_line = ""
-    if rsi_val is not None:
-        rsi_label = "Aşırı Alım" if rsi_val >= 70 else "Aşırı Satım" if rsi_val <= 30 else "Nötr"
-        rsi_line = f"\U0001f4c8 RSI: <b>{rsi_val:.1f}</b> ({rsi_label})"
-
-    # Indicators block (market state + RSI on same section)
-    indicators_block = ""
-    indicator_parts = [p for p in [market_state_line, rsi_line] if p]
-    if indicator_parts:
-        indicators_block = " | ".join(indicator_parts) + "\n"
+            sentences = [s.strip() for s in text.replace(". ", ".\n").split("\n") if s.strip()]
+            labels = ["Genel y\u00f6n", "Sebep", "Plan", "Dikkat"]
+            bullets = []
+            for idx, sent in enumerate(sentences[:4]):
+                lbl = labels[idx] if idx < len(labels) else ""
+                bullets.append(f"\u2022 {lbl}: {sent}" if lbl else f"\u2022 {sent}")
+            ai_block = "\n\U0001f680 <b>AI Yorumu:</b>\n" + "\n".join(bullets) + "\n"
 
     # Build message — Algola style
     message = (
+        f"\U0001f514 <b>Yeni Sinyal Tespit Edildi!</b>\n"
+        f"\n"
         f"{dir_emoji} <b>{pair_clean} {dir_text}</b>\n"
-        f"\u23f0 {signal.timeframe.upper()} grafik\n"
-        f"{score_emoji} Güven: <b>{conf}/100</b> | R:R: <b>{rr:.2f}</b>\n"
+        f"\U0001f4ca Derece: <b>{grade}</b> | R:R: <b>{rr:.2f}R</b>\n"
+        f"\U0001f4cb Tip: <b>{trade_type}</b>\n"
         f"\n"
-        f"\U0001f3af {'Konsept' if signal.metadata.get('ai_first') else 'Strateji'}: <b>{strat_name}</b>\n"
-        + (f"\U0001f4ca {breakdown_line}\n" if breakdown_line else "")
-        + (indicators_block if indicators_block else "")
-        + f"\n"
-        f"Giriş: {entry_p}\n"
-        f"Stop: {sl_p} ({sl_pct:.2f}%)\n"
+        f"Giri\u015f: {entry_p}\n"
+        f"Zarar durdur: {sl_p} ({sl_pct:.2f}%)\n"
         + "\n".join(tp_lines) + "\n"
-        f"{ai_line}"
         f"\n"
-        f"\u26a0\ufe0f <i>İşlem kararlarınızı kendi sorumluluğunuzda verin.</i>"
+        f"Rejim: BTC {btc_label} {btc_emoji} | Pair {pair_label} {pair_emoji}\n"
+        f"Bias Uyumu: <b>{bias_alignment}/4</b>\n"
+        f"{ai_block}"
+        f"\n"
+        f"\u26a0\ufe0f <i>\u0130\u015flem kararlar\u0131n\u0131z\u0131 kendi sorumlulu\u011funuzda verin.</i>"
     )
 
     # Inline keyboard
@@ -183,12 +210,12 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
         [
             [
                 InlineKeyboardButton(
-                    "\u2705 Pozisyon Aç", callback_data=f"approve_{signal.pair}_{signal.direction}"
+                    "\u2705 Pozisyon A\u00e7", callback_data=f"approve_{signal.pair}_{signal.direction}"
                 ),
             ],
             [
                 InlineKeyboardButton(
-                    "\U0001f50d Detaylı Analiz", callback_data=f"detail_{signal.pair}_{signal.direction}_{signal.timeframe}"
+                    "\U0001f50d Detayl\u0131 Analiz", callback_data=f"detail_{signal.pair}_{signal.direction}_{signal.timeframe}"
                 ),
             ],
         ]
