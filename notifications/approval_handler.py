@@ -28,7 +28,10 @@ class PendingSignal:
 
     @property
     def key(self) -> str:
-        return f"{self.signal.pair}_{self.signal.direction}"
+        setup_idx = ""
+        if self.signal.metadata and self.signal.metadata.get("setup_index"):
+            setup_idx = f"_s{self.signal.metadata['setup_index']}"
+        return f"{self.signal.pair}_{self.signal.direction}{setup_idx}"
 
     def is_expired(self, timeout_minutes: int = 30) -> bool:
         elapsed = (datetime.now(timezone.utc) - self.created_at).total_seconds()
@@ -101,11 +104,7 @@ class ApprovalHandler:
         return ps
 
     def handle_approve(self, pair: str, direction: str) -> Optional[PendingSignal]:
-        """Handle ONAYLA button press. Moves to leverage selection.
-
-        Returns:
-            PendingSignal if found, None if expired/not found.
-        """
+        """Handle ONAYLA button press. Moves to leverage selection."""
         key = f"{pair}_{direction}"
         ps = self.get_pending(key)
         if ps:
@@ -113,13 +112,25 @@ class ApprovalHandler:
             logger.info("Signal approved (step 1): %s", key)
         return ps
 
-    def handle_reject(self, pair: str, direction: str) -> Optional[PendingSignal]:
-        """Handle REDDET button press. Cancels the signal.
+    def handle_approve_by_key(self, key: str) -> Optional[PendingSignal]:
+        """Handle approval by exact key (supports setup-indexed keys like pair_dir_s1)."""
+        ps = self.get_pending(key)
+        if ps:
+            ps.state = "leverage"
+            logger.info("Signal approved (step 1): %s", key)
+        return ps
 
-        Returns:
-            PendingSignal if found.
-        """
+    def handle_reject(self, pair: str, direction: str) -> Optional[PendingSignal]:
+        """Handle REDDET button press. Cancels the signal."""
         key = f"{pair}_{direction}"
+        ps = self._pending.pop(key, None)
+        if ps:
+            ps.state = "rejected"
+            logger.info("Signal rejected: %s", key)
+        return ps
+
+    def handle_reject_by_key(self, key: str) -> Optional[PendingSignal]:
+        """Handle rejection by exact key (supports setup-indexed keys)."""
         ps = self._pending.pop(key, None)
         if ps:
             ps.state = "rejected"

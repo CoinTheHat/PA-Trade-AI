@@ -535,37 +535,54 @@ class TelegramBot:
         ])
         return InlineKeyboardMarkup(rows)
 
+    def _build_dual_setup_keyboard(
+        self, pair: str, setups: list,
+    ) -> InlineKeyboardMarkup:
+        """Build keyboard for dual-setup analysis results."""
+        rows = []
+        for i, s in enumerate(setups[:2], 1):
+            sig = s.get("signal")
+            if sig:
+                concept = s.get("concept_name", f"s{i}")
+                conf = s.get("confidence", 0)
+                rows.append([
+                    InlineKeyboardButton(
+                        f"\u2705 Setup {i}: {concept} ({conf}/100)",
+                        callback_data=f"approve_{sig.pair}_{sig.direction}_s{i}",
+                    ),
+                    InlineKeyboardButton(
+                        f"\u274c",
+                        callback_data=f"reject_{sig.pair}_{sig.direction}_s{i}",
+                    ),
+                ])
+        rows.append([
+            InlineKeyboardButton(
+                "\U0001f504 YENILE",
+                callback_data=f"azr_{pair}",
+            ),
+        ])
+        return InlineKeyboardMarkup(rows)
+
     # --- Text handler: coin name → analyze ---
 
     async def _handle_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle plain text messages — treat as coin name and trigger analyze."""
         text = update.message.text.strip().upper()
 
-        # Ignore empty or very long messages
         if not text or len(text) > 20:
             return
 
-        # Strip common suffixes user might type
         pair = text.replace("USDT", "").replace("/", "").replace("-", "")
         if not pair.isalpha():
             return
 
-        # Build pair format
         pair = pair + "/USDT"
-
-        # Show TF selection keyboard (same as /analyze BTC)
-        keyboard = self._build_tf_keyboard(pair)
-        await update.message.reply_text(
-            f"\U0001f50d <b>{pair}</b> için zaman dilimi seçin:",
-            parse_mode="HTML",
-            reply_markup=keyboard,
-        )
+        await self._run_analyze(update.message, pair)
 
     # --- Analyze Flow: Command + Callbacks ---
 
     async def _cmd_analyze(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not context.args:
-            # No pair specified — show pair selection keyboard
             keyboard = self._build_pair_selection_keyboard("az_")
             await update.message.reply_text(
                 "\U0001f50d <b>Analiz edilecek pariyi seçin:</b>",
@@ -578,67 +595,52 @@ class TelegramBot:
         if "/" not in pair:
             pair = pair + "/USDT"
 
-        # Pair given directly → show TF selection
-        keyboard = self._build_tf_keyboard(pair)
-        await update.message.reply_text(
-            f"\U0001f50d <b>{pair}</b> için zaman dilimi seçin:",
-            parse_mode="HTML",
-            reply_markup=keyboard,
-        )
+        await self._run_analyze(update.message, pair)
 
-    async def _run_analyze(self, message, pair: str, tf: str, style: str) -> None:
-        """Run analysis for a pair with specific TF and trade style, send chart + results."""
-        from scanner.market_scanner import TF_DISPLAY_NAMES
-        tf_display = TF_DISPLAY_NAMES.get(tf, tf.upper())
-        style_icon = "\u26a1" if style == "scalp" else "\U0001f4ca"
-        style_label = "Scalp" if style == "scalp" else "Günlük"
-
+    async def _run_analyze(self, message, pair: str) -> None:
+        """Run dual-setup analysis for a pair. BTC 4H → Token 4H → 1H → 15m."""
         await message.reply_text(
             f"\U0001f50d <b>{pair}</b> analiz ediliyor...\n"
-            f"{style_icon} {style_label} | {tf_display}",
+            f"\U0001f4ca 4H \u2192 1H \u2192 15m tarama",
             parse_mode="HTML",
         )
 
         if not self.scanner:
-            await message.reply_text("\u26a0\ufe0f Scanner aktif değil.")
+            await message.reply_text("\u26a0\ufe0f Scanner aktif de\u011fil.")
             return
 
         try:
-            result = await self.scanner.analyze_pair(pair, timeframe=tf, trade_style=style)
+            result = await self.scanner.analyze_pair(pair)
             analysis_text = result.get("analysis_text", "")
-            signal = result.get("signal")
+            setups = result.get("setups", [])
             has_setup = result.get("has_setup", False)
             chart_path = result.get("chart_path")
             chart_caption = result.get("chart_caption", "")
 
-            # Send chart photo first
+            # Send chart
             if chart_path:
                 import os
                 if os.path.exists(chart_path):
-                    fsize = os.path.getsize(chart_path)
-                    logger.info("Sending chart: %s (%d bytes)", chart_path, fsize)
                     try:
                         with open(chart_path, "rb") as photo:
                             await message.reply_photo(photo=photo, caption=chart_caption, parse_mode="HTML")
                     except Exception as e:
                         logger.error("Failed to send chart photo: %s", e, exc_info=True)
-                else:
-                    logger.error("Chart file not found: %s", chart_path)
-            else:
-                logger.warning("No chart_path returned for %s", pair)
 
-            keyboard = self._build_refresh_keyboard(
-                pair, tf, style, signal if has_setup else None,
-            )
+            # Build keyboard
+            keyboard = self._build_dual_setup_keyboard(pair, setups)
 
             msg = await message.reply_text(
                 analysis_text, parse_mode="HTML", reply_markup=keyboard,
             )
 
-            if has_setup and signal:
-                await self.approval_handler.add_signal(
-                    signal, message_id=msg.message_id, chat_id=self.chat_id,
-                )
+            # Register setups for approval
+            for s in setups:
+                sig = s.get("signal")
+                if sig:
+                    await self.approval_handler.add_signal(
+                        sig, message_id=msg.message_id, chat_id=self.chat_id,
+                    )
 
         except Exception as e:
             logger.error("Analyze command failed for %s: %s", pair, e)
@@ -692,10 +694,6 @@ class TelegramBot:
                 await self._cb_execute(query, data)
             elif data.startswith("cancel_"):
                 await self._cb_cancel(query, data)
-            elif data.startswith("azst_"):
-                await self._cb_analyze_style(query, data)
-            elif data.startswith("aztf_"):
-                await self._cb_analyze_tf(query, data)
             elif data.startswith("azr_"):
                 await self._cb_analyze_refresh(query, data)
             elif data.startswith("az_"):
@@ -712,30 +710,45 @@ class TelegramBot:
 
     async def _cb_approve(self, query, data: str) -> None:
         """Handle signal approval → show leverage keyboard."""
-        parts = data.split("_", 2)
+        # Format: approve_{pair}_{direction} or approve_{pair}_{direction}_s{N}
+        parts = data.split("_")
+        # parts[0] = "approve", parts[1] = pair, parts[2] = direction, parts[3]? = "sN"
         pair = parts[1]
         direction = parts[2]
+        setup_suffix = parts[3] if len(parts) > 3 else ""
 
-        ps = self.approval_handler.handle_approve(pair, direction)
+        key = f"{pair}_{direction}"
+        if setup_suffix:
+            key = f"{pair}_{direction}_{setup_suffix}"
+
+        ps = self.approval_handler.handle_approve_by_key(key)
         if not ps:
-            await query.edit_message_text("\u23f3 Sinyal süresi dolmuş.")
+            # Fallback: try without suffix (backward compat)
+            ps = self.approval_handler.handle_approve(pair, direction)
+        if not ps:
+            await query.edit_message_text("\u23f3 Sinyal s\u00fcresi dolmu\u015f.")
             return
 
         keyboard = format_leverage_keyboard(pair, direction)
         await query.edit_message_text(
             f"\u2705 <b>{pair} {direction.upper()}</b> onaylandi!\n\n"
-            f"Leverage seçin:",
+            f"Leverage se\u00e7in:",
             parse_mode="HTML",
             reply_markup=keyboard,
         )
 
     async def _cb_reject(self, query, data: str) -> None:
         """Handle signal rejection."""
-        parts = data.split("_", 2)
+        parts = data.split("_")
         pair = parts[1]
         direction = parts[2]
+        setup_suffix = parts[3] if len(parts) > 3 else ""
 
-        self.approval_handler.handle_reject(pair, direction)
+        key = f"{pair}_{direction}"
+        if setup_suffix:
+            key = f"{pair}_{direction}_{setup_suffix}"
+
+        self.approval_handler.handle_reject_by_key(key)
         await query.edit_message_text(
             f"\u274c <b>{pair} {direction.upper()}</b> reddedildi.",
             parse_mode="HTML",
@@ -864,69 +877,21 @@ class TelegramBot:
         )
 
     async def _cb_analyze_pair(self, query, data: str) -> None:
-        """Handle pair selection from analyze keyboard → show TF keyboard."""
-        # data format: az_{pair}
+        """Handle pair selection from analyze keyboard → run analysis directly."""
         pair = data[3:]  # strip "az_"
-
-        keyboard = self._build_tf_keyboard(pair)
-        await query.edit_message_text(
-            f"\U0001f50d <b>{pair}</b> için zaman dilimi seçin:",
-            parse_mode="HTML",
-            reply_markup=keyboard,
-        )
-
-    async def _cb_analyze_tf(self, query, data: str) -> None:
-        """Handle TF selection → show style keyboard."""
-        # data format: aztf_{pair}_{tf}
-        parts = data.split("_", 2)
-        # parts = ["aztf", "{pair}", "{tf}"]
-        rest = data[5:]  # strip "aztf_"
-        last_underscore = rest.rfind("_")
-        pair = rest[:last_underscore]
-        tf = rest[last_underscore + 1:]
-
-        from scanner.market_scanner import TF_DISPLAY_NAMES
-        tf_display = TF_DISPLAY_NAMES.get(tf, tf.upper())
-
-        keyboard = self._build_style_keyboard(pair, tf)
-        await query.edit_message_text(
-            f"\U0001f50d <b>{pair}</b> | {tf_display}\n\n"
-            f"İşlem tipi seçin:",
-            parse_mode="HTML",
-            reply_markup=keyboard,
-        )
-
-    async def _cb_analyze_style(self, query, data: str) -> None:
-        """Handle style selection → run analysis."""
-        # data format: azst_{pair}_{tf}_{style}
-        rest = data[5:]  # strip "azst_"
-        # Parse from end: last part is style, second-to-last is tf
-        last_underscore = rest.rfind("_")
-        style = rest[last_underscore + 1:]
-        before_style = rest[:last_underscore]
-        second_last = before_style.rfind("_")
-        tf = before_style[second_last + 1:]
-        pair = before_style[:second_last]
-
-        await self._run_analyze(query.message, pair, tf, style)
+        await self._run_analyze(query.message, pair)
 
     async def _cb_analyze_refresh(self, query, data: str) -> None:
-        """Handle YENILE button → re-run analysis with same TF and style."""
-        # data format: azr_{pair}_{tf}_{style}
-        rest = data[4:]  # strip "azr_"
-        last_underscore = rest.rfind("_")
-        style = rest[last_underscore + 1:]
-        before_style = rest[:last_underscore]
-        second_last = before_style.rfind("_")
-        tf = before_style[second_last + 1:]
-        pair = before_style[:second_last]
+        """Handle YENILE button → re-run analysis."""
+        # data format: azr_{pair}
+        pair = data[4:]  # strip "azr_"
 
         await query.edit_message_text(
             f"\U0001f504 <b>{pair}</b> yeniden analiz ediliyor...",
             parse_mode="HTML",
         )
 
-        await self._run_analyze(query.message, pair, tf, style)
+        await self._run_analyze(query.message, pair)
 
     async def _cb_close_position(self, query, data: str) -> None:
         """Handle position close confirmation."""

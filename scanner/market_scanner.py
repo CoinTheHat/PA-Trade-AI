@@ -886,47 +886,23 @@ class MarketScanner:
 
         return None
 
-    async def analyze_pair(
-        self,
-        pair: str,
-        timeframe: str | None = None,
-        trade_style: str | None = None,
-    ) -> dict:
-        """Analyze a pair — professional Algola-style output with chart.
+    async def analyze_pair(self, pair: str) -> dict:
+        """Analyze a pair — dual-setup Algola-style output with chart.
 
-        Always returns detailed analysis regardless of whether a setup exists.
-        Used by /analyze Telegram command.
-
-        Args:
-            pair: Trading pair (e.g. "BTC/USDT")
-            timeframe: Optional selected TF (e.g. "15m", "1h", "4h").
-                       Determines HTF/MTF/LTF hierarchy via TF_HIERARCHIES.
-            trade_style: Optional "scalp" or "daily". Affects message display.
+        Always scans BTC 4H first, then token 4H → 1H → 15m.
+        Returns up to 2 different setups with confidence scores.
 
         Returns:
-            dict with keys: analysis_text, signal, has_setup, chart_path, df_dict
+            dict with keys: analysis_text, setups, has_setup, chart_path, df_dict
         """
-        empty = {"analysis_text": "", "signal": None, "has_setup": False, "chart_path": None, "df_dict": None}
+        empty = {"analysis_text": "", "setups": [], "has_setup": False, "chart_path": None, "df_dict": None}
 
         if not self.exchange:
             empty["analysis_text"] = "\u274c Exchange bagli degil."
             return empty
 
-        # Determine TF hierarchy based on user selection or config
-        if timeframe and timeframe in TF_HIERARCHIES:
-            hierarchy = TF_HIERARCHIES[timeframe]
-            htf = hierarchy["htf"]
-            mtf = hierarchy["mtf"]
-            ltf = hierarchy["ltf"]
-        else:
-            tf_config = self.config.get("timeframes", {})
-            htf = tf_config.get("htf", "4h")
-            mtf = tf_config.get("mtf", "1h")
-            ltf = tf_config.get("ltf", "15m")
-
-        # Trade style info
-        style_config = TRADE_STYLE_CONFIG.get(trade_style or "daily", TRADE_STYLE_CONFIG["daily"])
-        style_label = style_config["label"]
+        # Fixed hierarchy: always 4H → 1H → 15m
+        htf, mtf, ltf = "4h", "1h", "15m"
 
         # 1. Fetch multi-TF data (smart limits per TF)
         try:
@@ -1169,6 +1145,7 @@ class MarketScanner:
         score = 0
         ai_commentary = ""
         ai_score_display = ""
+        setups = []  # dual-setup list for /analyze
 
         try:
             ai_cfg = self.config.get("ai", {})
@@ -1203,70 +1180,83 @@ class MarketScanner:
                     btc_df=btc_df_analyze,
                 )
 
-                ai_result = await generate_ai_analysis(llm, pair, market_data, mode="analyze")
+                ai_results = await generate_ai_analysis(llm, pair, market_data, mode="analyze_dual")
 
-                if ai_result:
+                if ai_results and isinstance(ai_results, list):
                     from core.signal_engine import Signal, _compute_limit_entry
                     from datetime import datetime, timezone
 
-                    signal = Signal(
-                        pair=pair,
-                        direction=ai_result["direction"],
-                        entry_price=ai_result["entry_price"],
-                        stop_loss=ai_result["stop_loss"],
-                        take_profit=ai_result["take_profit"],
-                        risk_reward=ai_result["risk_reward"],
-                        confidence_score=ai_result["confidence"],
-                        confidence_breakdown={"ai_first": True},
-                        strategy_name=f"AI ({ai_result['strategy_type']})",
-                        trigger_reason=ai_result["trigger_reason"],
-                        timeframe=ltf,
-                        timestamp=datetime.now(timezone.utc),
-                        limit_entry_price=ai_result.get("limit_entry_price"),
-                        limit_stop_loss=ai_result.get("limit_stop_loss"),
-                        limit_take_profit=ai_result.get("limit_take_profit"),
-                        limit_reason=ai_result.get("limit_reason"),
-                        metadata={
-                            "ai_first": True,
-                            "risk_assessment": ai_result["risk_assessment"],
-                        },
-                        ai_analysis={
-                            "analysis": ai_result["analysis"],
-                            "risk_assessment": ai_result["risk_assessment"],
-                            "key_levels": ai_result["key_levels"],
-                            "red_flags": ai_result["red_flags"],
-                            "recommendation": ai_result["trigger_reason"],
-                        },
-                    )
+                    for idx, ai_result in enumerate(ai_results[:2]):
+                        if not ai_result or ai_result.get("entry_price", 0) <= 0:
+                            continue
 
-                    # Compute limit entry alternative
-                    try:
-                        _compute_limit_entry(signal, df_dict)
-                    except Exception:
-                        pass
+                        sig = Signal(
+                            pair=pair,
+                            direction=ai_result["direction"],
+                            entry_price=ai_result["entry_price"],
+                            stop_loss=ai_result["stop_loss"],
+                            take_profit=ai_result["take_profit"],
+                            risk_reward=ai_result["risk_reward"],
+                            confidence_score=ai_result["confidence"],
+                            confidence_breakdown={"ai_first": True, "setup_index": idx + 1},
+                            strategy_name=f"AI ({ai_result['strategy_type']})",
+                            trigger_reason=ai_result["trigger_reason"],
+                            timeframe=ltf,
+                            timestamp=datetime.now(timezone.utc),
+                            limit_entry_price=ai_result.get("limit_entry_price"),
+                            limit_stop_loss=ai_result.get("limit_stop_loss"),
+                            limit_take_profit=ai_result.get("limit_take_profit"),
+                            limit_reason=ai_result.get("limit_reason"),
+                            metadata={
+                                "ai_first": True,
+                                "setup_index": idx + 1,
+                                "risk_assessment": ai_result["risk_assessment"],
+                            },
+                            ai_analysis={
+                                "analysis": ai_result["analysis"],
+                                "risk_assessment": ai_result["risk_assessment"],
+                                "key_levels": ai_result["key_levels"],
+                                "red_flags": ai_result["red_flags"],
+                                "recommendation": ai_result["trigger_reason"],
+                            },
+                        )
 
-                    # Analyze fallback: if no structural level found, suggest
-                    # a limit entry at midpoint between entry and SL
-                    if not signal.limit_entry_price:
-                        risk = abs(signal.entry_price - signal.stop_loss)
-                        if signal.direction == "short":
-                            fallback = round(signal.entry_price + risk * 0.5, 8)
-                        else:
-                            fallback = round(signal.entry_price - risk * 0.5, 8)
-                        signal.limit_entry_price = fallback
-                        signal.limit_stop_loss = signal.stop_loss
-                        signal.limit_take_profit = signal.take_profit[:]
-                        signal.limit_reason = "Giriş-SL ortası (yapısal seviye bulunamadı)"
+                        # Compute limit entry alternative
+                        try:
+                            _compute_limit_entry(sig, df_dict)
+                        except Exception:
+                            pass
 
-                    has_setup = True
-                    score = ai_result["confidence"]
-                    ai_commentary = ai_result["analysis"]
+                        if not sig.limit_entry_price:
+                            _risk = abs(sig.entry_price - sig.stop_loss)
+                            if sig.direction == "short":
+                                _fb = round(sig.entry_price + _risk * 0.5, 8)
+                            else:
+                                _fb = round(sig.entry_price - _risk * 0.5, 8)
+                            sig.limit_entry_price = _fb
+                            sig.limit_stop_loss = sig.stop_loss
+                            sig.limit_take_profit = sig.take_profit[:]
+                            sig.limit_reason = "Giriş-SL ortası (yapısal seviye bulunamadı)"
 
-                    # Red flags
-                    red_flags = ai_result.get("red_flags", [])
-                    if red_flags:
-                        flags_text = ", ".join(str(f) for f in red_flags[:3])
-                        ai_score_display = f"\n  \u26a0\ufe0f {flags_text}"
+                        setups.append({
+                            "signal": sig,
+                            "confidence": ai_result["confidence"],
+                            "concept_name": ai_result.get("best_concept", ""),
+                            "concept_score": ai_result.get("best_concept_score", 0),
+                            "analysis": ai_result.get("analysis", ""),
+                            "risk_assessment": ai_result.get("risk_assessment", ""),
+                            "red_flags": ai_result.get("red_flags", []),
+                        })
+
+                    if setups:
+                        has_setup = True
+                        signal = setups[0]["signal"]
+                        score = setups[0]["confidence"]
+                        ai_commentary = setups[0]["analysis"]
+                        red_flags = setups[0].get("red_flags", [])
+                        if red_flags:
+                            flags_text = ", ".join(str(f) for f in red_flags[:3])
+                            ai_score_display = f"\n  \u26a0\ufe0f {flags_text}"
         except Exception as e:
             logger.error("AI-first analysis failed for %s: %s", pair, e)
 
@@ -1427,20 +1417,13 @@ class MarketScanner:
         from notifications.chart_generator import extract_analysis_data, generate_chart
         chart_analysis = extract_analysis_data(pair, df_dict, analyze_config, signal)
         chart_analysis["score"] = score
-        chart_path = generate_chart(pair, ltf_df, chart_analysis, signal=signal)
+        signal_2 = setups[1]["signal"] if len(setups) > 1 else None
+        chart_path = generate_chart(pair, ltf_df, chart_analysis, signal=signal, signal_2=signal_2)
 
         # 10. Build message — Algola-style professional format
         pair_clean = pair.replace("/", "")
         tf_display = TF_DISPLAY_NAMES.get(ltf, ltf.upper())
-        style_icon = "\u26a1" if trade_style == "scalp" else "\U0001f4ca"
-        if trade_style and kz_text:
-            style_line = f"{style_icon} {style_label} Modu | {kz_text}"
-        elif trade_style:
-            style_line = f"{style_icon} {style_label} Modu"
-        elif kz_text:
-            style_line = kz_text
-        else:
-            style_line = ""
+        style_line = kz_text if kz_text else ""
 
         # Format supports/resistances with scores
         def _fmt_sr(levels):
@@ -1510,123 +1493,93 @@ class MarketScanner:
                 _breakdown_parts.append(f"{_bl}:{'+' if _bv_int > 0 else ''}{_bv_int}")
         breakdown_line = " | ".join(_breakdown_parts) if _breakdown_parts else ""
 
-        if has_setup:
-            # ── SETUP VAR — Algola tarzı profesyonel format ──
-            dir_emoji = "\U0001f7e2" if signal.direction == "long" else "\U0001f534"
-            dir_text = "LONG (Alış)" if signal.direction == "long" else "SHORT (Satış)"
-
-            # Confidence warning
-            conf_label = "" if score >= 80 else "\u26a0\ufe0f \u26a0\ufe0f DİKKATLİ OLUN"
-
-            # Risk for R value calculation
-            entry_risk = abs(signal.entry_price - signal.stop_loss)
-
-            # Main (market) entry TPs with R values
-            market_rr = _rr(signal.entry_price, signal.stop_loss, signal.take_profit[0]) if signal.take_profit else 0
-            market_tp_lines = []
-            for i, tp in enumerate(signal.take_profit[:2], 1):
-                tp_r = abs(tp - signal.entry_price) / entry_risk if entry_risk > 0 else 0
-                market_tp_lines.append(f"  \u2022 Hedef {i}: {_fmt_price(tp)} ({tp_r:.2f}R)")
-            market_tp_text = "\n".join(market_tp_lines)
-
-            # Limit entry section
-            limit_block = ""
-            market_emoji = "\u2705" if score >= 80 else "\u26a0\ufe0f"
-            if signal.limit_entry_price and signal.limit_entry_price != signal.entry_price:
-                l_sl = signal.limit_stop_loss or signal.stop_loss
-                l_tps = signal.limit_take_profit or signal.take_profit
-                limit_rr = _rr(signal.limit_entry_price, l_sl, l_tps[0]) if l_tps else 0
-                limit_risk = abs(signal.limit_entry_price - l_sl)
-
-                if limit_rr > market_rr:
-                    market_emoji = "\u26a0\ufe0f"
-                    limit_emoji = "\u2705"
-                else:
-                    market_emoji = "\u2705"
-                    limit_emoji = "\u26a0\ufe0f"
-
-                limit_tp_lines = []
-                for i, tp in enumerate(l_tps[:2], 1):
-                    tp_r = abs(tp - signal.limit_entry_price) / limit_risk if limit_risk > 0 else 0
-                    limit_tp_lines.append(f"  \u2022 Hedef {i}: {_fmt_price(tp)} ({tp_r:.2f}R)")
-                limit_tp_text = "\n".join(limit_tp_lines)
-
-                reason_line = ""
-                if signal.limit_reason:
-                    reason_line = f"\U0001f4cd <i>Bu seviye neden önemli: {signal.limit_reason}</i>\n"
-
-                limit_block = (
-                    f"\n\U0001f3af <b>Daha iyi fiyat beklemek istersen (Limit Emri):</b> {limit_emoji}\n"
-                    f"  \u2022 Limit Giriş: {_fmt_price(signal.limit_entry_price)}\n"
-                    f"  \u2022 Zarar Durdur: {_fmt_price(l_sl)}\n"
-                    f"{limit_tp_text}\n"
-                    f"{reason_line}"
-                )
-
-            # AI commentary + recommendation
-            ai_block = ""
-            if ai_commentary:
-                text = ai_commentary[:500]
-                if len(ai_commentary) > 500:
-                    text += "..."
-                ai_block = f"\n\U0001f9e0 <b>AI Yorumu:</b>\n<i>{text}</i>\n"
-
-            # AI position recommendation
-            ai_rec_block = ""
-            if signal and signal.ai_analysis:
-                _td = signal.ai_analysis.get("trade_decision", "")
-                _eq = signal.ai_analysis.get("entry_quality", "")
-                _ra = signal.ai_analysis.get("risk_assessment", "")
-                _rec = signal.ai_analysis.get("recommendation", "")
-                if _td == "enter":
-                    ai_rec_block = f"\n\u2705 <b>AI Önerisi: POZİSYON AÇ</b>"
-                elif _td == "wait":
-                    ai_rec_block = f"\n\u23f3 <b>AI Önerisi: BEKLE</b>"
-                elif _td == "skip":
-                    ai_rec_block = f"\n\u274c <b>AI Önerisi: GİRME</b>"
-                if _eq:
-                    _eq_map = {"excellent": "Mükemmel", "good": "İyi", "fair": "Orta", "poor": "Zayıf"}
-                    ai_rec_block += f" | Giriş: {_eq_map.get(_eq, _eq)}"
-                if _ra:
-                    _ra_map = {"low": "Düşük", "medium": "Orta", "high": "Yüksek", "very_high": "Çok Yüksek"}
-                    ai_rec_block += f" | Risk: {_ra_map.get(_ra, _ra)}"
-                if _rec:
-                    _rec_text = _rec[:200] + "..." if len(_rec) > 200 else _rec
-                    ai_rec_block += f"\n\U0001f4ac <i>{_rec_text}</i>"
+        if has_setup and setups:
+            # ── DUAL SETUP FORMAT ──
+            _ra_map = {"low": "Düşük", "medium": "Orta", "high": "Yüksek", "very_high": "Çok Yüksek"}
 
             lines = [
                 f"\U0001f3af <b>{pair_clean} Analizi</b>",
+                f"\U0001f4ca 4H \u2192 1H \u2192 15m",
                 f"",
-                f"{dir_emoji} <b>Yön: {dir_text}</b>",
-                f"\u23f1 {tf_display} grafik",
-                conf_label,
-                f"Güven Skoru: <b>{score}/100</b>{ai_score_display}",
-                f"\U0001f4ca {breakdown_line}" if breakdown_line else None,
+            ]
+
+            for s_idx, s in enumerate(setups[:2], 1):
+                _sig = s["signal"]
+                _conf = s["confidence"]
+                _concept = s.get("concept_name", f"setup_{s_idx}")
+                _analysis = s.get("analysis", "")[:200]
+                _risk = s.get("risk_assessment", "")
+                _flags = s.get("red_flags", [])
+                _dir_emoji = "\U0001f7e2" if _sig.direction == "long" else "\U0001f534"
+                _dir_text = "LONG" if _sig.direction == "long" else "SHORT"
+                _entry_risk = abs(_sig.entry_price - _sig.stop_loss)
+
+                # TP lines
+                _tp_parts = []
+                for i, tp in enumerate(_sig.take_profit[:2], 1):
+                    _tp_r = abs(tp - _sig.entry_price) / _entry_risk if _entry_risk > 0 else 0
+                    _tp_parts.append(f"TP{i}: {_fmt_price(tp)} ({_tp_r:.1f}R)")
+                _tp_text = " | ".join(_tp_parts)
+
+                # Flags
+                _flag_text = ""
+                if _flags:
+                    _flag_text = f"\n  \u26a0\ufe0f {', '.join(str(f) for f in _flags[:2])}"
+
+                lines.extend([
+                    f"\u2550\u2550 <b>SETUP {s_idx}: {_concept}</b> \u2550\u2550",
+                    f"{_dir_emoji} <b>{_dir_text}</b> | G\u00fcven: <b>{_conf}/100</b>",
+                    f"  \u2022 Giri\u015f: {_fmt_price(_sig.entry_price)} | SL: {_fmt_price(_sig.stop_loss)}",
+                    f"  \u2022 {_tp_text}",
+                    f"  \u2022 Risk: {_ra_map.get(_risk, _risk)}{_flag_text}",
+                    f"\U0001f9e0 <i>{_analysis}</i>" if _analysis else None,
+                    f"",
+                ])
+
+            if len(setups) < 2:
+                lines.append(f"\u2139\ufe0f <i>İkinci alternatif setup bulunamad\u0131.</i>")
+                lines.append("")
+
+            lines.extend([
+                f"\U0001f4ca <b>\u00d6nemli seviyeler:</b>",
+                f"  \u2022 Fiyat: {_fmt_price(current_price)}",
+                f"\U0001f6e1 {sup_block}",
+                f"\U0001f9f1 {res_block}",
                 f"",
-                f"\U0001f4cd <b>Şimdi girmek istersen (Güncel Fiyata Limit Emir):</b> {market_emoji}",
-                f"  \u2022 Giriş Fiyatı: {_fmt_price(signal.entry_price)}",
-                f"  \u2022 Zarar Durdur: {_fmt_price(signal.stop_loss)}",
-                f"{market_tp_text}",
-                f"{limit_block}",
-                f"\U0001f4bc <i>İlk hedefe ulaşınca: %50 kâr al, stopu başa çek.</i>",
+                f"\U0001f4c8 E\u011filim: {trend_label} {trend_arrow} | RSI: {rsi_display} | G\u00fc\u00e7: {trend_strength_pct}%",
+                f"\U0001f4bc <i>\u0130lk hedefe ula\u015f\u0131nca: %50 k\u00e2r al, stopu ba\u015fa \u00e7ek.</i>",
                 f"",
-                f"\U0001f4ca <b>{pair_clean} {tf_display} grafik için önemli seviyeler:</b>",
-                f"  \u2022 Şu anki fiyat: {_fmt_price(current_price)}",
+                f"\u26a0\ufe0f <i>Otomatik analiz. \u0130\u015flem karar\u0131 sizin sorumlulu\u011funuzdad\u0131r.</i>",
+            ])
+        elif has_setup and signal:
+            # ── FALLBACK: single setup from scan_pair ──
+            dir_emoji = "\U0001f7e2" if signal.direction == "long" else "\U0001f534"
+            dir_text = "LONG (Al\u0131\u015f)" if signal.direction == "long" else "SHORT (Sat\u0131\u015f)"
+            entry_risk = abs(signal.entry_price - signal.stop_loss)
+            tp_parts = []
+            for i, tp in enumerate(signal.take_profit[:2], 1):
+                tp_r = abs(tp - signal.entry_price) / entry_risk if entry_risk > 0 else 0
+                tp_parts.append(f"TP{i}: {_fmt_price(tp)} ({tp_r:.1f}R)")
+
+            ai_block = ""
+            if ai_commentary:
+                ai_block = f"\n\U0001f9e0 <i>{ai_commentary[:300]}</i>"
+
+            lines = [
+                f"\U0001f3af <b>{pair_clean} Analizi</b>",
+                f"\U0001f4ca 4H \u2192 1H \u2192 15m",
                 f"",
-                f"\U0001f6e1 <b>Destek seviyeleri (en güçlü 2):</b>",
-                f"{sup_block}",
+                f"{dir_emoji} <b>{dir_text}</b> | G\u00fcven: <b>{score}/100</b>",
+                f"  \u2022 Giri\u015f: {_fmt_price(signal.entry_price)} | SL: {_fmt_price(signal.stop_loss)}",
+                f"  \u2022 {' | '.join(tp_parts)}",
+                f"{ai_block}" if ai_block else None,
                 f"",
-                f"\U0001f9f1 <b>Direnç seviyeleri (en güçlü 2):</b>",
-                f"{res_block}",
+                f"\U0001f4ca Fiyat: {_fmt_price(current_price)}",
+                f"\U0001f6e1 {sup_block}",
+                f"\U0001f9f1 {res_block}",
+                f"\U0001f4c8 E\u011filim: {trend_label} {trend_arrow} | RSI: {rsi_display}",
                 f"",
-                f"\U0001f4c8 <b>Piyasa durumu:</b>",
-                f"  \u2022 Genel eğilim: {trend_label} {trend_arrow}",
-                f"  \u2022 RSI göstergesi: {rsi_display}",
-                f"  \u2022 Trend gücü: {trend_strength_pct}",
-                f"{ai_block}",
-                f"{ai_rec_block}" if ai_rec_block else None,
-                f"",
-                f"\u26a0\ufe0f <i>Bu bir otomatik analiz sonucudur. İşlem kararlarınızı kendi sorumluluğunuzda verin.</i>",
+                f"\u26a0\ufe0f <i>Otomatik analiz. \u0130\u015flem karar\u0131 sizin sorumlulu\u011funuzdad\u0131r.</i>",
             ]
         else:
             # ── SETUP YOK — yine de detaylı analiz göster ──
@@ -1634,62 +1587,44 @@ class MarketScanner:
             long_count = sum(1 for t in trends if t == 1)
             short_count = sum(1 for t in trends if t == -1)
             if long_count >= 2:
-                rec_dir = "LONG (Alış)"
+                rec_dir = "LONG"
                 rec_emoji = "\U0001f7e2"
             elif short_count >= 2:
-                rec_dir = "SHORT (Satış)"
+                rec_dir = "SHORT"
                 rec_emoji = "\U0001f534"
             else:
                 rec_dir = "BEKLE"
                 rec_emoji = "\u23f3"
 
-            # AI commentary
             ai_block = ""
             if ai_commentary:
-                text = ai_commentary[:500]
-                if len(ai_commentary) > 500:
-                    text += "..."
-                ai_block = f"\n\U0001f9e0 <b>AI Yorumu:</b>\n<i>{text}</i>\n"
+                ai_block = f"\n\U0001f9e0 <i>{ai_commentary[:300]}</i>"
 
             lines = [
                 f"\U0001f3af <b>{pair_clean} Analizi</b>",
+                f"\U0001f4ca 4H \u2192 1H \u2192 15m",
                 f"",
-                f"{rec_emoji} <b>Yön: {rec_dir}</b>",
-                f"\u23f1 {tf_display} grafik",
+                f"{rec_emoji} <b>Y\u00f6n: {rec_dir}</b>",
                 f"Fiyat: {_fmt_price(current_price)}",
-                f"Güven Skoru: <b>{score}/100</b>{ai_score_display}",
-                f"\U0001f4ca {breakdown_line}" if breakdown_line else None,
+                f"G\u00fcven Skoru: <b>{score}/100</b>",
                 f"",
-                f"\U0001f4ca <b>{pair_clean} {tf_display} grafik için önemli seviyeler:</b>",
-                f"  \u2022 Şu anki fiyat: {_fmt_price(current_price)}",
+                f"\U0001f6e1 {sup_block}",
+                f"\U0001f9f1 {res_block}",
                 f"",
-                f"\U0001f6e1 <b>Destek seviyeleri (en güçlü 2):</b>",
-                f"{sup_block}",
-                f"",
-                f"\U0001f9f1 <b>Direnç seviyeleri (en güçlü 2):</b>",
-                f"{res_block}",
-                f"",
-                f"\U0001f4c8 <b>Piyasa durumu:</b>",
-                f"  \u2022 Genel eğilim: {trend_label} {trend_arrow}",
-                f"  \u2022 RSI göstergesi: {rsi_display}",
-                f"  \u2022 Trend gücü: {trend_strength_pct}",
-                f"  \u2022 Momentum: {momentum}",
-                f"{ai_block}",
-                f"\u23f3 <b>AI Önerisi: BEKLE</b> — Uygun pozisyon bulunamadı.",
-                f"\u26a0\ufe0f <i>Fiyat önemli bir seviyeye geldiğinde sinyal verilecek.</i>",
+                f"\U0001f4c8 E\u011filim: {trend_label} {trend_arrow} | RSI: {rsi_display} | Momentum: {momentum}",
+                f"{ai_block}" if ai_block else None,
+                f"\u23f3 <b>AI \u00d6nerisi: BEKLE</b> \u2014 Uygun pozisyon bulunamad\u0131.",
+                f"\u26a0\ufe0f <i>Fiyat \u00f6nemli bir seviyeye geldi\u011finde sinyal verilecek.</i>",
             ]
 
         lines = [l for l in lines if l is not None]
         analysis_text = "\n".join(lines)
 
-        # Chart caption
-        chart_caption = f"\U0001f4ca {pair_clean} {tf_display} grafik"
-        if has_setup and signal and signal.limit_entry_price:
-            chart_caption += f"\n\U0001f4cd Grafik limit giriş için çizildi"
+        chart_caption = f"\U0001f4ca {pair_clean} 4H\u21921H\u219215m analiz"
 
         return {
             "analysis_text": analysis_text,
-            "signal": signal,
+            "setups": setups,
             "has_setup": has_setup,
             "chart_path": chart_path,
             "chart_caption": chart_caption,

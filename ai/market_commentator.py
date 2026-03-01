@@ -928,7 +928,7 @@ JSON formatında yanıt ver. Çıktı formatına uymak zorunludur."""
 
 # Analyze mode: same expert prompt but with flexible TP rules (no forced 2R minimum)
 AI_ANALYSIS_SYSTEM_ANALYZE = """Sen profesyonel bir ICT/SMC (Inner Circle Trader / Smart Money Concepts) traderısın.
-Pipeline: BTC 4H → Token 4H → 1H → 15m → AI Tek Karar
+Pipeline: BTC 4H → Token 4H → 1H → 15m → AI Çift Setup Analiz
 
 İŞLEYİŞ:
 Her tarama döngüsünde sana iki ayrı veri paketi sunulur:
@@ -938,8 +938,7 @@ Her tarama döngüsünde sana iki ayrı veri paketi sunulur:
 SENİN GÖREVİN:
 - Önce BTC verisini oku, piyasanın genel yönünü ve riskini belirle.
 - Sonra token'ın 4H→1H→15m verilerini analiz et.
-- Tanımlı trading konseptlerinden birine uyan bir setup varsa sinyal üret.
-- TEK BİR KARAR ver — her TF için ayrı sinyal üretme.
+- Tanımlı trading konseptlerinden İKİ FARKLI setup öner — her TF için ayrı sinyal üretme.
 - Uygun pozisyon yoksa entry = 0 ver ve gerekirse hafıza notu bırak.
 
 ═══════════════════════════════════════════════════
@@ -1001,13 +1000,20 @@ Veri şablonundaki HER konsepti piyasa verisiyle karşılaştır ve her biri iç
 PUANLAMA KURALLARI:
 1. Her konseptin "Koşullar" bölümündeki maddeleri TEK TEK kontrol et.
 2. Her koşul sağlanıyorsa puan ekle, sağlanmıyorsa 0. Ağırlıklar eşit: 100 / koşul_sayısı.
-3. Sonucu "concept_scores" objesine yaz: {"konsept_id": puan, ...}
-4. En yüksek puanlı konsepti "best_concept" olarak seç, puanını "best_concept_score" olarak yaz.
-5. Birden fazla konsept yüksek puan alabilir — bu normal. EN YÜKSEK puanlıyı seç.
-6. best_concept_score < 60 ise → SİNYAL ÜRETME (entry = 0).
+3. HER SETUP İÇİN AYRI concept_scores objesi yaz.
+4. Setup 1: En yüksek puanlı konsept. Setup 2: İkinci en yüksek puanlı konsept.
+5. best_concept_score < 60 ise → o setup için SİNYAL ÜRETME (entry = 0).
 
 KONSEPT ÖNCELİK SIRASI (eşit puanda bunu kullan):
 sweep_fvg > unicorn > po3_crypto > trend_pullback > fvg_continuation > fakey_reversal > oi_divergence > breakout_retest
+
+ÇİFT SETUP KURALLARI:
+- İki setup FARKLI konseptlerden olmalı (örn. Setup 1 = sweep_fvg, Setup 2 = trend_pullback).
+- İki setup AYNI yöne olabilir (ikisi de long/short) AMA farklı giriş/SL/TP seviyeleri olmalı.
+- İki setup farklı yönlere de olabilir — her iki potansiyeli göster.
+- Her setup için AYRI checklist, AYRI concept_scores, AYRI confidence hesaplanır.
+- Eğer sadece TEK bir geçerli konsept varsa (diğerlerinin puanı < 40), ikinci setup entry = 0.
+- Eğer HİÇ geçerli konsept yoksa, her iki setup da entry = 0 olsun.
 
 ═══════════════════════════════════════════════════
 G. ENTRY / SL / TP — SEN BELİRLE
@@ -1161,32 +1167,6 @@ TRADING KONSEPTLERI
 
 Asagidaki JSON formatinda yanit ver:
 {{
-    "direction": "<long|short>",
-    "entry_price": 0,
-    "stop_loss": 0,
-    "take_profit": [],
-    "limit_entry_price": null,
-    "limit_stop_loss": null,
-    "limit_take_profit": [],
-    "limit_reason": "",
-    "checklist": {{
-        "htf_trend_aligned": false,
-        "mtf_trend_aligned": false,
-        "ltf_trend_aligned": false,
-        "trend_line_intact": false,
-        "sr_confluence": false,
-        "has_fvg_entry": false,
-        "has_ob_entry": false,
-        "liquidity_swept": false,
-        "bos_choch_confirm": false,
-        "strong_momentum": false,
-        "clean_structure": false,
-        "good_rr_location": false,
-        "rsi_supports_direction": false,
-        "rsi_no_divergence": false,
-        "btc_aligned": false,
-        "concept_match_exists": false
-    }},
     "btc_assessment": {{
         "btc_trend": "<bullish|bearish|ranging>",
         "btc_correlation_status": "<btc_aligned|btc_neutral|btc_conflicting|btc_extreme_risk>",
@@ -1203,23 +1183,98 @@ Asagidaki JSON formatinda yanit ver:
         "descending_trendline": false,
         "trendline_proximity": "<at_line|near|far>"
     }},
-    "concept_scores": {{
-        "sweep_fvg": 0,
-        "po3_crypto": 0,
-        "trend_pullback": 0,
-        "fvg_continuation": 0,
-        "fakey_reversal": 0,
-        "breakout_retest": 0,
-        "oi_divergence": 0,
-        "unicorn": 0
-    }},
-    "best_concept": "",
-    "best_concept_score": 0,
-    "analysis": "<2-3 cumle TURKCE analiz - BTC durumunu da dahil et>",
-    "risk_assessment": "<low|medium|high|very_high>",
-    "key_levels": [],
-    "red_flags": [],
-    "trigger_reason": "<1 cumle neden bu giris>",
+    "setups": [
+        {{
+            "direction": "<long|short>",
+            "entry_price": 0,
+            "stop_loss": 0,
+            "take_profit": [],
+            "limit_entry_price": null,
+            "limit_stop_loss": null,
+            "limit_take_profit": [],
+            "limit_reason": "",
+            "checklist": {{
+                "htf_trend_aligned": false,
+                "mtf_trend_aligned": false,
+                "ltf_trend_aligned": false,
+                "trend_line_intact": false,
+                "sr_confluence": false,
+                "has_fvg_entry": false,
+                "has_ob_entry": false,
+                "liquidity_swept": false,
+                "bos_choch_confirm": false,
+                "strong_momentum": false,
+                "clean_structure": false,
+                "good_rr_location": false,
+                "rsi_supports_direction": false,
+                "rsi_no_divergence": false,
+                "btc_aligned": false,
+                "concept_match_exists": false
+            }},
+            "concept_scores": {{
+                "sweep_fvg": 0,
+                "po3_crypto": 0,
+                "trend_pullback": 0,
+                "fvg_continuation": 0,
+                "fakey_reversal": 0,
+                "breakout_retest": 0,
+                "oi_divergence": 0,
+                "unicorn": 0
+            }},
+            "best_concept": "",
+            "best_concept_score": 0,
+            "analysis": "<2-3 cumle TURKCE analiz>",
+            "risk_assessment": "<low|medium|high|very_high>",
+            "key_levels": [],
+            "red_flags": [],
+            "trigger_reason": "<1 cumle neden bu giris>"
+        }},
+        {{
+            "direction": "<long|short>",
+            "entry_price": 0,
+            "stop_loss": 0,
+            "take_profit": [],
+            "limit_entry_price": null,
+            "limit_stop_loss": null,
+            "limit_take_profit": [],
+            "limit_reason": "",
+            "checklist": {{
+                "htf_trend_aligned": false,
+                "mtf_trend_aligned": false,
+                "ltf_trend_aligned": false,
+                "trend_line_intact": false,
+                "sr_confluence": false,
+                "has_fvg_entry": false,
+                "has_ob_entry": false,
+                "liquidity_swept": false,
+                "bos_choch_confirm": false,
+                "strong_momentum": false,
+                "clean_structure": false,
+                "good_rr_location": false,
+                "rsi_supports_direction": false,
+                "rsi_no_divergence": false,
+                "btc_aligned": false,
+                "concept_match_exists": false
+            }},
+            "concept_scores": {{
+                "sweep_fvg": 0,
+                "po3_crypto": 0,
+                "trend_pullback": 0,
+                "fvg_continuation": 0,
+                "fakey_reversal": 0,
+                "breakout_retest": 0,
+                "oi_divergence": 0,
+                "unicorn": 0
+            }},
+            "best_concept": "",
+            "best_concept_score": 0,
+            "analysis": "<2-3 cumle TURKCE analiz>",
+            "risk_assessment": "<low|medium|high|very_high>",
+            "key_levels": [],
+            "red_flags": [],
+            "trigger_reason": "<1 cumle neden bu giris>"
+        }}
+    ],
     "save_note_for_next_scan": "<INGILIZCE not veya bos string>"
 }}"""
 
@@ -1826,36 +1881,33 @@ def package_market_data(
 
 
 
-async def generate_ai_analysis(
-    llm: LLMProvider,
-    pair: str,
-    market_data: dict,
-    mode: str = "scan",
+CHECKLIST_WEIGHTS = {
+    "htf_trend_aligned": 10,
+    "mtf_trend_aligned": 8,
+    "ltf_trend_aligned": 8,
+    "trend_line_intact": 5,
+    "sr_confluence": 6,
+    "has_fvg_entry": 7,
+    "has_ob_entry": 7,
+    "liquidity_swept": 10,
+    "bos_choch_confirm": 7,
+    "strong_momentum": 5,
+    "clean_structure": 7,
+    "good_rr_location": 5,
+    "rsi_supports_direction": 5,
+    "rsi_no_divergence": 3,
+    "btc_aligned": 5,
+    "concept_match_exists": 2,
+}  # Total = 100
+
+
+def _validate_single_setup(
+    response: dict, pair: str, mode: str = "analyze",
 ) -> Optional[dict]:
-    """AI-First analysis: AI is the primary decision maker.
+    """Validate a single AI setup response dict.
 
-    Args:
-        mode: "scan" (strict 2R+ minimum) or "analyze" (flexible, realistic TPs).
-
-    Sends all market data to AI and gets back a complete trade decision
-    including direction, entry, SL, TP, confidence, and analysis.
-
-    Returns dict with all fields, or None on failure.
+    Returns validated dict with computed confidence/RR, or None if invalid.
     """
-    prompt = AI_ANALYSIS_TEMPLATE.format(**market_data)
-
-    try:
-        system_prompt = AI_ANALYSIS_SYSTEM if mode == "scan" else AI_ANALYSIS_SYSTEM_ANALYZE
-        response = await llm.generate_json(prompt, system=system_prompt, max_tokens=1500)
-    except Exception as e:
-        logger.error("AI-first analysis failed for %s: %s", pair, e)
-        return None
-
-    if "error" in response:
-        logger.error("AI-first parse error for %s: %s", pair, response.get("error"))
-        return None
-
-    # Validate
     try:
         raw_entry = response.get("entry_price")
         raw_sl = response.get("stop_loss")
@@ -1865,47 +1917,18 @@ async def generate_ai_analysis(
         direction = response.get("direction", "")
 
         if entry <= 0 or sl <= 0:
-            note = response.get("save_note_for_next_scan", "")
-            if note:
-                logger.info("AI-first skipped %s but left a memory note.", pair)
-                response["confidence"] = 0 # Ensure it doesn't trigger a trade
-                return response
-                
-            logger.info("AI-first skipped %s: %s (entry=%s)", pair, response.get("analysis", "No near-term setup (entry 0)")[:100], entry)
             return None
 
         if direction not in ("long", "short"):
-            logger.warning("AI-first invalid direction for %s: %s", pair, direction)
             return None
 
-        # SL must be on correct side
         if direction == "long" and sl >= entry:
-            logger.warning("AI-first: long but SL >= entry for %s", pair)
             return None
         if direction == "short" and sl <= entry:
-            logger.warning("AI-first: short but SL <= entry for %s", pair)
             return None
 
-        # Calculate confidence from checklist (not AI's number)
+        # Confidence from checklist
         checklist = response.get("checklist", {})
-        CHECKLIST_WEIGHTS = {
-            "htf_trend_aligned": 10,
-            "mtf_trend_aligned": 8,
-            "ltf_trend_aligned": 8,
-            "trend_line_intact": 5,
-            "sr_confluence": 6,
-            "has_fvg_entry": 7,
-            "has_ob_entry": 7,
-            "liquidity_swept": 10,
-            "bos_choch_confirm": 7,
-            "strong_momentum": 5,
-            "clean_structure": 7,
-            "good_rr_location": 5,
-            "rsi_supports_direction": 5,
-            "rsi_no_divergence": 3,
-            "btc_aligned": 5,
-            "concept_match_exists": 2,
-        }  # Total = 100
         confidence = sum(
             weight for key, weight in CHECKLIST_WEIGHTS.items()
             if checklist.get(key) is True
@@ -1913,27 +1936,21 @@ async def generate_ai_analysis(
         confidence = max(0, min(100, confidence))
         tp_list = [float(tp) for tp in tps if tp is not None] if tps else []
 
-        # Calculate risk and enforce minimum R:R
         risk = abs(entry - sl)
         if risk <= 0:
-            logger.warning("AI-first: zero risk for %s", pair)
             return None
-
 
         # Strict validation based on mode
         if mode == "scan":
             if len(tp_list) < 2:
-                logger.warning("AI-first: scan mode rejected because < 2 TPs provided for %s", pair)
                 return None
-                
             tp2_distance = (tp_list[1] - entry) if direction == "long" else (entry - tp_list[1])
             tp2_rr = tp2_distance / risk
-            
             if tp2_rr < 1.9:
-                logger.info("AI-first skipped %s: Natural TP2 R:R is %.2f (requires >= 1.9R for TP2 in scan mode)", pair, tp2_rr)
+                logger.info("AI-first skipped %s: TP2 R:R %.2f < 1.9R", pair, tp2_rr)
                 return None
         else:
-            # Analyze mode: keep AI's realistic TPs but enforce min 1R/1.5R
+            # Analyze mode: enforce min 1R/1.5R
             if len(tp_list) < 2:
                 if direction == "long":
                     tp_list = [round(entry + risk * 1.0, 8), round(entry + risk * 1.5, 8)]
@@ -1961,21 +1978,19 @@ async def generate_ai_analysis(
 
         rr = round(abs(tp_list[-1] - entry) / risk, 2) if tp_list else 0
 
-        # Parse limit entry fields if provided
+        # Parse limit entry fields
         limit_entry = response.get("limit_entry_price")
         if limit_entry:
             try:
                 limit_entry = float(limit_entry)
             except ValueError:
                 limit_entry = None
-                
         limit_sl = response.get("limit_stop_loss")
         if limit_sl:
             try:
                 limit_sl = float(limit_sl)
             except ValueError:
                 limit_sl = None
-                
         limit_tps_raw = response.get("limit_take_profit", [])
         limit_tps = []
         if limit_tps_raw and isinstance(limit_tps_raw, list):
@@ -1983,10 +1998,9 @@ async def generate_ai_analysis(
                 limit_tps = [float(tp) for tp in limit_tps_raw if tp is not None]
             except ValueError:
                 limit_tps = []
-                
         limit_reason = response.get("limit_reason", "")
 
-        # ── Konsept puanlama doğrulaması ──
+        # Concept score validation
         concept_scores = response.get("concept_scores", {})
         best_concept = response.get("best_concept", "")
         best_concept_score = 0
@@ -1995,7 +2009,6 @@ async def generate_ai_analysis(
         except (ValueError, TypeError):
             best_concept_score = 0
 
-        # AI'ın seçimiyle hesaplanan en yüksek puanı çapraz doğrula
         if concept_scores and isinstance(concept_scores, dict):
             numeric_scores = {}
             for k, v in concept_scores.items():
@@ -2011,13 +2024,11 @@ async def generate_ai_analysis(
                     best_concept_score = actual_score
                 concept_scores = numeric_scores
 
-        # Konsept eşik kontrolü: scan=75, analyze=60
         min_concept_score = 75 if mode == "scan" else 60
         if entry > 0 and best_concept_score < min_concept_score:
             logger.info(
-                "AI-first skipped %s: best concept '%s' score %d < min %d (scores: %s)",
+                "AI-first skipped %s: concept '%s' score %d < %d",
                 pair, best_concept, best_concept_score, min_concept_score,
-                {k: v for k, v in sorted(concept_scores.items(), key=lambda x: x[1], reverse=True) if v > 0},
             )
             return None
 
@@ -2033,7 +2044,7 @@ async def generate_ai_analysis(
             "key_levels": response.get("key_levels", []),
             "red_flags": response.get("red_flags", []),
             "trigger_reason": response.get("trigger_reason", ""),
-            "strategy_type": best_concept or response.get("strategy_type", "ai_analysis"),
+            "strategy_type": best_concept or "ai_analysis",
             "concept_scores": concept_scores,
             "best_concept": best_concept,
             "best_concept_score": best_concept_score,
@@ -2042,6 +2053,94 @@ async def generate_ai_analysis(
             "limit_take_profit": limit_tps,
             "limit_reason": limit_reason,
         }
+    except (ValueError, TypeError) as e:
+        logger.error("AI-first validation failed for %s: %s", pair, e)
+        return None
+
+
+async def generate_ai_analysis(
+    llm: LLMProvider,
+    pair: str,
+    market_data: dict,
+    mode: str = "scan",
+) -> "Optional[dict] | Optional[list[dict]]":
+    """AI-First analysis: AI is the primary decision maker.
+
+    Args:
+        mode: "scan" (strict 2R+ minimum), "analyze" (flexible single setup),
+              or "analyze_dual" (two setups with separate confidence scores).
+
+    Returns:
+        - scan/analyze mode: dict with all fields, or None on failure.
+        - analyze_dual mode: list of 0-2 validated setup dicts, or None on failure.
+    """
+    prompt = AI_ANALYSIS_TEMPLATE.format(**market_data)
+
+    try:
+        system_prompt = AI_ANALYSIS_SYSTEM if mode == "scan" else AI_ANALYSIS_SYSTEM_ANALYZE
+        max_tokens = 2500 if mode == "analyze_dual" else 1500
+        response = await llm.generate_json(prompt, system=system_prompt, max_tokens=max_tokens)
+    except Exception as e:
+        logger.error("AI-first analysis failed for %s: %s", pair, e)
+        return None
+
+    if "error" in response:
+        logger.error("AI-first parse error for %s: %s", pair, response.get("error"))
+        return None
+
+    # ── analyze_dual mode: parse setups array ──
+    if mode == "analyze_dual":
+        raw_setups = response.get("setups", [])
+        if not raw_setups or not isinstance(raw_setups, list):
+            # Backward compat: AI may return old flat format
+            raw_setups = [response]
+
+        validated = []
+        for i, raw in enumerate(raw_setups[:2]):
+            result = _validate_single_setup(raw, pair, mode="analyze")
+            if result:
+                validated.append(result)
+            else:
+                logger.info("AI-first analyze_dual: setup %d invalid for %s", i + 1, pair)
+
+        # Propagate memory note from top-level
+        note = response.get("save_note_for_next_scan", "")
+        if note and not validated:
+            logger.info("AI-first skipped %s but left a memory note.", pair)
+            return [{"confidence": 0, "save_note_for_next_scan": note}]
+
+        return validated if validated else None
+
+    # ── scan / analyze mode: original single-setup path ──
+    # If AI returned new setups array format, extract first setup
+    if not response.get("entry_price") and not response.get("direction"):
+        raw_setups = response.get("setups", [])
+        if raw_setups and isinstance(raw_setups, list):
+            # Preserve top-level note
+            _top_note = response.get("save_note_for_next_scan", "")
+            response = raw_setups[0]
+            if _top_note and not response.get("save_note_for_next_scan"):
+                response["save_note_for_next_scan"] = _top_note
+
+    try:
+        entry = float(response.get("entry_price") or 0)
+        sl = float(response.get("stop_loss") or 0)
+
+        if entry <= 0 or sl <= 0:
+            note = response.get("save_note_for_next_scan", "")
+            if note:
+                logger.info("AI-first skipped %s but left a memory note.", pair)
+                response["confidence"] = 0
+                return response
+            logger.info("AI-first skipped %s: entry=%s", pair, entry)
+            return None
+
+        result = _validate_single_setup(response, pair, mode=mode)
+        if result:
+            if "save_note_for_next_scan" not in result:
+                result["save_note_for_next_scan"] = response.get("save_note_for_next_scan", "")
+            return result
+        return None
     except (ValueError, TypeError) as e:
         logger.error("AI-first validation failed for %s: %s", pair, e)
         return None

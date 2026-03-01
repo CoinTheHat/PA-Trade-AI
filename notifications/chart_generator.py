@@ -85,6 +85,7 @@ def generate_chart(
     df_ltf: pd.DataFrame,
     analysis_data: dict,
     signal=None,
+    signal_2=None,
     last_n: int = 60,
 ) -> Optional[str]:
     """Generate a professional candlestick chart with ICT/SMC levels.
@@ -520,6 +521,32 @@ def generate_chart(
                         color=CLR_TP, fontsize=11, va="center", fontweight="bold",
                     )
 
+        # ── 8b. Second signal (Setup 2) — different colors ──────────
+        if signal_2:
+            CLR_ENTRY_2 = "#00BCD4"   # Cyan
+            CLR_SL_2 = "#FF9800"      # Orange
+            CLR_TP_2 = "#8BC34A"      # Light green
+
+            e2 = signal_2.entry_price
+            sl2 = signal_2.stop_loss
+            tps2 = signal_2.take_profit or []
+
+            if e2 > 0:
+                ax.axhline(y=e2, color=CLR_ENTRY_2, linestyle="-.", linewidth=1.5, alpha=0.85, zorder=4)
+                ax.text(n_bars + 0.5, e2, f" S2 ${e2:,.{_decimals(e2)}f}",
+                        color=CLR_ENTRY_2, fontsize=10, va="center")
+            if sl2 > 0:
+                ax.axhline(y=sl2, color=CLR_SL_2, linestyle="-.", linewidth=1.5, alpha=0.85, zorder=4)
+                ax.text(n_bars + 0.5, sl2, f" S2 SL ${sl2:,.{_decimals(sl2)}f}",
+                        color=CLR_SL_2, fontsize=10, va="center")
+            risk2 = abs(e2 - sl2) if e2 > 0 and sl2 > 0 else 0
+            for j, tp in enumerate(tps2[:2], 1):
+                if tp > 0:
+                    rr2 = abs(tp - e2) / risk2 if risk2 > 0 else 0
+                    ax.axhline(y=tp, color=CLR_TP_2, linestyle="-.", linewidth=1.2, alpha=0.8, zorder=4)
+                    ax.text(n_bars + 0.5, tp, f" S2 TP{j} ({rr2:.1f}R)",
+                            color=CLR_TP_2, fontsize=9, va="center")
+
         # ── Title bar ────────────────────────────────────────────────
         strategy_name = analysis_data.get("strategy_name", "")
         direction_text = analysis_data.get("direction", "")
@@ -569,24 +596,24 @@ def generate_chart(
         )
 
         # ── Expand y-axis to include signal levels (Entry/SL/TP) ─────
-        if signal:
-            all_signal_prices = []
-            if signal.entry_price > 0:
-                all_signal_prices.append(signal.entry_price)
-            if signal.stop_loss > 0:
-                all_signal_prices.append(signal.stop_loss)
-            for tp in (signal.take_profit or [])[:3]:
-                if tp > 0:
-                    all_signal_prices.append(tp)
+        all_signal_prices = []
+        for _s in [signal, signal_2]:
+            if _s:
+                if _s.entry_price > 0:
+                    all_signal_prices.append(_s.entry_price)
+                if _s.stop_loss > 0:
+                    all_signal_prices.append(_s.stop_loss)
+                for tp in (_s.take_profit or [])[:3]:
+                    if tp > 0:
+                        all_signal_prices.append(tp)
 
-            if all_signal_prices:
-                sig_min = min(all_signal_prices)
-                sig_max = max(all_signal_prices)
-                # Expand to include signal levels + 5% padding
-                new_min = min(price_min, sig_min)
-                new_max = max(price_max, sig_max)
-                padding = (new_max - new_min) * 0.05
-                ax.set_ylim(new_min - padding, new_max + padding)
+        if all_signal_prices:
+            sig_min = min(all_signal_prices)
+            sig_max = max(all_signal_prices)
+            new_min = min(price_min, sig_min)
+            new_max = max(price_max, sig_max)
+            padding = (new_max - new_min) * 0.05
+            ax.set_ylim(new_min - padding, new_max + padding)
 
         # ── Expand right margin for labels ───────────────────────────
         x_max = n_bars + 18
