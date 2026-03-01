@@ -2028,7 +2028,7 @@ def _validate_single_setup(
                     best_concept_score = actual_score
                 concept_scores = numeric_scores
 
-        min_concept_score = 75 if mode == "scan" else 60
+        min_concept_score = 60 if mode == "scan" else 45
         if entry > 0 and best_concept_score < min_concept_score:
             logger.info(
                 "AI-first skipped %s: concept '%s' score %d < %d",
