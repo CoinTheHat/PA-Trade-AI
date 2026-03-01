@@ -1021,11 +1021,12 @@ G. ENTRY / SL / TP — SEN BELİRLE
 SADECE ŞU TEK SL KURALI GEÇERLİDİR:
 - Long: SL = Yapısal seviye − ATR × 1.5
 - Short: SL = Yapısal seviye + ATR × 1.5
-TP KURALLARI (ANALYZE MODU — ESNEK):
-- Gerçekçi TP belirle, yapısal seviyelere göre (swing, OB, FVG seviyeleri).
-- TP1: en yakın anlamlı yapısal seviye. En az 1R olmalı.
-- TP2: bir sonraki yapısal seviye. En az 1.5R olmalı.
-- Yapısal seviye yoksa minimum'u kullan.
+TP KURALLARI (ANALYZE MODU — TAMAMEN SERBEST):
+- TP'leri SADECE yapısal seviyelere göre belirle (swing high/low, OB, FVG, S/R seviyeleri).
+- TP1: en yakın anlamlı yapısal seviye.
+- TP2: bir sonraki yapısal seviye.
+- Minimum R:R zorunluluğu YOK — 0.5R bile olsa yapısal seviye önemliyse göster.
+- Gerçekçi ol, piyasa yapısına sadık kal.
 
 ═══════════════════════════════════════════════════
 H. GİRİŞ ZAMANLAMA & FOMO KURALLARI
@@ -1950,31 +1951,13 @@ def _validate_single_setup(
                 logger.info("AI-first skipped %s: TP2 R:R %.2f < 1.9R", pair, tp2_rr)
                 return None
         else:
-            # Analyze mode: enforce min 1R/1.5R
+            # Analyze mode: no R:R enforcement — AI sets TPs freely based on structure
             if len(tp_list) < 2:
-                if direction == "long":
-                    tp_list = [round(entry + risk * 1.0, 8), round(entry + risk * 1.5, 8)]
-                else:
-                    tp_list = [round(entry - risk * 1.0, 8), round(entry - risk * 1.5, 8)]
-            else:
-                if direction == "long":
-                    min_tp1 = entry + risk * 1.0
-                    min_tp2 = entry + risk * 1.5
-                    if tp_list[0] < min_tp1:
-                        tp_list[0] = round(min_tp1, 8)
-                    if tp_list[1] < min_tp2:
-                        tp_list[1] = round(min_tp2, 8)
-                    if tp_list[1] <= tp_list[0]:
-                        tp_list[1] = round(entry + risk * 1.5, 8)
-                else:
-                    min_tp1 = entry - risk * 1.0
-                    min_tp2 = entry - risk * 1.5
-                    if tp_list[0] > min_tp1:
-                        tp_list[0] = round(min_tp1, 8)
-                    if tp_list[1] > min_tp2:
-                        tp_list[1] = round(min_tp2, 8)
-                    if tp_list[1] >= tp_list[0]:
-                        tp_list[1] = round(entry - risk * 1.5, 8)
+                # AI should always provide 2 TPs, but fallback if missing
+                if len(tp_list) == 0:
+                    return None
+                # Only 1 TP provided — duplicate as TP2
+                tp_list.append(tp_list[0])
 
         rr = round(abs(tp_list[-1] - entry) / risk, 2) if tp_list else 0
 
