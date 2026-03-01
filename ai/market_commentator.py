@@ -791,6 +791,15 @@ KURALLAR:
 3. Skor yüksek = güçlü seviye. Güçlü seviyeleri daha önemli referans olarak değerlendir.
 4. Fiyat iki kanal arasında boşlukta ve yapısal tetikleyici yoksa → NO SETUP.
 5. S/R kanalları grafiğe BAĞIMSIZ olarak çizilmiştir — sen bunları okuyup kendi entry/SL/TP kararında referans al.
+6. ⚠️ DESTEK SEVİYESİNDE SHORT TUZAĞI:
+   Fiyat GÜÇLÜ bir destek kanalının (skor ≥80) içinde veya hemen üstündeyken SHORT açmadan ÖNCE düşün:
+   - Düşüş trendinde bile ana destek seviyeleri likidite toplar ve BOUNCE üretir.
+   - Bu seviyede PO3 (range → sapma → geri dönüş) oluşabilir.
+   - Güçlü destek (skor ≥80) + RSI oversold (<35) = SHORT YAPMA, LONG/dönüş fırsatı ara.
+   - Destek kırılımı teyit edilmeden SHORT açma — kırılım = en az 2 mum gövdesi destek altında kapanış.
+   - Bu koşulda trend_pullback SHORT puanını %50 düşür, dönüş konseptlerini (sweep_fvg, po3_crypto, fakey_reversal) öncele.
+7. ⚠️ DİRENÇ SEVİYESİNDE LONG TUZAĞI:
+   Aynı mantık tersine — güçlü direnç (skor ≥80) + RSI overbought (>65) = LONG YAPMA, SHORT/dönüş ara.
 
 ═══════════════════════════════════════════════════
 C. ORDER BLOCK (OB) & FAIR VALUE GAP (FVG)
@@ -826,6 +835,11 @@ YAPI (STRUCTURE):
 - HH-HL serisi → Bullish Structure
 - LH-LL serisi → Bearish Structure
 - Mixed → Choppy / Range — dikkatli ol.
+ANA SEVİYE DÖNÜŞ KURALI:
+- Düşüş trendi + fiyat HTF/MTF güçlü destek kanalında (skor ≥80) = DÖNÜŞ ÖNCELİKLİ.
+- Bu durumda önce PO3, sweep_fvg, fakey_reversal gibi DÖNÜŞ konseptlerini ara.
+- Sadece destek NET kırılmışsa (son 3 bardan en az 2'si gövde ile destek altında kapanmış) trend_pullback SHORT düşün.
+- Yükselen trend + güçlü direnç → aynı mantık tersine.
 
 ═══════════════════════════════════════════════════
 E. RSI ANALİZİ
@@ -861,9 +875,15 @@ PUANLAMA KURALLARI:
 6. best_concept_score < 75 ise → SİNYAL ÜRETME (entry = 0). Hiçbir konsepte yeterince uymayan setup güvenilir değil.
 
 KONSEPT ÖNCELİK SIRASI (eşit puanda bunu kullan):
-sweep_fvg > unicorn > po3_crypto > trend_pullback > fvg_continuation > fakey_reversal > oi_divergence > breakout_retest
+sweep_fvg > unicorn > po3_crypto > ftr_continuation > trend_pullback > fvg_continuation > fakey_reversal > oi_divergence > breakout_retest
 
 ÖNEMLİ: "breakout_retest" EN SON SEÇENEKTİR. Başka konsept de >=75 puan alıyorsa O tercih edilir.
+
+DESTEK/DİRENÇ BAĞLAMINDA PUAN AYARLAMASI:
+- Fiyat güçlü destek kanalında (skor ≥80) VE sen SHORT konsept puanlıyorsan → o konseptin puanını %50 düşür.
+- Fiyat güçlü direnç kanalında (skor ≥80) VE sen LONG konsept puanlıyorsan → o konseptin puanını %50 düşür.
+- Fiyat güçlü destek kanalında VE sen LONG/dönüş konsept puanlıyorsan → puanına %20 bonus ekle (max 100).
+- Fiyat güçlü direnç kanalında VE sen SHORT/dönüş konsept puanlıyorsan → puanına %20 bonus ekle (max 100).
 
 BREAKOUT + RETEST İÇİN EK SIKI KONTROL:
 - Sadece "bir seviye kırılmış" demek YETERSİZ. NET BİR RETEST (pullback dalgası) ŞART.
@@ -1094,6 +1114,8 @@ ORDER BLOCK (cizili):
   {htf_obs}
 FVG (cizili):
   {htf_fvgs}
+FTR ZONES (cizili):
+  {htf_ftrs}
 LIKIDITE:
   Sellside: {htf_sellside_liq}
   Buyside: {htf_buyside_liq}
@@ -1116,6 +1138,8 @@ ORDER BLOCK (cizili):
   {mtf_obs}
 FVG (cizili):
   {mtf_fvgs}
+FTR ZONES (cizili):
+  {mtf_ftrs}
 LIKIDITE:
   Sellside: {mtf_sellside_liq}
   Buyside: {mtf_buyside_liq}
@@ -1139,6 +1163,8 @@ ORDER BLOCK (cizili):
   {ltf_obs}
 FVG (cizili):
   {ltf_fvgs}
+FTR ZONES (cizili):
+  {ltf_ftrs}
 LIKIDITE:
   Son Sweep: {ltf_sweep_info}
 RSI (14): {ltf_rsi}
@@ -1220,7 +1246,8 @@ Asagidaki JSON formatinda yanit ver:
                 "fakey_reversal": 0,
                 "breakout_retest": 0,
                 "oi_divergence": 0,
-                "unicorn": 0
+                "unicorn": 0,
+                "ftr_continuation": 0
             }},
             "best_concept": "",
             "best_concept_score": 0,
@@ -1266,7 +1293,8 @@ Asagidaki JSON formatinda yanit ver:
                 "fakey_reversal": 0,
                 "breakout_retest": 0,
                 "oi_divergence": 0,
-                "unicorn": 0
+                "unicorn": 0,
+                "ftr_continuation": 0
             }},
             "best_concept": "",
             "best_concept_score": 0,
@@ -1317,7 +1345,16 @@ Koşullar:
 Giriş: FVG midpoint veya range edge (manipulation yönünün tersi tarafında)
 SL: Deviation'ın en düşük/yüksek noktası arkası
 TP1: Range'in karşı tarafı veya ilk S/R seviyesi
-TP2: Range genişliği kadar extension veya ikinci S/R seviyesi""",
+TP2: Range genişliği kadar extension veya ikinci S/R seviyesi
+
+PO3 vs TREND DEVAM AYIRIMI (KRİTİK):
+- PO3'te ÖNCE yatay konsolidasyon/range VARDIR. Yatayın kırılımı gerçekleşir (manipulation/sapma), fiyat HACİMLİ mumlarla range'e GERİ DÖNER ve ters yöne genişler. Kırılan şey YATAYIN KENDİSİ.
+- Trend devamında (Break/Retest/FTR) yatay range YOKTUR. Fiyat zaten bir trendde. Market karakter değiştirdiğinde fiyat ya kırdığı bölgeyi teste gelir, ya da FTR yapıları oluşturur ve bunları teste gelir, sonra trend yönünde devam eder.
+- KONTROL: Son 20-40 barda yatay konsolidasyon var mı? Range genişliği %0.3-2.5 arası mı?
+  → EVET + kırılım sonrası hacimli geri dönüş = PO3 olasılığını değerlendir
+  → HAYIR (fiyat zaten tek yönlü hareket ediyor) = Break/Retest veya FTR düşün
+- PO3 GİRİŞ: Fiyat range'e geri döndükten sonra, range'in sapma yönü tarafını (dip veya tepe) test ederken gir.
+- TREND DEVAM GİRİŞ: Kırılan bölgenin retest'inde VEYA FTR yapısının test edildiği yerde gir.""",
     },
     "trend_pullback": {
         "name": "Trend Pullback + OB/FVG Rejection",
@@ -1411,6 +1448,23 @@ Giriş: Unicorn Zone midpoint
 SL: Zone arka tarafı
 TP1: En yakın yapısal swing / ilk S-R bölgesi
 TP2: Bir sonraki HTF seviyesi veya S-R bölgesi""",
+    },
+    "ftr_continuation": {
+        "name": "FTR (Failure to Return) Continuation",
+        "markets": ["crypto", "forex"],
+        "description": """\
+Güçlü impuls hareket sonrası oluşan baz bölgesinin testi ile trend devam girişi.
+Koşullar:
+- HTF/MTF'de net trend mevcut olmalı (Bullish veya Bearish)
+- Güçlü bir impuls hareket (displacement) gerçekleşmiş olmalı — en az 3 ardışık aynı yönlü mum veya tek büyük momentum mumu
+- İmpuls başlangıç noktası bir baz bölge (FTR zone) oluşturur — bu impulstan önceki son ters yönlü mumun gövde aralığı
+- Fiyat impulstan sonra bu baz bölgeye GERİ DÖNEMEMİŞ olmalı (Failure to Return) — yani impuls sonrası en az 5-10 bar boyunca fiyat baz bölgeye ulaşamamış
+- Sonunda fiyat baz bölgeye pullback yapıyorsa → bu güçlü bir trend devam giriş noktası
+- LTF'de baz bölge temas anında dönüş onayı (pinbar, engulfing, BOS/CHoCH) olmalı
+Giriş: FTR baz bölgesinin midpoint'i veya edge'i (limit veya market)
+SL: FTR baz bölgesinin arkası + yarım ATR buffer
+TP1: Son impuls zirvesi/dibi (trend yönünde)
+TP2: Bir sonraki yapısal S/R seviyesi""",
     },
 }
 
@@ -1556,6 +1610,20 @@ def package_market_data(
                 d = "Bullish" if ob["direction"] == 1 else "Bearish"
                 s = f" str={ob['strength']:.2f}" if ob.get("strength") else ""
                 lines.append(f"{d} [{_pfmt(ob['bottom'])} - {_pfmt(ob['top'])}]{s}")
+            return " | ".join(lines)
+        except Exception:
+            return "N/A"
+
+    def _fmt_ftrs(df, n=5):
+        try:
+            from core import ftr_detector
+            ftrs = ftr_detector.get_active_ftrs(df, lookback=150)
+            if not ftrs:
+                return "Yok"
+            lines = []
+            for ftr in ftrs[:n]:
+                d = "Bullish" if ftr["direction"] == 1 else "Bearish"
+                lines.append(f"{d} [{_pfmt(ftr['bottom'])} - {_pfmt(ftr['top'])}] str={ftr['strength']:.2f}")
             return " | ".join(lines)
         except Exception:
             return "N/A"
@@ -1829,6 +1897,10 @@ def package_market_data(
         "ltf_obs": _fmt_obs(ltf_df),
         "mtf_obs": _fmt_obs(mtf_df),
         "htf_obs": _fmt_obs(htf_df),
+        # FTRs
+        "ltf_ftrs": _fmt_ftrs(ltf_df),
+        "mtf_ftrs": _fmt_ftrs(mtf_df),
+        "htf_ftrs": _fmt_ftrs(htf_df),
         # Per-TF liquidity
         "htf_sellside_liq": htf_sellside_liq,
         "htf_buyside_liq": htf_buyside_liq,

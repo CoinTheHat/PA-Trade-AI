@@ -67,6 +67,7 @@ CONCEPT_TYPE_MAP = {
     "unicorn": "D\u00f6n\u00fc\u015f (Reversal)",
     "unicorn_model": "D\u00f6n\u00fc\u015f (Reversal)",
     "trend_pullback": "Devam (Continuation)",
+    "ftr_continuation": "Devam (FTR)",
     "fvg_continuation": "Devam (Continuation)",
     "pa_fvg_continuation": "Devam (Continuation)",
     "pa_pullback_confirmation": "Devam (Continuation)",

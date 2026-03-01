@@ -75,6 +75,7 @@ CLR_TP = "#4CAF50"
 CLR_TEXT = "#d1d4dc"
 CLR_CURRENT = "#888888"
 CLR_RANGE = "#607D8B"
+CLR_FTR = "#E91E63"  # Pink — distinct from OB(orange), FVG(blue)
 
 # Max levels to draw (prevent clutter)
 MAX_LEVELS = 4
@@ -263,6 +264,22 @@ def generate_chart(
                     n_bars + 0.5, mid,
                     f" OB {_ob_tf} {_ob_dir}",
                     color=CLR_OB, fontsize=10, va="center", alpha=0.9, fontweight="bold",
+                )
+
+        # ── 4b. FTR zones ────────────────────────────────────────────
+        ftrs = analysis_data.get("ftrs", [])
+        for ftr in ftrs[:MAX_LEVELS]:
+            bottom = ftr.get("bottom", 0)
+            top = ftr.get("top", 0)
+            if bottom > 0 and top > 0 and _in_view(bottom, top, price_min, price_max):
+                ax.axhspan(bottom, top, alpha=0.15, color=CLR_FTR, zorder=1)
+                mid = (bottom + top) / 2
+                _ftr_tf = ftr.get("tf", "").upper()
+                _ftr_dir = "Bull" if ftr.get("direction", 0) == 1 else "Bear"
+                ax.text(
+                    n_bars + 0.5, mid,
+                    f" FTR {_ftr_tf} {_ftr_dir}",
+                    color=CLR_FTR, fontsize=10, va="center", alpha=0.9, fontweight="bold",
                 )
 
         # ── 5 & 6. Support & Resistance levels ──────────────────────
@@ -718,6 +735,7 @@ def extract_analysis_data(
         "range_low": range_low,
         "fvgs": [],
         "obs": [],
+        "ftrs": [],
         "supports": [],
         "resistances": [],
         "sellside_liq": None,
@@ -758,6 +776,22 @@ def extract_analysis_data(
             pass
     data["obs"] = data["obs"][:MAX_LEVELS]
 
+    # ── Collect FTRs (all TFs — HTF first for chart priority) ────
+    for search_tf, search_df in [(htf, htf_df), (mtf, mtf_df), (ltf, ltf_df)]:
+        try:
+            from core import ftr_detector
+            ftrs = ftr_detector.get_active_ftrs(search_df, lookback=150)
+            for ftr in ftrs[:3]:
+                data["ftrs"].append({
+                    "bottom": ftr["bottom"],
+                    "top": ftr["top"],
+                    "direction": ftr["direction"],
+                    "tf": search_tf,
+                })
+        except Exception:
+            pass
+    data["ftrs"] = data["ftrs"][:MAX_LEVELS]
+
     # ── Supports & Resistances ────────────────────────────────────
 
     # From OBs
@@ -767,6 +801,18 @@ def extract_analysis_data(
             "label": f"OB ({ob.get('tf', '')})",
         }
         if ob["direction"] == 1:
+            data["supports"].append(level_entry)
+        else:
+            data["resistances"].append(level_entry)
+
+    # From FTRs (act as S/R levels too)
+    for ftr in data["ftrs"]:
+        mid = (ftr["bottom"] + ftr["top"]) / 2
+        level_entry = {
+            "price": mid,
+            "label": f"FTR ({ftr.get('tf', '')})",
+        }
+        if ftr["direction"] == 1:
             data["supports"].append(level_entry)
         else:
             data["resistances"].append(level_entry)

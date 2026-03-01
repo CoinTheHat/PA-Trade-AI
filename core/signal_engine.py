@@ -13,7 +13,7 @@ from typing import Optional
 import pandas as pd
 
 from core.utils import get_logger
-from core import market_structure, fvg_detector, order_block, liquidity, session_tracker
+from core import market_structure, fvg_detector, order_block, liquidity, session_tracker, ftr_detector
 from core.confidence_scorer import get_score_breakdown, ConfidenceBreakdown
 from core.risk_manager import calculate_rr, validate_trade, TradeValidation
 
@@ -138,6 +138,8 @@ def run_core_analysis(
     order_block.detect_order_blocks(df, swing_length)
     order_block.check_ob_mitigation(df)
     order_block.detect_breaker_blocks(df, swing_length)
+    ftr_detector.detect_ftr(df)
+    ftr_detector.check_ftr_mitigation(df)
     liquidity.detect_liquidity_pools(df, swing_length)
     liquidity.detect_liquidity_sweep(df)
     session_tracker.detect_kill_zones(df)
