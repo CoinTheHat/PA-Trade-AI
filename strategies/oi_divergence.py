@@ -20,12 +20,12 @@ Base confidence: 60
 
 from typing import Optional
 
-import numpy as np
 import pandas as pd
 
 from strategies.base_strategy import BaseStrategy, EntrySetup, calc_atr
 from core.utils import get_logger
 from core import fvg_detector, market_structure
+from core.risk_manager import calculate_rr
 
 logger = get_logger(__name__)
 
@@ -192,7 +192,6 @@ class OiDivergence(BaseStrategy):
             return None
         stop_loss, tp1, tp2 = result
 
-        from core.risk_manager import calculate_rr
         rr = calculate_rr(entry_price, stop_loss, tp1)
         if rr < self.get_config()["min_rr"]:
             return None
@@ -256,16 +255,13 @@ class OiDivergence(BaseStrategy):
             else:
                 candle_time = price_df.index[candle_idx]
 
-            # Find closest OI timestamp
-            if hasattr(oi_df.index, 'get_indexer'):
+            # Find closest OI timestamp (with max 12h tolerance)
+            if isinstance(oi_df.index, pd.DatetimeIndex):
                 nearest_idx = oi_df.index.get_indexer([candle_time], method="nearest")[0]
                 if 0 <= nearest_idx < len(oi_df):
-                    return float(oi_df["open_interest"].iloc[nearest_idx])
-
-            # Fallback: proportional mapping
-            ratio = candle_idx / max(len(price_df) - 1, 1)
-            oi_idx = int(ratio * (len(oi_df) - 1))
-            oi_idx = max(0, min(oi_idx, len(oi_df) - 1))
-            return float(oi_df["open_interest"].iloc[oi_idx])
+                    time_diff = abs((oi_df.index[nearest_idx] - pd.Timestamp(candle_time)).total_seconds())
+                    if time_diff <= 12 * 3600:  # Max 12h gap tolerance
+                        return float(oi_df["open_interest"].iloc[nearest_idx])
+            return None  # No reliable mapping available
         except Exception:
             return None

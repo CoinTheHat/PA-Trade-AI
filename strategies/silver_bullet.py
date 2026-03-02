@@ -16,12 +16,12 @@ SHORT: inverse.
 """
 
 from typing import Optional
-import numpy as np
 import pandas as pd
 
 from strategies.base_strategy import BaseStrategy, EntrySetup, calc_atr
 from core.utils import get_logger
 from core import fvg_detector, market_structure
+from core.risk_manager import calculate_rr
 
 logger = get_logger(__name__)
 
@@ -71,7 +71,9 @@ class SilverBullet(BaseStrategy):
         if htf_trend == 0:
             return self._no_setup("HTF trend ranging")
 
-        # 2. Check time window
+        # 2. Check time window (requires DatetimeIndex for hour extraction)
+        if not isinstance(ltf_df.index, pd.DatetimeIndex):
+            return self._no_setup("LTF index DatetimeIndex degil")
         last_time = ltf_df.index[-1]
         current_hour = last_time.hour
         current_minute = last_time.minute
@@ -99,11 +101,6 @@ class SilverBullet(BaseStrategy):
         current_price = float(ltf_df["close"].iloc[-1])
 
         # 3. Check for sweep within the window
-        # Look at candles within current hour
-        window_candles = ltf_df[ltf_df.index.hour == current_hour]
-        if len(window_candles) == 0:
-            window_candles = ltf_df.iloc[-4:]  # last ~1h of 15m candles
-
         sweep_found = False
         sweep_level = 0.0
 
@@ -210,7 +207,6 @@ class SilverBullet(BaseStrategy):
         if target_dist < cfg["min_target_pct"]:
             return None
 
-        from core.risk_manager import calculate_rr
         rr = calculate_rr(entry_price, stop_loss, tp1)
         if rr < cfg["min_rr"]:
             return None

@@ -26,6 +26,7 @@ import pandas as pd
 from strategies.base_strategy import BaseStrategy, EntrySetup, calc_atr
 from core.utils import get_logger
 from core import fvg_detector, order_block, market_structure
+from core.risk_manager import calculate_rr
 
 logger = get_logger(__name__)
 
@@ -210,7 +211,7 @@ class TrendPullback(BaseStrategy):
         if ltf_trend == htf_trend:
             aligned_count += 1
 
-        if aligned_count < 3:
+        if aligned_count < 2:
             return self._no_setup(f"TF alignment yetersiz ({aligned_count}/3)")
 
         direction = htf_trend
@@ -396,10 +397,14 @@ class TrendPullback(BaseStrategy):
         else:
             entry_price = zone["top"]
 
-        # If price already past the edge, use current price
+        # If price already past the edge, allow small overshoot but reject chase
         if direction == -1 and current_price < entry_price:
+            if entry_price - current_price > 0.3 * atr:
+                return None  # Too far past zone — chase entry
             entry_price = current_price
         elif direction == 1 and current_price > entry_price:
+            if current_price - entry_price > 0.3 * atr:
+                return None  # Too far past zone — chase entry
             entry_price = current_price
 
         # Decide entry type: limit if price is still inside zone, market if rejected
@@ -448,14 +453,18 @@ class TrendPullback(BaseStrategy):
             else:
                 stop_loss = entry_price - max_sl
 
-            # Recalc TPs with capped SL
+            # Recalc TPs: use better of structural TP and fixed R multiples
             risk = abs(entry_price - stop_loss)
             if direction == -1:
-                tp1 = entry_price - 2.0 * risk
-                tp2 = entry_price - 3.0 * risk
+                fixed_tp1 = entry_price - 2.0 * risk
+                fixed_tp2 = entry_price - 3.0 * risk
+                tp1 = min(tp1, fixed_tp1)  # Lower is better for short
+                tp2 = min(tp2, fixed_tp2)
             else:
-                tp1 = entry_price + 2.0 * risk
-                tp2 = entry_price + 3.0 * risk
+                fixed_tp1 = entry_price + 2.0 * risk
+                fixed_tp2 = entry_price + 3.0 * risk
+                tp1 = max(tp1, fixed_tp1)  # Higher is better for long
+                tp2 = max(tp2, fixed_tp2)
 
         # Dynamic min_rr
         min_rr = self._get_dynamic_min_rr(
@@ -464,7 +473,6 @@ class TrendPullback(BaseStrategy):
             analysis.get("in_kill_zone", False),
         )
 
-        from core.risk_manager import calculate_rr
         rr = calculate_rr(entry_price, stop_loss, tp1)
         if rr < min_rr:
             return None

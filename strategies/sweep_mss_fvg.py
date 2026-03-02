@@ -23,6 +23,7 @@ import pandas as pd
 from strategies.base_strategy import BaseStrategy, EntrySetup, calc_atr
 from core.utils import get_logger
 from core import fvg_detector, order_block, market_structure
+from core.risk_manager import calculate_rr
 
 logger = get_logger(__name__)
 
@@ -109,7 +110,7 @@ class SweepMssFvg(BaseStrategy):
 
         # 3. MSS after sweep — BOS or CHoCH in trend direction
         mss_lookback = cfg["mss_lookback"]
-        mtf_after = mtf_df.iloc[max(0, sweep_idx):sweep_idx + mss_lookback]
+        mtf_after = mtf_df.iloc[sweep_idx + 1:sweep_idx + 1 + mss_lookback]
 
         mss_found = False
         mss_level = 0.0
@@ -214,7 +215,6 @@ class SweepMssFvg(BaseStrategy):
             return None
         stop_loss, tp1, tp2 = result
 
-        from core.risk_manager import calculate_rr
         rr = calculate_rr(entry_price, stop_loss, tp1)
         if rr < self.get_config()["min_rr"]:
             return None

@@ -27,6 +27,7 @@ import pandas as pd
 from strategies.base_strategy import BaseStrategy, EntrySetup, calc_atr
 from core.utils import get_logger
 from core import fvg_detector, market_structure
+from core.risk_manager import calculate_rr
 
 logger = get_logger(__name__)
 
@@ -85,7 +86,7 @@ class FundingRateSqueeze(BaseStrategy):
 
         # 2. Compute z-score
         mean_rate = float(np.mean(rates))
-        std_rate = float(np.std(rates))
+        std_rate = float(np.std(rates, ddof=1))
         if std_rate == 0:
             return self._no_setup("Funding rate std=0")
 
@@ -170,13 +171,19 @@ class FundingRateSqueeze(BaseStrategy):
         mtf_df = self._get_tf_by_role(df_dict, "mtf") or ltf_df
         atr = calc_atr(ltf_df)
 
-        ref_level = fvg["bottom"] if direction == 1 else fvg["top"]
+        # Use swing level for SL reference (more structural than FVG boundary)
+        swings = market_structure.get_swing_levels(ltf_df, lookback=30)
+        if direction == 1:
+            lows = swings.get("swing_lows", [])
+            ref_level = float(lows[-1][1]) if lows else fvg["bottom"]
+        else:
+            highs = swings.get("swing_highs", [])
+            ref_level = float(highs[-1][1]) if highs else fvg["top"]
         result = self.calc_structural_sl_tp(direction, entry_price, ref_level, ltf_df, mtf_df, atr)
         if result is None:
             return None
         stop_loss, tp1, tp2 = result
 
-        from core.risk_manager import calculate_rr
         rr = calculate_rr(entry_price, stop_loss, tp1)
         if rr < self.get_config()["min_rr"]:
             return None

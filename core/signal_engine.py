@@ -192,6 +192,10 @@ def _has_displacement(df: pd.DataFrame, direction: int, lookback: int = 6,
     return False
 
 
+# Public aliases for strategy imports
+has_displacement = _has_displacement
+
+
 def _premium_discount_check(
     entry_price: float,
     direction_str: str,

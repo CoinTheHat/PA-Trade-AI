@@ -18,12 +18,12 @@ SHORT: inverse (all TF bearish, OB+FVG overlap in premium zone).
 """
 
 from typing import Optional
-import numpy as np
 import pandas as pd
 
 from strategies.base_strategy import BaseStrategy, EntrySetup, calc_atr
 from core.utils import get_logger
 from core import fvg_detector, order_block, market_structure
+from core.risk_manager import calculate_rr
 
 logger = get_logger(__name__)
 
@@ -68,8 +68,11 @@ class ObFvgConfluence(BaseStrategy):
         if len(nonzero) < 2:
             return self._no_setup(f"{len(nonzero)}/3 TF alignment (en az 2 gerekli)")
 
-        # Direction by majority vote
-        direction = 1 if sum(nonzero) > 0 else -1
+        # Direction by majority vote (reject ties)
+        total = sum(nonzero)
+        if total == 0:
+            return self._no_setup("TF conflict: yonler esit, net yonelim yok")
+        direction = 1 if total > 0 else -1
 
         # Count aligned TFs for confidence adjustment
         aligned_count = sum(1 for t in nonzero if t == direction)
@@ -205,7 +208,6 @@ class ObFvgConfluence(BaseStrategy):
             return None
         stop_loss, tp1, tp2 = result
 
-        from core.risk_manager import calculate_rr
         rr = calculate_rr(entry_price, stop_loss, tp1)
         if rr < self.get_config()["min_rr"]:
             return None

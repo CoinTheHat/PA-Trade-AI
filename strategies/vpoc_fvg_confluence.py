@@ -23,6 +23,7 @@ import pandas as pd
 from strategies.base_strategy import BaseStrategy, EntrySetup, calc_atr
 from core.utils import get_logger
 from core import fvg_detector, market_structure
+from core.risk_manager import calculate_rr
 from core.volume_profile import compute_volume_profile
 
 logger = get_logger(__name__)
@@ -170,7 +171,6 @@ class VpocFvgConfluence(BaseStrategy):
             return None
         stop_loss, tp1, tp2 = result
 
-        from core.risk_manager import calculate_rr
         rr = calculate_rr(entry_price, stop_loss, tp1)
         if rr < self.get_config()["min_rr"]:
             return None

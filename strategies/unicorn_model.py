@@ -18,12 +18,12 @@ SHORT: exact inverse.
 """
 
 from typing import Optional
-import numpy as np
 import pandas as pd
 
 from strategies.base_strategy import BaseStrategy, EntrySetup, calc_atr
 from core.utils import get_logger
 from core import fvg_detector, order_block
+from core.risk_manager import calculate_rr
 
 logger = get_logger(__name__)
 
@@ -113,7 +113,7 @@ class UnicornModel(BaseStrategy):
                 break
 
         if unicorn_zone is None:
-            return self._no_setup("FVG+Breaker overlap < 30%")
+            return self._no_setup(f"FVG+Breaker overlap < {cfg['min_overlap_pct']:.0f}%")
 
         # 4. Check price proximity
         current_price = float(ltf_df["close"].iloc[-1])
@@ -159,7 +159,6 @@ class UnicornModel(BaseStrategy):
             return None
         stop_loss, tp1, tp2 = result
 
-        from core.risk_manager import calculate_rr
         rr = calculate_rr(entry_price, stop_loss, tp1)
         if rr < self.get_config()["min_rr"]:
             return None
