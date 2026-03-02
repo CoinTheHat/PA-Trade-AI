@@ -557,6 +557,115 @@ class MarketScanner:
             logger.debug("SR proximity filter error: %s", e)
             return signal  # fail-open: don't block on error
 
+    @staticmethod
+    def _chase_entry_filter(signal, df_dict: dict, config: dict):
+        """Post-filter: reject signals where entry is far from nearest structural zone.
+
+        LONG entry far above demand (OBs + supports) → chasing a rally → reject
+        SHORT entry far below supply (OBs + resistances) → chasing a dump → reject
+
+        Threshold: 1.5x ATR from the nearest supporting zone.
+        Fail-open: if no zones found or error, allow signal through.
+        """
+        if signal is None:
+            return None
+
+        try:
+            from core import order_block, sr_channels
+
+            entry = signal.entry_price
+            direction = signal.direction
+
+            # Collect demand/supply zones from all timeframes
+            demand_levels = []   # support LONG (below entry)
+            supply_levels = []   # support SHORT (above entry)
+
+            tf_keys = list(df_dict.keys())
+
+            for tf_key in tf_keys:
+                df = df_dict.get(tf_key)
+                if df is None or df.empty:
+                    continue
+
+                # Order Blocks — most precise zones
+                try:
+                    obs = order_block.get_active_obs(df, lookback=150)
+                    for ob in obs[:6]:
+                        if ob["direction"] == 1:  # bullish OB = demand
+                            demand_levels.append(ob["top"])
+                        else:  # bearish OB = supply
+                            supply_levels.append(ob["bottom"])
+                except Exception:
+                    pass
+
+                # SR Channels — classify by position relative to entry
+                try:
+                    channels = sr_channels.get_sr_channels(
+                        df, prd=10, channel_w_pct=5.0, max_channels=6, min_strength=2,
+                    )
+                    for ch in channels:
+                        center = ch["center"]
+                        if center < entry:
+                            demand_levels.append(center)
+                        else:
+                            supply_levels.append(center)
+                except Exception:
+                    pass
+
+            # Calculate ATR from LTF
+            ltf_key = tf_keys[-1] if tf_keys else None
+            ltf_df = df_dict.get(ltf_key) if ltf_key else None
+            if ltf_df is None or len(ltf_df) < 15:
+                return signal
+
+            atr = float(
+                (ltf_df["high"] - ltf_df["low"]).rolling(14).mean().iloc[-1]
+            )
+            if atr <= 0:
+                return signal
+
+            chase_threshold = atr * 1.5
+
+            if direction == "long" and demand_levels:
+                demands_below = [d for d in demand_levels if d < entry]
+                if demands_below:
+                    nearest_demand = max(demands_below)
+                    distance = entry - nearest_demand
+                    if distance > chase_threshold:
+                        logger.info(
+                            "[CHASE-FILTER] %s LONG rejected: entry %.4f is %.1f ATR "
+                            "(%.2f%%) above nearest demand %.4f — chasing rally",
+                            signal.pair, entry, distance / atr,
+                            distance / entry * 100, nearest_demand,
+                        )
+                        return None
+
+            elif direction == "short" and supply_levels:
+                supplies_above = [s for s in supply_levels if s > entry]
+                if supplies_above:
+                    nearest_supply = min(supplies_above)
+                    distance = nearest_supply - entry
+                    if distance > chase_threshold:
+                        logger.info(
+                            "[CHASE-FILTER] %s SHORT rejected: entry %.4f is %.1f ATR "
+                            "(%.2f%%) below nearest supply %.4f — chasing dump",
+                            signal.pair, entry, distance / atr,
+                            distance / entry * 100, nearest_supply,
+                        )
+                        return None
+
+            return signal
+
+        except Exception as e:
+            logger.debug("Chase entry filter error: %s", e)
+            return signal  # fail-open
+
+    def _post_filters(self, signal, df_dict: dict, config: dict):
+        """Chain all post-analysis signal filters."""
+        signal = self._sr_proximity_filter(signal, df_dict, config)
+        signal = self._chase_entry_filter(signal, df_dict, config)
+        return signal
+
     async def scan_pair(
         self,
         pair: str,
@@ -906,7 +1015,7 @@ class MarketScanner:
                             "recommendation": ai_result["trigger_reason"],
                         },
                     )
-                    return self._sr_proximity_filter(signal, df_dict, config)
+                    return self._post_filters(signal, df_dict, config)
             except Exception as e:
                 logger.error("AI-first scan failed for %s: %s", pair, e)
 
@@ -991,7 +1100,7 @@ class MarketScanner:
                                             "recommendation": ai_result["trigger_reason"],
                                         },
                                     )
-                                    return self._sr_proximity_filter(signal, df_dict, config)
+                                    return self._post_filters(signal, df_dict, config)
                     except Exception as retry_err:
                         logger.error("AI retry also failed for %s: %s", pair, retry_err)
 
@@ -1016,7 +1125,7 @@ class MarketScanner:
                 force_entry=force_entry,
                 ai_config=self.config.get("ai"),
             )
-            return self._sr_proximity_filter(signal, df_dict, config)
+            return self._post_filters(signal, df_dict, config)
 
         return None
 

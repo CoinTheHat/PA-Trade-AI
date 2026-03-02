@@ -908,9 +908,12 @@ TP KURALLARI (SCAN MODU — SIKI):
 ═══════════════════════════════════════════════════
 H. GİRİŞ ZAMANLAMA & FOMO KURALLARI
 ═══════════════════════════════════════════════════
-- Eğer ideal giriş bölgesi (OB, FVG, S/R) fiyattan UZAKSA → SİNYAL ÜRETME (entry = 0).
+- LONG giriş = Demand zone'un (OB, FVG, destek) YAKININDA olmalı. Yükselişin tepesinden ASLA.
+- SHORT giriş = Supply zone'un (OB, FVG, direnç) YAKININDA olmalı. Düşüşün dibinden ASLA.
+- entry_price her zaman yapısal bölgenin kendisi olmalı, current_price DEĞİL.
+- Eğer current_price yapısal bölgeden UZAKSA (bölgeyi geçmiş, ralli yapmış) → SİNYAL ÜRETME (entry = 0).
 - SADECE current_price o bölgenin İÇİNDEYSE veya ÇOK YAKINSA → market giriş ver.
-- BREAKOUT TEPESİNDEN girme! Retest ŞART. Fiyat henüz geri çekilmediyse → entry = 0 veya limit_entry kullan.
+- BREAKOUT TEPESİNDEN girme! Retest ŞART. Fiyat henüz geri çekilmediyse → entry = 0.
 - BTC ile çelişen yönde sinyal = FOMO → YASAK.
 
 ═══════════════════════════════════════════════════
@@ -1051,9 +1054,12 @@ TP KURALLARI (ANALYZE MODU — TAMAMEN SERBEST):
 ═══════════════════════════════════════════════════
 H. GİRİŞ ZAMANLAMA & FOMO KURALLARI
 ═══════════════════════════════════════════════════
-- Eğer ideal giriş bölgesi fiyattan UZAKSA → SİNYAL ÜRETME (entry = 0).
+- LONG giriş = Demand zone'un (OB, FVG, destek) YAKININDA olmalı. Yükselişin tepesinden ASLA.
+- SHORT giriş = Supply zone'un (OB, FVG, direnç) YAKININDA olmalı. Düşüşün dibinden ASLA.
+- entry_price her zaman yapısal bölgenin kendisi olmalı, current_price DEĞİL.
+- Eğer current_price yapısal bölgeden UZAKSA → SİNYAL ÜRETME (entry = 0).
 - SADECE current_price o bölgenin İÇİNDEYSE veya ÇOK YAKINSA → market giriş ver.
-- BREAKOUT TEPESİNDEN girme! Retest ŞART.
+- BREAKOUT TEPESİNDEN girme! Retest ŞART. Fiyat geri çekilmediyse → entry = 0.
 - BTC ile çelişen yönde sinyal = FOMO → YASAK.
 
 ═══════════════════════════════════════════════════
