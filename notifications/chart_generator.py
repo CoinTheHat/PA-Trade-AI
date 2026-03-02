@@ -235,23 +235,7 @@ def generate_chart(
             )
             drawn_levels.append(range_low)
 
-        # ── 3. FVG zones ─────────────────────────────────────────────
-        fvgs = analysis_data.get("fvgs", [])
-        for fvg in fvgs[:MAX_LEVELS]:
-            bottom = fvg.get("bottom", 0)
-            top = fvg.get("top", 0)
-            if bottom > 0 and top > 0 and _in_view(bottom, top, price_min, price_max):
-                ax.axhspan(bottom, top, alpha=0.15, color=CLR_FVG, zorder=1)
-                mid = (bottom + top) / 2
-                _fvg_tf = fvg.get("tf", "").upper()
-                _fvg_dir = "Bull" if fvg.get("direction", 0) == 1 else "Bear"
-                ax.text(
-                    n_bars + 0.5, mid,
-                    f" FVG {_fvg_tf} {_fvg_dir}",
-                    color=CLR_FVG, fontsize=10, va="center", alpha=0.9, fontweight="bold",
-                )
-
-        # ── 4. OB zones ──────────────────────────────────────────────
+        # ── 3. OB zones ──────────────────────────────────────────────
         obs = analysis_data.get("obs", [])
         for ob in obs[:MAX_LEVELS]:
             bottom = ob.get("bottom", 0)
@@ -281,22 +265,6 @@ def generate_chart(
                     n_bars + 0.5, mid,
                     f" FTR {_ftr_tf} {_ftr_dir}",
                     color=CLR_FTR, fontsize=10, va="center", alpha=0.9, fontweight="bold",
-                )
-
-        # ── 4c. Breaker Block zones ─────────────────────────────────
-        breakers = analysis_data.get("breakers", [])
-        for br in breakers[:MAX_LEVELS]:
-            bottom = br.get("bottom", 0)
-            top = br.get("top", 0)
-            if bottom > 0 and top > 0 and _in_view(bottom, top, price_min, price_max):
-                ax.axhspan(bottom, top, alpha=0.15, color=CLR_BREAKER, zorder=1)
-                mid = (bottom + top) / 2
-                _br_tf = br.get("tf", "").upper()
-                _br_dir = "Bull" if br.get("direction", 0) == 1 else "Bear"
-                ax.text(
-                    n_bars + 0.5, mid,
-                    f" BRK {_br_tf} {_br_dir}",
-                    color=CLR_BREAKER, fontsize=10, va="center", alpha=0.9, fontweight="bold",
                 )
 
         # ── 5 & 6. Support & Resistance levels ──────────────────────
@@ -365,53 +333,7 @@ def generate_chart(
                 )
                 drawn_levels.append(level)
 
-        # ── 7. Liquidity levels ──────────────────────────────────────
-        sellside_liq = analysis_data.get("sellside_liq")
-        buyside_liq = analysis_data.get("buyside_liq")
-
-        if sellside_liq and sellside_liq > 0 and _in_view(sellside_liq, sellside_liq, price_min, price_max) and not _level_too_close(sellside_liq):
-            ax.axhline(
-                y=sellside_liq, color=CLR_SELLSIDE_LIQ, linestyle="--",
-                linewidth=1.0, alpha=0.7, zorder=2,
-            )
-            ax.text(
-                n_bars + 0.5, sellside_liq,
-                f" LIQ SSL ${sellside_liq:,.{_decimals(sellside_liq)}f}",
-                color=CLR_SELLSIDE_LIQ, fontsize=10, va="center", fontweight="bold",
-            )
-            drawn_levels.append(sellside_liq)
-
-        if buyside_liq and buyside_liq > 0 and _in_view(buyside_liq, buyside_liq, price_min, price_max) and not _level_too_close(buyside_liq):
-            ax.axhline(
-                y=buyside_liq, color=CLR_BUYSIDE_LIQ, linestyle="--",
-                linewidth=1.0, alpha=0.7, zorder=2,
-            )
-            ax.text(
-                n_bars + 0.5, buyside_liq,
-                f" LIQ BSL ${buyside_liq:,.{_decimals(buyside_liq)}f}",
-                color=CLR_BUYSIDE_LIQ, fontsize=10, va="center", fontweight="bold",
-            )
-            drawn_levels.append(buyside_liq)
-
-        # ── 7b. Swing point markers (triangles) ─────────────────────
-        try:
-            if "swing_high" in df_ltf.columns and "swing_low" in df_ltf.columns:
-                plot_df = df_ltf.iloc[-last_n:] if len(df_ltf) > last_n else df_ltf
-                for i in range(len(plot_df)):
-                    if plot_df["swing_high"].iloc[i]:
-                        ax.annotate(
-                            "▼", xy=(i, float(plot_df["high"].iloc[i])),
-                            fontsize=8, color=CLR_RESISTANCE, ha="center", va="bottom",
-                        )
-                    if plot_df["swing_low"].iloc[i]:
-                        ax.annotate(
-                            "▲", xy=(i, float(plot_df["low"].iloc[i])),
-                            fontsize=8, color=CLR_SUPPORT, ha="center", va="top",
-                        )
-        except Exception:
-            pass
-
-        # ── 7c. Trend lines (LuxAlgo Trendlines with Breaks) ────
+        # ── 7. Trend lines (LuxAlgo Trendlines with Breaks) ────
         try:
             if "swing_high" in df_ltf.columns and "swing_low" in df_ltf.columns:
                 lux_length = 14
@@ -466,40 +388,6 @@ def generate_chart(
                         ax.plot([x0, x1], [y0, y1], color=CLR_SUPPORT, linewidth=1.5, alpha=0.9, linestyle="--")
         except Exception as e:
             logger.error("LuxAlgo trendline error: %s", e)
-
-        # ── 7d. BOS/CHoCH annotations ──────────────────────────────
-        try:
-            plot_df = df_ltf.iloc[-last_n:] if len(df_ltf) > last_n else df_ltf
-            if "bos" in plot_df.columns:
-                for i in range(len(plot_df)):
-                    bos_val = plot_df["bos"].iloc[i]
-                    if bos_val == 1:
-                        ax.annotate(
-                            "BOS", xy=(i, float(plot_df["high"].iloc[i])),
-                            fontsize=8, color="#4CAF50", ha="center", va="bottom", alpha=0.8,
-                        )
-                    elif bos_val == -1:
-                        ax.annotate(
-                            "BOS", xy=(i, float(plot_df["low"].iloc[i])),
-                            fontsize=8, color="#f44336", ha="center", va="top", alpha=0.8,
-                        )
-            if "choch" in plot_df.columns:
-                for i in range(len(plot_df)):
-                    choch_val = plot_df["choch"].iloc[i]
-                    if choch_val == 1:
-                        ax.annotate(
-                            "CHoCH", xy=(i, float(plot_df["high"].iloc[i])),
-                            fontsize=9, color="#4CAF50", ha="center", va="bottom",
-                            alpha=0.9, fontweight="bold",
-                        )
-                    elif choch_val == -1:
-                        ax.annotate(
-                            "CHoCH", xy=(i, float(plot_df["low"].iloc[i])),
-                            fontsize=9, color="#f44336", ha="center", va="top",
-                            alpha=0.9, fontweight="bold",
-                        )
-        except Exception:
-            pass
 
         # ── 8. Entry / SL / TP lines + risk/reward zones ─────────────
         if signal:
@@ -615,12 +503,8 @@ def generate_chart(
 
         # ── Legend ───────────────────────────────────────────────────
         legend_patches = []
-        if fvgs:
-            legend_patches.append(mpatches.Patch(color=CLR_FVG, alpha=0.3, label="FVG"))
         if obs:
             legend_patches.append(mpatches.Patch(color=CLR_OB, alpha=0.3, label="OB"))
-        if breakers:
-            legend_patches.append(mpatches.Patch(color=CLR_BREAKER, alpha=0.3, label="Breaker"))
         if supports:
             legend_patches.append(mpatches.Patch(color=CLR_SUPPORT, alpha=0.7, label="Destek"))
         if resistances:
