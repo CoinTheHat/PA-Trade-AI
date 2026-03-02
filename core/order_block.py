@@ -245,70 +245,182 @@ def get_active_obs(df: pd.DataFrame, lookback: int = 150) -> list[dict]:
 def detect_breaker_blocks(
     df: pd.DataFrame, swing_length: int = 5
 ) -> pd.DataFrame:
-    """Detect Breaker Blocks — failed Order Blocks that flip direction.
+    """Detect Breaker Blocks using MSS-based approach (LuxAlgo style).
 
-    When an OB is mitigated (price swept through it) and then price reverses,
-    the OB zone becomes a breaker block acting as support/resistance in the
-    opposite direction.
+    On Market Structure Shift (MSS):
+    - Bullish BB (+BB): When price breaks above a swing high after a lower-low
+      sequence, find the first GREEN candle in the leg from that swing high
+      back to the previous swing low. That candle = bullish breaker (support).
+    - Bearish BB (-BB): When price breaks below a swing low after a higher-high
+      sequence, find the first RED candle in the leg from that swing low back
+      to the previous swing high. That candle = bearish breaker (resistance).
 
     Adds columns:
         breaker (int): 1=bullish breaker, -1=bearish breaker, 0=none
         breaker_top (float)
         breaker_bottom (float)
     """
-    if "ob" not in df.columns:
-        detect_order_blocks(df, swing_length)
-    if "ob_mitigated" not in df.columns:
-        check_ob_mitigation(df)
+    validate_ohlcv(df)
 
-    breaker = np.zeros(len(df), dtype=int)
-    breaker_top = np.full(len(df), np.nan)
-    breaker_bottom = np.full(len(df), np.nan)
+    n = len(df)
+    if n < swing_length * 2 + 5:
+        df["breaker"] = 0
+        df["breaker_top"] = np.nan
+        df["breaker_bottom"] = np.nan
+        return df
 
-    # Track mitigated OBs and check if price reverses back into the zone
-    mitigated_obs = []  # (ob_idx, direction, top, bottom, mitigated_at)
+    high = df["high"].values
+    low = df["low"].values
+    close = df["close"].values
+    open_ = df["open"].values
 
-    for i in range(len(df)):
-        # Detect newly mitigated OBs
-        if df["ob"].iloc[i] != 0 and df["ob_mitigated"].iloc[i]:
-            mitigated_obs.append(
-                (i, df["ob"].iloc[i], df["ob_top"].iloc[i], df["ob_bottom"].iloc[i], i)
-            )
+    # ── Build ZigZag swing points ──────────────────────────────────
+    is_sh = np.zeros(n, dtype=bool)
+    is_sl = np.zeros(n, dtype=bool)
+    for i in range(swing_length, n - swing_length):
+        if high[i] == np.max(high[i - swing_length: i + swing_length + 1]):
+            is_sh[i] = True
+        if low[i] == np.min(low[i - swing_length: i + swing_length + 1]):
+            is_sl[i] = True
 
-        # Check if price returns to mitigated OB zone
-        remaining = []
-        for ob_idx, direction, top, bottom, mit_at in mitigated_obs:
-            if i <= mit_at:
-                remaining.append((ob_idx, direction, top, bottom, mit_at))
-                continue
+    # Collect alternating ZigZag sequence: (bar_index, direction, price)
+    # direction: 1=swing high, -1=swing low
+    zz_points = []  # [(idx, dir, price), ...]
+    for i in range(n):
+        if is_sh[i]:
+            if not zz_points or zz_points[-1][1] != 1:
+                zz_points.append((i, 1, high[i]))
+            elif zz_points[-1][1] == 1 and high[i] > zz_points[-1][2]:
+                zz_points[-1] = (i, 1, high[i])
+        if is_sl[i]:
+            if not zz_points or zz_points[-1][1] != -1:
+                zz_points.append((i, -1, low[i]))
+            elif zz_points[-1][1] == -1 and low[i] < zz_points[-1][2]:
+                zz_points[-1] = (i, -1, low[i])
 
-            # Bullish OB was mitigated (price went below) → becomes bearish breaker
-            # if price returns up into the zone
-            if direction == 1 and df["high"].iloc[i] >= bottom and df["close"].iloc[i] <= top:
-                breaker[i] = -1  # Bearish breaker
-                breaker_top[i] = top
-                breaker_bottom[i] = bottom
-                continue
+    breaker = np.zeros(n, dtype=int)
+    breaker_top = np.full(n, np.nan)
+    breaker_bottom = np.full(n, np.nan)
 
-            # Bearish OB was mitigated (price went above) → becomes bullish breaker
-            if direction == -1 and df["low"].iloc[i] <= top and df["close"].iloc[i] >= bottom:
-                breaker[i] = 1  # Bullish breaker
-                breaker_top[i] = top
-                breaker_bottom[i] = bottom
-                continue
+    # ── Scan for MSS and create breaker blocks ─────────────────────
+    mss_dir = 0  # current market structure direction
+    # We need at least 5 ZZ points for the pattern (A, B, C, D, E)
+    # Build a map: for each bar, which ZZ points are confirmed
+    zz_idx = 0  # how many ZZ points confirmed so far
+    zz_bar_map = []  # zz_bar_map[bar] = number of confirmed zz points
 
-            remaining.append((ob_idx, direction, top, bottom, mit_at))
-        mitigated_obs = remaining
+    for i in range(n):
+        # Confirm ZZ points that are swing_length bars old (pivot confirmed)
+        while zz_idx < len(zz_points) and zz_points[zz_idx][0] + swing_length <= i:
+            zz_idx += 1
+        zz_bar_map.append(zz_idx)
 
-        # Age out stale mitigated OBs (avoid O(N^2) loop growth)
-        mitigated_obs = [m for m in mitigated_obs if i - m[4] < 200]
+    for i in range(swing_length + 1, n):
+        confirmed = zz_bar_map[i]
+        if confirmed < 3:
+            continue
+
+        # Get last few confirmed ZZ points
+        # Find the most recent swing high and swing low
+        recent_high_idx = None  # index into zz_points
+        recent_low_idx = None
+        for z in range(confirmed - 1, -1, -1):
+            if zz_points[z][1] == 1 and recent_high_idx is None:
+                recent_high_idx = z
+            if zz_points[z][1] == -1 and recent_low_idx is None:
+                recent_low_idx = z
+            if recent_high_idx is not None and recent_low_idx is not None:
+                break
+
+        if recent_high_idx is None or recent_low_idx is None:
+            continue
+
+        rh_bar, _, rh_price = zz_points[recent_high_idx]
+        rl_bar, _, rl_price = zz_points[recent_low_idx]
+
+        # ── MSS Bullish: close breaks above recent swing high ──────
+        if (close[i] > rh_price and (i == 0 or close[i - 1] <= rh_price)
+                and mss_dir < 1):
+            # Need pattern: ... C(low) → D(high=rh) → E(low)
+            # E must be lower than C (lower low confirms bearish structure)
+            # D = recent_high, E = the low AFTER D
+            d_idx = recent_high_idx
+            # E = the swing low after D
+            e_idx = None
+            for z in range(d_idx + 1, confirmed):
+                if zz_points[z][1] == -1:
+                    e_idx = z
+                    break
+            # C = the swing low before D
+            c_idx = None
+            for z in range(d_idx - 1, -1, -1):
+                if zz_points[z][1] == -1:
+                    c_idx = z
+                    break
+
+            if e_idx is not None and c_idx is not None:
+                e_price = zz_points[e_idx][2]
+                c_price = zz_points[c_idx][2]
+                c_bar = zz_points[c_idx][0]
+                d_bar = zz_points[d_idx][0]
+
+                if e_price < c_price and d_bar > c_bar:
+                    # Search from D backward to C for first GREEN candle
+                    for j in range(d_bar, c_bar - 1, -1):
+                        if j < 0 or j >= n:
+                            continue
+                        if close[j] > open_[j]:  # Green candle
+                            breaker[i] = 1  # Bullish breaker
+                            breaker_top[i] = high[j]
+                            breaker_bottom[i] = low[j]
+                            break
+
+            mss_dir = 1
+
+        # ── MSS Bearish: close breaks below recent swing low ──────
+        elif (close[i] < rl_price and (i == 0 or close[i - 1] >= rl_price)
+                and mss_dir > -1):
+            # Need pattern: ... C(high) → D(low=rl) → E(high)
+            # E must be higher than C (higher high confirms bullish structure)
+            d_idx = recent_low_idx
+            # E = the swing high after D
+            e_idx = None
+            for z in range(d_idx + 1, confirmed):
+                if zz_points[z][1] == 1:
+                    e_idx = z
+                    break
+            # C = the swing high before D
+            c_idx = None
+            for z in range(d_idx - 1, -1, -1):
+                if zz_points[z][1] == 1:
+                    c_idx = z
+                    break
+
+            if e_idx is not None and c_idx is not None:
+                e_price = zz_points[e_idx][2]
+                c_price = zz_points[c_idx][2]
+                c_bar = zz_points[c_idx][0]
+                d_bar = zz_points[d_idx][0]
+
+                if e_price > c_price and d_bar > c_bar:
+                    # Search from D backward to C for first RED candle
+                    for j in range(d_bar, c_bar - 1, -1):
+                        if j < 0 or j >= n:
+                            continue
+                        if close[j] < open_[j]:  # Red candle
+                            breaker[i] = -1  # Bearish breaker
+                            breaker_top[i] = high[j]
+                            breaker_bottom[i] = low[j]
+                            break
+
+            mss_dir = -1
 
     df["breaker"] = breaker
     df["breaker_top"] = breaker_top
     df["breaker_bottom"] = breaker_bottom
 
     logger.debug(
-        "Breaker Blocks: %d bullish, %d bearish",
+        "Breaker Blocks (MSS-based): %d bullish, %d bearish",
         (df["breaker"] == 1).sum(),
         (df["breaker"] == -1).sum(),
     )
@@ -318,14 +430,16 @@ def detect_breaker_blocks(
 def get_active_breakers(df: pd.DataFrame, lookback: int = 100) -> list[dict]:
     """Return list of unmitigated breaker blocks within lookback.
 
-    A breaker is considered mitigated if price has traded through it
-    after it was detected.
+    A breaker is mitigated when price closes through it:
+    - Bullish breaker (+BB): mitigated if close < bottom
+    - Bearish breaker (-BB): mitigated if close > top
     """
     if "breaker" not in df.columns:
         detect_breaker_blocks(df)
 
     start_idx = max(0, len(df) - lookback)
     current_price = df["close"].iloc[-1]
+    close = df["close"].values
     active = []
 
     for i in range(start_idx, len(df)):
@@ -339,12 +453,12 @@ def get_active_breakers(df: pd.DataFrame, lookback: int = 100) -> list[dict]:
         # Check if breaker has been mitigated since detection
         mitigated = False
         for j in range(i + 1, len(df)):
-            if direction == 1:  # Bullish breaker — mitigated if price drops below bottom
-                if df["low"].iloc[j] < bottom:
+            if direction == 1:  # Bullish breaker — mitigated if close below bottom
+                if close[j] < bottom:
                     mitigated = True
                     break
-            else:  # Bearish breaker — mitigated if price rises above top
-                if df["high"].iloc[j] > top:
+            else:  # Bearish breaker — mitigated if close above top
+                if close[j] > top:
                     mitigated = True
                     break
 
