@@ -1321,6 +1321,20 @@ class MarketScanner:
                     score = signal.confidence_score
                     if signal.ai_analysis:
                         ai_commentary = signal.ai_analysis.get("analysis", "")
+                    # Populate setups so detailed format is used
+                    _concept = signal.strategy_name or ""
+                    if _concept.startswith("AI ("):
+                        _concept = _concept[4:-1] if _concept.endswith(")") else _concept[4:]
+                    setups.append({
+                        "signal": signal,
+                        "confidence": score,
+                        "concept_name": _concept,
+                        "concept_score": 0,
+                        "analysis": ai_commentary,
+                        "risk_assessment": signal.ai_analysis.get("risk_assessment", "") if signal.ai_analysis else "",
+                        "red_flags": signal.ai_analysis.get("red_flags", []) if signal.ai_analysis else [],
+                        "trigger_conditions": [signal.trigger_reason] if signal.trigger_reason else [],
+                    })
                 else:
                     sweep_occurred = (mtf_df["sweep"] != 0).any() if "sweep" in mtf_df.columns else False
                     score_data = {
@@ -1447,6 +1461,18 @@ class MarketScanner:
                                     signal.limit_reason = "Giri\u015f-SL ortas\u0131 (yap\u0131sal seviye bulunamad\u0131)"
 
                                 has_setup = True
+
+                                # Populate setups so detailed format is used
+                                setups.append({
+                                    "signal": signal,
+                                    "confidence": ai_confidence,
+                                    "concept_name": _ai_res.get("strategy_type", "analyze"),
+                                    "concept_score": 0,
+                                    "analysis": ai_commentary,
+                                    "risk_assessment": _ai_res.get("risk_assessment", ""),
+                                    "red_flags": red_flags,
+                                    "trigger_conditions": [_ai_res.get("trigger_reason", "")] if _ai_res.get("trigger_reason") else [],
+                                })
             except Exception as e:
                 logger.error("Post-analysis AI failed for %s: %s", pair, e)
 
