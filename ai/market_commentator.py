@@ -1495,18 +1495,44 @@ def _get_trading_concepts(is_crypto: bool, config: dict | None = None) -> str:
             continue
         concept_text = f"{idx}. {concept['name']}:\n{concept['description']}"
 
-        # Görsel referans açıklaması varsa ekle
+        # Görsel referans açıklaması varsa ekle (multi-image destekli)
         vis = STRATEGY_VISUAL_DESCRIPTIONS.get(cid)
         if vis and not vis.get("error"):
             parts = []
-            if vis.get("visual_description"):
-                parts.append(f"[Gorsel Referans] {vis['visual_description']}")
-            if vis.get("key_visual_elements"):
-                parts.append("Gorsel unsurlar: " + " | ".join(vis["key_visual_elements"]))
-            if vis.get("pattern_quality_markers"):
-                parts.append("Kalite isaretleri: " + " | ".join(vis["pattern_quality_markers"]))
-            if vis.get("what_to_avoid"):
-                parts.append("Kacin: " + " | ".join(vis["what_to_avoid"]))
+
+            # Long setup görsel referansı
+            long_vis = vis.get("long_setup")
+            if long_vis and long_vis.get("visual_description"):
+                parts.append(f"[LONG Setup Gorsel] {long_vis['visual_description']}")
+                if long_vis.get("key_visual_elements"):
+                    parts.append("  LONG unsurlar: " + " | ".join(long_vis["key_visual_elements"]))
+
+            # Short setup görsel referansı
+            short_vis = vis.get("short_setup")
+            if short_vis and short_vis.get("visual_description"):
+                parts.append(f"[SHORT Setup Gorsel] {short_vis['visual_description']}")
+                if short_vis.get("key_visual_elements"):
+                    parts.append("  SHORT unsurlar: " + " | ".join(short_vis["key_visual_elements"]))
+
+            # Eğitim notları
+            for edu in vis.get("educational", []):
+                if edu.get("visual_description"):
+                    parts.append(f"[Egitim Notu] {edu['visual_description']}")
+
+            # Eski format fallback (tek görselli konseptler)
+            if not long_vis and not short_vis:
+                if vis.get("visual_description"):
+                    parts.append(f"[Gorsel Referans] {vis['visual_description']}")
+                if vis.get("key_visual_elements"):
+                    parts.append("Gorsel unsurlar: " + " | ".join(vis["key_visual_elements"]))
+
+            # Kalite işaretleri + kaçınılacaklar (herhangi kaynaktan)
+            src = long_vis or short_vis or vis
+            if src.get("pattern_quality_markers"):
+                parts.append("Kalite isaretleri: " + " | ".join(src["pattern_quality_markers"]))
+            if src.get("what_to_avoid"):
+                parts.append("Kacin: " + " | ".join(src["what_to_avoid"]))
+
             if parts:
                 concept_text += "\n" + "\n".join(parts)
 
