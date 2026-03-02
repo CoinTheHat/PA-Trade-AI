@@ -76,6 +76,7 @@ CLR_TEXT = "#d1d4dc"
 CLR_CURRENT = "#888888"
 CLR_RANGE = "#607D8B"
 CLR_FTR = "#E91E63"  # Pink — distinct from OB(orange), FVG(blue)
+CLR_BREAKER = "#00BCD4"  # Cyan — distinct from OB, FVG, FTR
 
 # Max levels to draw (prevent clutter)
 MAX_LEVELS = 4
@@ -280,6 +281,22 @@ def generate_chart(
                     n_bars + 0.5, mid,
                     f" FTR {_ftr_tf} {_ftr_dir}",
                     color=CLR_FTR, fontsize=10, va="center", alpha=0.9, fontweight="bold",
+                )
+
+        # ── 4c. Breaker Block zones ─────────────────────────────────
+        breakers = analysis_data.get("breakers", [])
+        for br in breakers[:MAX_LEVELS]:
+            bottom = br.get("bottom", 0)
+            top = br.get("top", 0)
+            if bottom > 0 and top > 0 and _in_view(bottom, top, price_min, price_max):
+                ax.axhspan(bottom, top, alpha=0.15, color=CLR_BREAKER, zorder=1)
+                mid = (bottom + top) / 2
+                _br_tf = br.get("tf", "").upper()
+                _br_dir = "Bull" if br.get("direction", 0) == 1 else "Bear"
+                ax.text(
+                    n_bars + 0.5, mid,
+                    f" BRK {_br_tf} {_br_dir}",
+                    color=CLR_BREAKER, fontsize=10, va="center", alpha=0.9, fontweight="bold",
                 )
 
         # ── 5 & 6. Support & Resistance levels ──────────────────────
@@ -602,6 +619,8 @@ def generate_chart(
             legend_patches.append(mpatches.Patch(color=CLR_FVG, alpha=0.3, label="FVG"))
         if obs:
             legend_patches.append(mpatches.Patch(color=CLR_OB, alpha=0.3, label="OB"))
+        if breakers:
+            legend_patches.append(mpatches.Patch(color=CLR_BREAKER, alpha=0.3, label="Breaker"))
         if supports:
             legend_patches.append(mpatches.Patch(color=CLR_SUPPORT, alpha=0.7, label="Destek"))
         if resistances:
@@ -736,6 +755,7 @@ def extract_analysis_data(
         "fvgs": [],
         "obs": [],
         "ftrs": [],
+        "breakers": [],
         "supports": [],
         "resistances": [],
         "sellside_liq": None,
@@ -792,6 +812,21 @@ def extract_analysis_data(
             pass
     data["ftrs"] = data["ftrs"][:MAX_LEVELS]
 
+    # ── Collect Breaker Blocks (all TFs) ───────────────────────────
+    for search_tf, search_df in [(htf, htf_df), (mtf, mtf_df), (ltf, ltf_df)]:
+        try:
+            breakers = order_block.get_active_breakers(search_df, lookback=100)
+            for br in breakers[:3]:
+                data["breakers"].append({
+                    "bottom": br["bottom"],
+                    "top": br["top"],
+                    "direction": br["direction"],
+                    "tf": search_tf,
+                })
+        except Exception:
+            pass
+    data["breakers"] = data["breakers"][:MAX_LEVELS]
+
     # ── Supports & Resistances ────────────────────────────────────
 
     # From OBs
@@ -813,6 +848,18 @@ def extract_analysis_data(
             "label": f"FTR ({ftr.get('tf', '')})",
         }
         if ftr["direction"] == 1:
+            data["supports"].append(level_entry)
+        else:
+            data["resistances"].append(level_entry)
+
+    # From Breaker Blocks (act as S/R — bullish breaker=support, bearish=resistance)
+    for br in data["breakers"]:
+        mid = (br["bottom"] + br["top"]) / 2
+        level_entry = {
+            "price": mid,
+            "label": f"Breaker ({br.get('tf', '')})",
+        }
+        if br["direction"] == 1:
             data["supports"].append(level_entry)
         else:
             data["resistances"].append(level_entry)

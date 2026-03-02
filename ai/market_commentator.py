@@ -1116,6 +1116,8 @@ FVG (cizili):
   {htf_fvgs}
 FTR ZONES (cizili):
   {htf_ftrs}
+BREAKER BLOCKS:
+  {htf_breakers}
 LIKIDITE:
   Sellside: {htf_sellside_liq}
   Buyside: {htf_buyside_liq}
@@ -1140,6 +1142,8 @@ FVG (cizili):
   {mtf_fvgs}
 FTR ZONES (cizili):
   {mtf_ftrs}
+BREAKER BLOCKS:
+  {mtf_breakers}
 LIKIDITE:
   Sellside: {mtf_sellside_liq}
   Buyside: {mtf_buyside_liq}
@@ -1165,6 +1169,8 @@ FVG (cizili):
   {ltf_fvgs}
 FTR ZONES (cizili):
   {ltf_ftrs}
+BREAKER BLOCKS:
+  {ltf_breakers}
 LIKIDITE:
   Son Sweep: {ltf_sweep_info}
 RSI (14): {ltf_rsi}
@@ -1654,6 +1660,19 @@ def package_market_data(
         except Exception:
             return "N/A"
 
+    def _fmt_breakers(df, n=5):
+        try:
+            breakers = order_block.get_active_breakers(df, lookback=100)
+            if not breakers:
+                return "Yok"
+            lines = []
+            for br in breakers[:n]:
+                d = "Bullish" if br["direction"] == 1 else "Bearish"
+                lines.append(f"{d} [{_pfmt(br['bottom'])} - {_pfmt(br['top'])}] age={br['age']}")
+            return " | ".join(lines)
+        except Exception:
+            return "N/A"
+
     def _get_rsi(df):
         """Extract RSI value from df with zone label."""
         if "rsi" in df.columns:
@@ -1927,6 +1946,10 @@ def package_market_data(
         "ltf_ftrs": _fmt_ftrs(ltf_df),
         "mtf_ftrs": _fmt_ftrs(mtf_df),
         "htf_ftrs": _fmt_ftrs(htf_df),
+        # Breaker Blocks
+        "ltf_breakers": _fmt_breakers(ltf_df),
+        "mtf_breakers": _fmt_breakers(mtf_df),
+        "htf_breakers": _fmt_breakers(htf_df),
         # Per-TF liquidity
         "htf_sellside_liq": htf_sellside_liq,
         "htf_buyside_liq": htf_buyside_liq,
