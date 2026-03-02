@@ -144,7 +144,7 @@ def _overlay_env_secrets(config: dict) -> None:
         ("TELEGRAM_BOT_TOKEN", ("telegram", "bot_token")),
         ("TELEGRAM_CHAT_ID", ("telegram", "chat_id")),
         ("AI_API_KEY", ("ai", "api_key")),
-        ("GROK_API_KEY", ("ai", "api_key")),
+        ("GROK_API_KEY", ("ai", "grok_api_key")),
         ("TWELVEDATA_API_KEY", ("markets", "forex", "api_key")),
     ]
     for env_key, cfg_path in _overlay:

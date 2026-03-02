@@ -826,8 +826,42 @@ class MarketScanner:
                             ai_entry = ai_result["entry_price"]
                             ai_sl = ai_result["stop_loss"]
                             ai_rr = ai_result["risk_reward"]
+
+                            # FOMO / Breakout Top Filter (same as main path)
+                            _retry_rejected = False
+                            if len(ltf_df) >= 2:
+                                last_c = float(ltf_df['close'].iloc[-1])
+                                last_o = float(ltf_df['open'].iloc[-1])
+                                last_h = float(ltf_df['high'].iloc[-1])
+                                last_l = float(ltf_df['low'].iloc[-1])
+                                body_pct = abs(last_c - last_o) / last_o * 100
+                                candle_range = last_h - last_l
+                                if ai_result["direction"] == "long":
+                                    if (last_c > last_o) and (body_pct > 0.30) and candle_range > 0:
+                                        top_15 = last_h - (candle_range * 0.15)
+                                        if ai_entry >= top_15:
+                                            logger.info("[AI retry] %s: FOMO detected — rejected.", pair)
+                                            _retry_rejected = True
+                                else:
+                                    if (last_c < last_o) and (body_pct > 0.30) and candle_range > 0:
+                                        bot_15 = last_l + (candle_range * 0.15)
+                                        if ai_entry <= bot_15:
+                                            logger.info("[AI retry] %s: FOMO detected — rejected.", pair)
+                                            _retry_rejected = True
+
+                            # TP1 R:R filter (same as main path)
+                            if not _retry_rejected:
+                                tps = ai_result.get("take_profit", [])
+                                if tps and len(tps) > 0:
+                                    tp1 = float(tps[0])
+                                    risk = abs(ai_entry - ai_sl)
+                                    reward1 = abs(tp1 - ai_entry)
+                                    if risk > 0 and reward1 / risk < 0.80:
+                                        logger.info("[AI retry] %s: TP1 too close (%.2fR) — rejected.", pair, reward1 / risk)
+                                        _retry_rejected = True
+
                             min_rr = self.risk_config.get("min_rr", self.risk_config.get("min_risk_reward", 2.0)) if self.risk_config else 2.0
-                            if ai_rr >= min_rr:
+                            if not _retry_rejected and ai_rr >= min_rr:
                                 stop_dist_pct = abs(ai_entry - ai_sl) / ai_entry * 100
                                 min_stop_pct = 0.1 if market_type == "forex" else 0.5
                                 if stop_dist_pct >= min_stop_pct:

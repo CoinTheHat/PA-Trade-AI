@@ -178,9 +178,12 @@ def determine_trend(df: pd.DataFrame, swing_length: int = 5) -> pd.DataFrame:
     trend = np.zeros(len(df), dtype=int)
     current_trend = 0
 
+    bos_vals = df["bos"].values
+    choch_vals = df["choch"].values
+
     for i in range(len(df)):
-        bos_val = df["bos"].iloc[i]
-        choch_val = df["choch"].iloc[i]
+        bos_val = bos_vals[i]
+        choch_val = choch_vals[i]
 
         if bos_val == 1:
             current_trend = 1

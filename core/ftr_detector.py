@@ -166,37 +166,38 @@ def check_ftr_mitigation(df: pd.DataFrame) -> pd.DataFrame:
 
     A bullish FTR is mitigated when price closes below zone_bottom.
     A bearish FTR is mitigated when price closes above zone_top.
+
+    Uses single-pass active-list approach (O(n)) instead of per-zone full scan.
     """
     if "ftr" not in df.columns:
         return df
 
     n = len(df)
     close = df["close"].values
+    ftr_vals = df["ftr"].values
+    ftr_top_vals = df["ftr_top"].values
+    ftr_bottom_vals = df["ftr_bottom"].values
     mitigated = df["ftr_mitigated"].values.copy()
 
-    # Collect active zones
-    active = []
-    for i in range(n):
-        if df["ftr"].iloc[i] != 0 and not mitigated[i]:
-            active.append((i, int(df["ftr"].iloc[i]),
-                           float(df["ftr_top"].iloc[i]),
-                           float(df["ftr_bottom"].iloc[i])))
+    active = []  # (idx, direction, top, bottom)
 
-    # Walk forward checking mitigation
-    remaining = []
-    for idx, direction, top, bottom in active:
-        swept = False
-        for j in range(idx + 1, n):
-            if direction == 1 and close[j] < bottom:  # bullish FTR broken
-                swept = True
-                break
-            elif direction == -1 and close[j] > top:  # bearish FTR broken
-                swept = True
-                break
-        if swept:
-            mitigated[idx] = True
-        else:
-            remaining.append((idx, direction, top, bottom))
+    for i in range(n):
+        # Register new FTR zones
+        if ftr_vals[i] != 0 and not mitigated[i]:
+            active.append((i, int(ftr_vals[i]),
+                           float(ftr_top_vals[i]),
+                           float(ftr_bottom_vals[i])))
+
+        # Check mitigation for all active zones at current bar
+        remaining = []
+        for idx, direction, top, bottom in active:
+            if direction == 1 and close[i] < bottom:
+                mitigated[idx] = True
+            elif direction == -1 and close[i] > top:
+                mitigated[idx] = True
+            else:
+                remaining.append((idx, direction, top, bottom))
+        active = remaining
 
     df["ftr_mitigated"] = mitigated
     return df

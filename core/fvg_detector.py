@@ -29,8 +29,6 @@ class FVGFilter:
     }
 
 
-_FVG_CACHE = "_smc_fvg"
-
 def detect_fvg(
     df: pd.DataFrame,
     atr_threshold: float = 0.5,
@@ -247,8 +245,8 @@ def multi_tf_fvg(dataframes: dict[str, pd.DataFrame]) -> list[dict]:
             # Two zones overlap if zone_a.bottom <= zone_b.top AND zone_a.top >= zone_b.bottom
             a, b = all_fvgs[i], all_fvgs[j]
             if a["bottom"] <= b["top"] and a["top"] >= b["bottom"]:
-                a["confluence_score"] = max(a["confluence_score"], a["confluence_score"] + 1)
-                b["confluence_score"] = max(b["confluence_score"], b["confluence_score"] + 1)
+                a["confluence_score"] += 1
+                b["confluence_score"] += 1
 
     # Cap confluence scores
     for fvg in all_fvgs:

@@ -13,9 +13,12 @@ async def run():
     scanner = MarketScanner()
     try:
         await scanner.start()
-    except KeyboardInterrupt:
+    finally:
         await scanner.stop()
 
 
 if __name__ == "__main__":
-    asyncio.run(run())
+    try:
+        asyncio.run(run())
+    except KeyboardInterrupt:
+        pass
