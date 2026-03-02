@@ -457,6 +457,106 @@ class MarketScanner:
             return self.forex_exchange
         return self.exchange
 
+    @staticmethod
+    def _sr_proximity_filter(signal, df_dict: dict, config: dict):
+        """Post-filter: reject or penalize signals trading against nearby S/R.
+
+        SHORT at strong support → reject (support trap)
+        LONG at strong resistance → reject (resistance trap)
+
+        Uses ATR-based proximity: if entry is within 1.0x ATR of a strong S/R
+        level in the opposing direction, the signal is killed.
+
+        Returns:
+            signal if OK, None if rejected.
+        """
+        if signal is None:
+            return None
+
+        try:
+            from core import order_block, sr_channels
+
+            entry = signal.entry_price
+            direction = signal.direction  # "long" or "short"
+
+            # Collect S/R levels from all timeframes
+            sr_levels = []  # (price, type, source)
+            tf_keys = list(df_dict.keys())
+
+            for tf_key in tf_keys:
+                df = df_dict.get(tf_key)
+                if df is None or df.empty:
+                    continue
+
+                # SR Channels
+                try:
+                    channels = sr_channels.get_sr_channels(
+                        df, prd=10, channel_w_pct=5.0, max_channels=6, min_strength=2,
+                    )
+                    for ch in channels:
+                        sr_levels.append((ch["center"], ch.get("strength", 1), tf_key))
+                except Exception:
+                    pass
+
+                # OBs as S/R
+                try:
+                    obs = order_block.get_active_obs(df, lookback=150)
+                    for ob in obs[:4]:
+                        price = ob["bottom"] if ob["direction"] == 1 else ob["top"]
+                        sr_levels.append((price, ob.get("strength", 0.5), tf_key))
+                except Exception:
+                    pass
+
+            if not sr_levels:
+                return signal
+
+            # Calculate ATR from LTF for proximity threshold
+            ltf_key = tf_keys[-1] if tf_keys else None
+            ltf_df = df_dict.get(ltf_key) if ltf_key else None
+            if ltf_df is None or len(ltf_df) < 15:
+                return signal
+
+            atr = float(
+                (ltf_df["high"] - ltf_df["low"]).rolling(14).mean().iloc[-1]
+            )
+            if atr <= 0:
+                return signal
+
+            proximity_threshold = atr * 1.0  # 1x ATR
+
+            # Check: SHORT near strong support → reject
+            if direction == "short":
+                for price, strength, tf in sr_levels:
+                    if price < entry and (entry - price) < proximity_threshold:
+                        # Entry is just above this support
+                        if strength >= 1:
+                            logger.info(
+                                "[SR-FILTER] %s SHORT rejected: entry %.4f is %.2f%% "
+                                "above support %.4f (%s, str=%s) — within 1x ATR",
+                                signal.pair, entry, (entry - price) / entry * 100,
+                                price, tf, strength,
+                            )
+                            return None
+
+            # Check: LONG near strong resistance → reject
+            if direction == "long":
+                for price, strength, tf in sr_levels:
+                    if price > entry and (price - entry) < proximity_threshold:
+                        if strength >= 1:
+                            logger.info(
+                                "[SR-FILTER] %s LONG rejected: entry %.4f is %.2f%% "
+                                "below resistance %.4f (%s, str=%s) — within 1x ATR",
+                                signal.pair, entry, (price - entry) / entry * 100,
+                                price, tf, strength,
+                            )
+                            return None
+
+            return signal
+
+        except Exception as e:
+            logger.debug("SR proximity filter error: %s", e)
+            return signal  # fail-open: don't block on error
+
     async def scan_pair(
         self,
         pair: str,
@@ -806,7 +906,7 @@ class MarketScanner:
                             "recommendation": ai_result["trigger_reason"],
                         },
                     )
-                    return signal
+                    return self._sr_proximity_filter(signal, df_dict, config)
             except Exception as e:
                 logger.error("AI-first scan failed for %s: %s", pair, e)
 
@@ -891,7 +991,7 @@ class MarketScanner:
                                             "recommendation": ai_result["trigger_reason"],
                                         },
                                     )
-                                    return signal
+                                    return self._sr_proximity_filter(signal, df_dict, config)
                     except Exception as retry_err:
                         logger.error("AI retry also failed for %s: %s", pair, retry_err)
 
@@ -916,7 +1016,7 @@ class MarketScanner:
                 force_entry=force_entry,
                 ai_config=self.config.get("ai"),
             )
-            return signal
+            return self._sr_proximity_filter(signal, df_dict, config)
 
         return None
 
