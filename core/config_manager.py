@@ -34,6 +34,7 @@ _ENV_OVERLAY = {
     "DEEPSEEK_API_KEY": "ai.deepseek_api_key",
     "AI_PROVIDER": "ai.provider",
     "AI_MODEL": "ai.model",
+    "AI_ENABLED": "ai.enabled",
     "FOREX_API_KEY": "markets.forex.api_key",
     "TWELVEDATA_API_KEY": "markets.forex.api_key",
 }
@@ -107,6 +108,9 @@ class ConfigManager:
                     val = int(val)
                 except ValueError:
                     continue
+            # enabled flags are bool
+            if env_key == "AI_ENABLED":
+                val = val.lower() in ("true", "1", "yes")
             target[parts[-1]] = val
 
         logger.info("All configs loaded")
