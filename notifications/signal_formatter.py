@@ -40,6 +40,15 @@ CONCEPT_DISPLAY = {
     "pa_breakout_retest": "PA Breakout+Retest",
     "pa_fvg_continuation": "PA FVG Cont.",
     "pa_pullback_confirmation": "PA Pullback",
+    # PA Engine concept names
+    "dragon_fruit": "Dragon Fruit",
+    "liq_sweep_reversal": "Liq Sweep+Reversal",
+    "ob_retest": "OB Retest",
+    "qml_pattern": "QML Pattern",
+    "breaker_retest": "Breaker Retest",
+    "ftr_retest": "FTR Retest",
+    "po3_amd": "PO3 (AMD)",
+    "fvg_continuation": "FVG Continuation",
 }
 
 # Bonus labels for confidence breakdown display
@@ -79,6 +88,14 @@ CONCEPT_TYPE_MAP = {
     "oi_divergence": "OI Diverjans",
     "vpoc_fvg_confluence": "VPOC+FVG",
     "funding_rate_squeeze": "Funding Squeeze",
+    # PA Engine concepts
+    "dragon_fruit": "D\u00f6n\u00fc\u015f (Dragon Fruit)",
+    "liq_sweep_reversal": "D\u00f6n\u00fc\u015f (Sweep)",
+    "ob_retest": "Devam (OB Retest)",
+    "qml_pattern": "D\u00f6n\u00fc\u015f (QML)",
+    "breaker_retest": "D\u00f6n\u00fc\u015f (Breaker)",
+    "ftr_retest": "Devam (FTR)",
+    "po3_amd": "PO3 (AMD)",
 }
 
 
@@ -91,6 +108,23 @@ def _grade(conf: int) -> str:
     if conf >= 50:
         return "C"
     return "D"
+
+
+def _position_size_pct(conf: int) -> int:
+    """Confidence → recommended position size percentage."""
+    if conf >= 85:
+        return 100
+    if conf >= 75:
+        return 75
+    if conf >= 65:
+        return 50
+    return 25
+
+
+def _progress_bar(conf: int, length: int = 10) -> str:
+    """Confidence → emoji progress bar like ▓▓▓▓▓▓░░░░."""
+    filled = round(conf / 100 * length)
+    return "▓" * filled + "░" * (length - filled)
 
 
 def _trend_label(trend_int: int) -> tuple[str, str]:
@@ -187,12 +221,26 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
                 bullets.append(f"\u2022 {lbl}: {sent}" if lbl else f"\u2022 {sent}")
             ai_block = "\n\U0001f680 <b>AI Yorumu:</b>\n" + "\n".join(bullets) + "\n"
 
+    # Position size and progress bar
+    size_pct = _position_size_pct(conf)
+    bar = _progress_bar(conf)
+
+    # PA Engine detection
+    is_pa = meta.get("pa_engine", False)
+    disclaimer = (
+        f"\u26a0\ufe0f <i>PA motorunun sinyal ko\u015fullar\u0131 kar\u015f\u0131lanm\u0131\u015ft\u0131r. "
+        f"\u0130\u015flem kararlar\u0131n\u0131z\u0131 kendi sorumlulu\u011funuzda verin.</i>"
+        if is_pa else
+        f"\u26a0\ufe0f <i>\u0130\u015flem kararlar\u0131n\u0131z\u0131 kendi sorumlulu\u011funuzda verin.</i>"
+    )
+
     # Build message — Algola style
     message = (
         f"\U0001f514 <b>Yeni Sinyal Tespit Edildi!</b>\n"
         f"\n"
         f"{dir_emoji} <b>{pair_clean} {dir_text}</b>\n"
-        f"\U0001f4ca Derece: <b>{grade}</b> | R:R: <b>{rr:.2f}R</b>\n"
+        f"\U0001f4ca Derece: <b>{grade}</b> | R:R: <b>{rr:.2f}R</b> | Boyut: <b>%{size_pct}</b>\n"
+        f"{bar}\n"
         f"\U0001f4cb Tip: <b>{trade_type}</b>\n"
         f"\n"
         f"Giri\u015f: {entry_p}\n"
@@ -203,7 +251,7 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
         f"Bias Uyumu: <b>{bias_alignment}/4</b>\n"
         f"{ai_block}"
         f"\n"
-        f"\u26a0\ufe0f <i>\u0130\u015flem kararlar\u0131n\u0131z\u0131 kendi sorumlulu\u011funuzda verin.</i>"
+        f"{disclaimer}"
     )
 
     # Inline keyboard

@@ -810,6 +810,73 @@ class MarketScanner:
             except Exception:
                 config["oi_history"] = None
 
+        # ── PA Engine (deterministic rules) ─────────────────────────────
+        decision_mode = self.config.get("decision_mode", "ai_only")
+        if decision_mode == "pa_engine":
+            from core.signal_engine import run_core_analysis
+            from core.pa_engine import PAEngine
+
+            for tf_key, tf_df in df_dict.items():
+                run_core_analysis(tf_df)
+
+            # BTC 4H for correlation scoring
+            btc_df = None
+            pair_norm = pair.replace("/", "").upper()
+            if pair_norm not in ("BTCUSDT", "BTCUSD"):
+                if cached_btc_df is not None:
+                    btc_df = cached_btc_df
+                else:
+                    try:
+                        btc_raw = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
+                        if btc_raw is not None and not btc_raw.empty:
+                            run_core_analysis(btc_raw, swing_length=5)
+                            btc_df = btc_raw
+                    except Exception:
+                        pass
+
+            pa_engine = PAEngine(config, self.risk_config)
+            pa_result = pa_engine.scan(df_dict, pair, config.get("market_type", "crypto"), btc_df=btc_df)
+
+            if pa_result.best_match:
+                match = pa_result.best_match
+                signal = Signal(
+                    pair=pair,
+                    direction=match.direction,
+                    entry_price=match.entry_price,
+                    stop_loss=match.stop_loss,
+                    take_profit=match.take_profit,
+                    risk_reward=match.risk_reward,
+                    confidence_score=match.total_score,
+                    confidence_breakdown=match.metadata.get("score_breakdown", {}),
+                    strategy_name=f"PA ({match.concept_name})",
+                    trigger_reason=match.trigger_reason,
+                    timeframe=ltf,
+                    timestamp=datetime.now(timezone.utc),
+                    metadata={
+                        "pa_engine": True,
+                        "concept": match.concept_name,
+                        "confirmation": match.confirmation_type,
+                        "confluence_count": len(match.confluence_zones),
+                    },
+                )
+
+                # Optional: AI Turkish commentary after signal generated
+                ai_cfg_pa = self.config.get("ai", {})
+                if ai_cfg_pa.get("enabled") and ai_cfg_pa.get("commentary_only", True):
+                    try:
+                        from ai.llm_provider import get_provider
+                        from ai.market_commentator import generate_commentary_text
+                        llm = get_provider(ai_cfg_pa)
+                        commentary = await generate_commentary_text(llm, pair, signal, pa_result)
+                        if commentary:
+                            signal.ai_analysis = {"commentary": commentary}
+                    except Exception as e:
+                        logger.debug("AI commentary failed for %s: %s", pair, e)
+
+                return self._post_filters(signal, df_dict, config)
+
+            return None
+
         # AI-First: try AI analysis first (optional role; can be disabled while keeping AI judge/veto)
         ai_cfg = self.config.get("ai", {})
         ai_first_enabled = ai_cfg.get("ai_first_enabled", True)
@@ -1425,9 +1492,102 @@ class MarketScanner:
         ai_score_display = ""
         setups = []  # dual-setup list for /analyze
 
+        # ── PA Engine branch: deterministic dual-setup analysis ────────
+        decision_mode = self.config.get("decision_mode", "ai_only")
+        if decision_mode == "pa_engine":
+            try:
+                from core.signal_engine import run_core_analysis as _pa_rca, Signal
+                from core.pa_engine import PAEngine
+                from datetime import datetime, timezone
+
+                for tf_key, tf_df in df_dict.items():
+                    _pa_rca(tf_df)
+
+                # BTC 4H for correlation
+                btc_df_pa = None
+                pair_norm_pa = pair.replace("/", "").upper()
+                if pair_norm_pa not in ("BTCUSDT", "BTCUSD") and self.exchange:
+                    try:
+                        btc_raw_pa = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
+                        if btc_raw_pa is not None and not btc_raw_pa.empty:
+                            _pa_rca(btc_raw_pa, swing_length=5)
+                            btc_df_pa = btc_raw_pa
+                    except Exception:
+                        pass
+
+                pa_engine = PAEngine(analyze_config, self.risk_config)
+                pa_result = pa_engine.scan(
+                    df_dict, pair,
+                    analyze_config.get("market_type", "crypto"),
+                    btc_df=btc_df_pa,
+                )
+
+                # Take top 2 matches for dual-setup display
+                top_matches = pa_result.matches[:2]
+
+                for idx, match in enumerate(top_matches):
+                    sig = Signal(
+                        pair=pair,
+                        direction=match.direction,
+                        entry_price=match.entry_price,
+                        stop_loss=match.stop_loss,
+                        take_profit=match.take_profit,
+                        risk_reward=match.risk_reward,
+                        confidence_score=match.total_score,
+                        confidence_breakdown=match.metadata.get("score_breakdown", {}),
+                        strategy_name=f"PA ({match.concept_name})",
+                        trigger_reason=match.trigger_reason,
+                        timeframe=ltf,
+                        timestamp=datetime.now(timezone.utc),
+                        metadata={
+                            "pa_engine": True,
+                            "concept": match.concept_name,
+                            "confirmation": match.confirmation_type,
+                            "confluence_count": len(match.confluence_zones),
+                            "setup_index": idx + 1,
+                        },
+                    )
+
+                    # AI Turkish commentary per setup
+                    commentary_text = ""
+                    ai_cfg_pa = self.config.get("ai", {})
+                    if ai_cfg_pa.get("enabled"):
+                        try:
+                            from ai.llm_provider import get_provider as _pa_get_provider
+                            from ai.market_commentator import generate_commentary_text as _pa_commentary
+                            llm_pa = _pa_get_provider(ai_cfg_pa)
+                            commentary_text = await _pa_commentary(
+                                llm_pa, pair, sig, pa_result, match_override=match,
+                            )
+                            if commentary_text:
+                                sig.ai_analysis = {"commentary": commentary_text, "analysis": commentary_text}
+                        except Exception as _cmt_exc:
+                            logger.debug("PA commentary failed for %s setup %d: %s", pair, idx + 1, _cmt_exc)
+
+                    setups.append({
+                        "signal": sig,
+                        "confidence": match.total_score,
+                        "concept_name": match.concept_name,
+                        "concept_score": match.base_score,
+                        "analysis": commentary_text,
+                        "risk_assessment": f"R:R {match.risk_reward:.1f}, {match.confirmation_type}",
+                        "red_flags": [],
+                        "trigger_conditions": [match.trigger_reason] if match.trigger_reason else [],
+                    })
+
+                if setups:
+                    has_setup = True
+                    signal = setups[0]["signal"]
+                    score = setups[0]["confidence"]
+                    ai_commentary = setups[0].get("analysis", "")
+
+            except Exception as e:
+                logger.error("PA Engine analyze failed for %s: %s", pair, e)
+
+        # ── AI-First Analysis (skipped if PA Engine already found setups) ──
         try:
             ai_cfg = self.config.get("ai", {})
-            if ai_cfg.get("enabled", False) and ai_cfg.get("ai_first_enabled", True):
+            if not has_setup and ai_cfg.get("enabled", False) and ai_cfg.get("ai_first_enabled", True):
                 from ai.llm_provider import get_provider
                 from ai.market_commentator import package_market_data, generate_ai_analysis
 
@@ -1842,7 +2002,7 @@ class MarketScanner:
                 _status_emoji = "\U0001f7e1" if _is_cond else "\U0001f7e2"
                 _status_text = "KO\u015eULLU" if _is_cond else "HAZIR"
 
-                # Grade
+                # Grade + size + progress bar
                 if _conf >= 80:
                     _grade_text = f"\u2b50 M\u00fckemmel ({_conf}/100)"
                 elif _conf >= 65:
@@ -1851,6 +2011,20 @@ class MarketScanner:
                     _grade_text = f"\U0001f7e0 Orta ({_conf}/100)"
                 else:
                     _grade_text = f"\U0001f534 Zay\u0131f ({_conf}/100)"
+
+                # Position size from confidence
+                if _conf >= 85:
+                    _size_pct = 100
+                elif _conf >= 75:
+                    _size_pct = 75
+                elif _conf >= 65:
+                    _size_pct = 50
+                else:
+                    _size_pct = 25
+
+                # Emoji progress bar
+                _bar_filled = round(_conf / 100 * 10)
+                _bar = "\u2593" * _bar_filled + "\u2591" * (10 - _bar_filled)
 
                 # Entry zone
                 if _is_cond:
@@ -1887,6 +2061,7 @@ class MarketScanner:
                 lines.extend([
                     f"{_dir_emoji} <b>Setup #{s_idx}: {_concept}</b>",
                     f"{_status_emoji} {_status_text} | {_grade_text}",
+                    f"{_bar}  Boyut: %{_size_pct}",
                     f"",
                     f"\U0001f4cd <b>\u0130\u015flem Plan\u0131:</b>",
                     f"\u2022 Y\u00f6n: <b>{_dir_text}</b>",
@@ -1931,7 +2106,8 @@ class MarketScanner:
                 f"\u2022 Kazan\u00e7 (TP1): +${_pos_size * (_tp1_pct / 100):.2f}",
                 f"\u2022 Kazan\u00e7 (TP2): +${_pos_size * (_tp2_pct / 100):.2f}",
                 f"",
-                f"\u26a0\ufe0f <i>Bu bir yap\u0131sal analiz sonucudur. \u0130\u015flem kararlar\u0131n\u0131z\u0131 kendi sorumlulu\u011funuzda verin.</i>",
+                f"\u26a0\ufe0f <i>Bu bir yap\u0131sal analiz sonucudur. PA motorunun kesin sinyal "
+                f"ko\u015fullar\u0131 kar\u015f\u0131lanm\u0131\u015ft\u0131r. \u0130\u015flem kararlar\u0131n\u0131z\u0131 kendi sorumlulu\u011funuzda verin.</i>",
             ])
         elif has_setup and signal:
             # ── FALLBACK: single setup from scan_pair ──

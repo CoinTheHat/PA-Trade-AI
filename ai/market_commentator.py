@@ -540,6 +540,55 @@ async def generate_signal_commentary(
         return ""
 
 
+async def generate_commentary_text(
+    llm: LLMProvider,
+    pair: str,
+    signal,
+    pa_result,
+    match_override=None,
+) -> str:
+    """Generate Turkish commentary for a PA Engine signal.
+
+    Called AFTER the PA Engine produces a signal — AI only writes the commentary,
+    it does NOT decide entry/SL/TP.
+
+    Args:
+        match_override: If provided, use this ConceptMatch instead of pa_result.best_match.
+                       Useful for generating commentary for the 2nd-best match in dual-setup mode.
+    """
+    match = match_override if match_override is not None else pa_result.best_match
+    if match is None:
+        return ""
+
+    ctx = pa_result.market_context
+    confluences = ", ".join(z.zone_type.upper() for z in match.confluence_zones[:3]) or "Yok"
+
+    prompt = (
+        f"Bir PA sinyali üretildi. Kısa Türkçe yorum yaz (max 4 cümle, düz metin).\n\n"
+        f"Pair: {pair}\n"
+        f"Konsept: {match.concept_name}\n"
+        f"Yön: {match.direction.upper()}\n"
+        f"Giriş: {match.entry_price:.6g}\n"
+        f"SL: {match.stop_loss:.6g}\n"
+        f"TP: {', '.join(f'{t:.6g}' for t in match.take_profit)}\n"
+        f"R:R: {match.risk_reward:.2f}\n"
+        f"Onay: {match.confirmation_type}\n"
+        f"Confluence: {confluences}\n"
+        f"Skor: {match.total_score}/100\n"
+        f"HTF Trend: {_format_trend(ctx.get('htf_trend', 0))}\n"
+        f"MTF Trend: {_format_trend(ctx.get('mtf_trend', 0))}\n"
+        f"Kill Zone: {ctx.get('kill_zone_name', 'Yok')}\n"
+        f"BTC Trend: {_format_trend(ctx.get('btc_trend', 0))}\n"
+        f"\nTetikleme: {match.trigger_reason}\n"
+    )
+
+    try:
+        return await llm.generate(prompt, system=COMMENTARY_SYSTEM, max_tokens=300)
+    except Exception as e:
+        logger.error("PA commentary generation failed: %s", e)
+        return ""
+
+
 POSITION_PROMPT_TEMPLATE = """Pair: {pair}
 Fiyat: {current_price}
 HTF Trend: {htf_trend}
