@@ -337,10 +337,45 @@ class MarketScanner:
             del self._active_setups[sid]
 
     def _load_configs(self) -> None:
-        """Load all configuration files."""
+        """Load all configuration files + overlay environment variables."""
         self.config = load_json_config(self.config_path)
         self.pairs_config = load_json_config(self.pairs_path)
         self.risk_config = load_json_config(self.risk_path)
+
+        # Environment variable overlay — Railway env vars override config.json
+        import os
+        _env_map = {
+            "TELEGRAM_BOT_TOKEN": ("telegram", "bot_token"),
+            "TELEGRAM_CHAT_ID": ("telegram", "chat_id"),
+            "GROK_API_KEY": ("ai", "grok_api_key"),
+            "DEEPSEEK_API_KEY": ("ai", "deepseek_api_key"),
+            "AI_PROVIDER": ("ai", "provider"),
+            "AI_MODEL": ("ai", "model"),
+            "AI_ENABLED": ("ai", "enabled"),
+            "AI_API_KEY": ("ai", "api_key"),
+            "FOREX_API_KEY": ("markets", "forex", "api_key"),
+            "TWELVEDATA_API_KEY": ("markets", "forex", "api_key"),
+        }
+        for env_key, path_parts in _env_map.items():
+            val = os.environ.get(env_key, "")
+            if not val:
+                continue
+            # Type coercion
+            if env_key == "TELEGRAM_CHAT_ID":
+                try:
+                    val = int(val)
+                except ValueError:
+                    continue
+            if env_key == "AI_ENABLED":
+                val = val.lower() in ("true", "1", "yes")
+            # Navigate/create nested dict
+            target = self.config
+            for part in path_parts[:-1]:
+                if part not in target or not isinstance(target[part], dict):
+                    target[part] = {}
+                target = target[part]
+            target[path_parts[-1]] = val
+
         logger.info("Configs loaded")
 
     async def _init_exchange(self) -> None:
