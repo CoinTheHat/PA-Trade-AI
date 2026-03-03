@@ -30,6 +30,10 @@ _ENV_OVERLAY = {
     "TELEGRAM_BOT_TOKEN": "telegram.bot_token",
     "TELEGRAM_CHAT_ID": "telegram.chat_id",
     "AI_API_KEY": "ai.api_key",
+    "GROK_API_KEY": "ai.grok_api_key",
+    "DEEPSEEK_API_KEY": "ai.deepseek_api_key",
+    "AI_PROVIDER": "ai.provider",
+    "AI_MODEL": "ai.model",
     "FOREX_API_KEY": "markets.forex.api_key",
     "TWELVEDATA_API_KEY": "markets.forex.api_key",
 }
