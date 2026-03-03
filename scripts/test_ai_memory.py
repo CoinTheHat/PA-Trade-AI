@@ -103,7 +103,7 @@ async def main():
     # --- 4. Run real AI analysis ---
     print(f"\n[TEST] Sending to AI ({ai_cfg.get('provider','?')} / {ai_cfg.get('model','?')})...")
     llm = get_provider(ai_cfg)
-    result = await generate_ai_analysis(llm, test_pair, market_data)
+    result = await generate_ai_analysis(llm, test_pair, market_data, config=config)
 
     print("\n" + "=" * 60)
     print("[RESULT]")

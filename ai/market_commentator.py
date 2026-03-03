@@ -1199,10 +1199,6 @@ OI Trendi: {oi_trend_info}
 == SESSION ==
 Kill Zone: {kill_zone_info}
 
-══════════════════════════════
-TRADING KONSEPTLERI
-══════════════════════════════
-{trading_concepts}
 
 Asagidaki JSON formatinda yanit ver:
 {{
@@ -1993,7 +1989,7 @@ def package_market_data(
         "funding_rate_info": funding_rate_info,
         "oi_trend_info": oi_trend_info,
         # Context
-        "trading_concepts": _get_trading_concepts(is_crypto, config),
+        "market_type": "crypto" if is_crypto else "forex",
         "previous_ai_note": previous_ai_note or "Not yok (No previous note).",
         # BTC correlation context
         "btc_price": btc_price,
@@ -2190,17 +2186,32 @@ def _validate_single_setup(
         return None
 
 
+# Header for trading concepts section appended to system prompt
+_CONCEPTS_SYSTEM_HEADER = """
+
+══════════════════════════════════════════════════════
+TRADING KONSEPTLERİ (Sabit Referans)
+══════════════════════════════════════════════════════
+Aşağıdaki konseptleri piyasa verisiyle karşılaştırarak analiz yap:
+"""
+
+
 async def generate_ai_analysis(
     llm: LLMProvider,
     pair: str,
     market_data: dict,
     mode: str = "scan",
+    config: dict | None = None,
 ) -> "Optional[dict] | Optional[list[dict]]":
     """AI-First analysis: AI is the primary decision maker.
+
+    System prompt = STATIC rules + STATIC trading concepts → DeepSeek prefix cache.
+    User prompt   = DYNAMIC market data only → changes every call.
 
     Args:
         mode: "scan" (strict 2R+ minimum), "analyze" (flexible single setup),
               or "analyze_dual" (two setups with separate confidence scores).
+        config: Optional config dict for selecting market-specific concepts.
 
     Returns:
         - scan/analyze mode: dict with all fields, or None on failure.
@@ -2209,7 +2220,13 @@ async def generate_ai_analysis(
     prompt = AI_ANALYSIS_TEMPLATE.format(**market_data)
 
     try:
-        system_prompt = AI_ANALYSIS_SYSTEM if mode == "scan" else AI_ANALYSIS_SYSTEM_ANALYZE
+        # Build cache-optimized system prompt:
+        # STATIC base rules + STATIC trading concepts = consistent prefix for DeepSeek cache
+        base_system = AI_ANALYSIS_SYSTEM if mode == "scan" else AI_ANALYSIS_SYSTEM_ANALYZE
+        is_crypto = market_data.get("market_type", "crypto") == "crypto"
+        concepts_text = _get_trading_concepts(is_crypto, config)
+        system_prompt = base_system + _CONCEPTS_SYSTEM_HEADER + concepts_text
+
         max_tokens = 2500 if mode == "analyze_dual" else 1500
         response = await llm.generate_json(prompt, system=system_prompt, max_tokens=max_tokens)
     except Exception as e:

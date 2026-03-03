@@ -266,6 +266,19 @@ class DeepSeekProvider(LLMProvider):
                 temperature=0.7,
             )
 
+            # DeepSeek cache performance logging
+            if hasattr(response, 'usage') and response.usage:
+                usage = response.usage
+                cache_hit = getattr(usage, 'prompt_cache_hit_tokens', 0) or 0
+                cache_miss = getattr(usage, 'prompt_cache_miss_tokens', 0) or 0
+                if cache_hit or cache_miss:
+                    total = cache_hit + cache_miss
+                    hit_pct = (cache_hit / total * 100) if total > 0 else 0
+                    logger.info(
+                        "DeepSeek cache: hit=%d miss=%d total=%d (%.0f%% cached)",
+                        cache_hit, cache_miss, total, hit_pct,
+                    )
+
             return response.choices[0].message.content or ""
 
         except Exception as e:
@@ -316,7 +329,7 @@ def get_provider(config: dict) -> LLMProvider:
     api_key = (
         config.get(f"{provider_name}_api_key")
         or config.get("api_key", "")
-        or os.environ.get("GROK_API_KEY", "")
+        or os.environ.get(f"{provider_name.upper()}_API_KEY", "")
         or os.environ.get("AI_API_KEY", "")
     )
 

@@ -894,7 +894,7 @@ class MarketScanner:
                     btc_df=btc_df,
                 )
 
-                ai_result = await generate_ai_analysis(llm, pair, market_data)
+                ai_result = await generate_ai_analysis(llm, pair, market_data, config=config)
 
                 if ai_result:
                     # Process AI Stateful Memory (Ajan Not Defteri)
@@ -1026,7 +1026,7 @@ class MarketScanner:
                         
                         if llm and market_data:
                             logger.info("AI retry for %s...", pair)
-                            ai_result = await generate_ai_analysis(llm, pair, market_data)
+                            ai_result = await generate_ai_analysis(llm, pair, market_data, config=config)
                         else:
                             logger.warning("AI retry skipped for %s: LLM or market_data missing.", pair)
                             ai_result = None
@@ -1428,7 +1428,7 @@ class MarketScanner:
                     btc_df=btc_df_analyze,
                 )
 
-                ai_results = await generate_ai_analysis(llm, pair, market_data, mode="analyze_dual")
+                ai_results = await generate_ai_analysis(llm, pair, market_data, mode="analyze_dual", config=config)
 
                 if ai_results and isinstance(ai_results, list):
                     from core.signal_engine import Signal, _compute_limit_entry
@@ -1613,7 +1613,7 @@ class MarketScanner:
                             kill_zone=kz_name_raw,
                             momentum=momentum,
                         )
-                        _ai_res = await _gen_ai(_llm, pair, _mdata, mode="analyze")
+                        _ai_res = await _gen_ai(_llm, pair, _mdata, mode="analyze", config=analyze_config)
                         if _ai_res:
                             ai_commentary = _ai_res.get("analysis", "")
                             ai_confidence = _ai_res.get("confidence", 50)
