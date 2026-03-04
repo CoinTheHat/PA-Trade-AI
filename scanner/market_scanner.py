@@ -817,6 +817,7 @@ class MarketScanner:
         if decision_mode == "pa_engine":
             from core.signal_engine import run_core_analysis, Signal
             from core.pa_engine import PAEngine
+            from datetime import datetime, timezone
 
             for tf_key, tf_df in df_dict.items():
                 run_core_analysis(tf_df)
