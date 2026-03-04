@@ -815,7 +815,7 @@ class MarketScanner:
         decision_mode = self.config.get("decision_mode", "ai_only")
         logger.info("[%s] decision_mode=%s", pair, decision_mode)
         if decision_mode == "pa_engine":
-            from core.signal_engine import run_core_analysis
+            from core.signal_engine import run_core_analysis, Signal
             from core.pa_engine import PAEngine
 
             for tf_key, tf_df in df_dict.items():
