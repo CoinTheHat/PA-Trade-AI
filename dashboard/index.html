@@ -416,7 +416,7 @@
             <td>${fmtPrice(s.stop_loss)}</td>
             <td>${fmtPrice(tps[0])}</td>
             <td>${fmtPrice(tps[1])}</td>
-            <td>${s.risk_reward ? s.risk_reward.toFixed(1) + 'R' : '-'}</td>
+            <td>${(() => { const tp2 = tps[tps.length-1]; const risk = Math.abs(s.entry_price - s.stop_loss); return (tp2 && risk) ? (Math.abs(tp2 - s.entry_price) / risk).toFixed(1) + 'R' : '-'; })()}</td>
             <td>${s.confidence || '-'}</td>
             <td style="color:var(--text2);font-size:11px">${(s.strategy_name || '').replace('AI (', '').replace(')', '')}</td>
             <td>${statusBadge(s.status)}</td>

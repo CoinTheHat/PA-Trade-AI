@@ -148,6 +148,11 @@ class SignalTracker:
         # (in real trading, stop moves to breakeven after TP1)
         any_tp_hit = any(sig.get(f"tp{i+1}_hit_at") is not None for i in range(len(tp_list)))
 
+        # If TP1 already recorded in DB, BE check only applies AFTER tp1_hit_at
+        tp1_hit_time = sig.get("tp1_hit_at")
+        if tp1_hit_time is not None and hasattr(tp1_hit_time, "tzinfo") and tp1_hit_time.tzinfo is None:
+            tp1_hit_time = tp1_hit_time.replace(tzinfo=timezone.utc)
+
         for _, candle in recent.iterrows():
             high = float(candle["high"])
             low = float(candle["low"])
@@ -157,13 +162,16 @@ class SignalTracker:
             if candle_time.tzinfo is None:
                 candle_time = candle_time.replace(tzinfo=timezone.utc)
 
+            # BE check only valid for candles AFTER TP1 hit time
+            be_eligible = any_tp_hit and (tp1_hit_time is None or candle_time > tp1_hit_time)
+
             if direction == "long":
                 # SL check: original SL if no TP hit, breakeven (entry) after TP1
-                if any_tp_hit:
+                if be_eligible:
                     if low <= entry:
                         await self._mark_breakeven(sig, candle_time)
                         return
-                elif low <= sl:
+                elif not any_tp_hit and low <= sl:
                     await self._mark_sl_hit(sig, candle_time, sl)
                     return
 
@@ -175,6 +183,7 @@ class SignalTracker:
                         sig = dict(sig)
                         sig[col] = candle_time
                         any_tp_hit = True
+                        tp1_hit_time = tp1_hit_time or candle_time
 
                 # Track best R:R
                 favorable = high - entry
@@ -183,11 +192,11 @@ class SignalTracker:
                     best_rr = rr
 
             else:  # short
-                if any_tp_hit:
+                if be_eligible:
                     if high >= entry:
                         await self._mark_breakeven(sig, candle_time)
                         return
-                elif high >= sl:
+                elif not any_tp_hit and high >= sl:
                     await self._mark_sl_hit(sig, candle_time, sl)
                     return
 
@@ -198,6 +207,7 @@ class SignalTracker:
                         sig = dict(sig)
                         sig[col] = candle_time
                         any_tp_hit = True
+                        tp1_hit_time = tp1_hit_time or candle_time
 
                 favorable = entry - low
                 rr = favorable / risk if risk > 0 else 0
