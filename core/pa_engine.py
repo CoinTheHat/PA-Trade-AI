@@ -125,7 +125,7 @@ class PAEngine:
         self.min_rr = self.risk_config.get(
             "min_rr", self.risk_config.get("min_risk_reward", 2.0)
         )
-        self.min_score = config.get("pa_engine_min_score", 55)
+        self.min_score = config.get("pa_engine_min_score", 75)
 
     # ── Public API ───────────────────────────────────────────────────
 
