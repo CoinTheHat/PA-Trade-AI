@@ -872,9 +872,9 @@ class MarketScanner:
                         llm = get_provider(ai_cfg_pa)
                         commentary = await generate_commentary_text(llm, pair, signal, pa_result)
                         if commentary:
-                            signal.ai_analysis = {"commentary": commentary}
+                            signal.ai_analysis = {"commentary": commentary, "analysis": commentary}
                     except Exception as e:
-                        logger.debug("AI commentary failed for %s: %s", pair, e)
+                        logger.warning("AI commentary failed for %s: %s", pair, e)
 
                 return self._post_filters(signal, df_dict, config)
 

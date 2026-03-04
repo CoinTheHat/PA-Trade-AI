@@ -184,13 +184,16 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
     sl_pct = abs(signal.entry_price - signal.stop_loss) / signal.entry_price * 100
 
     # Trade type from concept
-    concept_id = meta.get("best_concept", "")
+    concept_id = meta.get("best_concept", "") or meta.get("concept", "")
     if not concept_id:
         sn = signal.strategy_name or ""
         if sn.startswith("AI ("):
             concept_id = sn[4:-1] if sn.endswith(")") else sn[4:]
+        elif sn.startswith("PA ("):
+            concept_id = sn[4:-1] if sn.endswith(")") else sn[4:]
         else:
             concept_id = sn
+    concept_display = CONCEPT_DISPLAY.get(concept_id, concept_id.replace("_", " ").title())
     trade_type = CONCEPT_TYPE_MAP.get(concept_id, "Analiz")
 
     # TP lines with R multiples and instructions
@@ -211,7 +214,7 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
     # AI commentary as bullet points
     ai_block = ""
     if signal.ai_analysis:
-        text = signal.ai_analysis.get("analysis", "")
+        text = signal.ai_analysis.get("analysis", "") or signal.ai_analysis.get("commentary", "")
         if text:
             sentences = [s.strip() for s in text.replace(". ", ".\n").split("\n") if s.strip()]
             labels = ["Genel y\u00f6n", "Sebep", "Plan", "Dikkat"]
@@ -240,8 +243,8 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
         f"\n"
         f"{dir_emoji} <b>{pair_clean} {dir_text}</b>\n"
         f"\U0001f4ca Derece: <b>{grade}</b> | R:R: <b>{rr:.2f}R</b> | Boyut: <b>%{size_pct}</b>\n"
-        f"{bar}\n"
-        f"\U0001f4cb Tip: <b>{trade_type}</b>\n"
+        f"{bar}  Skor: <b>{conf}/100</b>\n"
+        f"\U0001f4cb Tip: <b>{trade_type}</b> | Konsept: <b>{concept_display}</b>\n"
         f"\n"
         f"Giri\u015f: {entry_p}\n"
         f"Zarar durdur: {sl_p} ({sl_pct:.2f}%)\n"
