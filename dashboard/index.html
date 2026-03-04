@@ -344,8 +344,8 @@
             if (p >= 100) return '$' + p.toFixed(2);
             if (p >= 1) return '$' + p.toFixed(4);
             if (p >= 0.01) return '$' + p.toFixed(5);
-            // Micro-cap coins (PEPE etc.): show first significant digit + 1 extra
-            const sig = -Math.floor(Math.log10(p)) + 1;
+            // Micro-cap coins (PEPE etc.): show 2 significant digits after leading zeros
+            const sig = -Math.floor(Math.log10(p)) + 2;
             return '$' + p.toFixed(sig);
         }
 
