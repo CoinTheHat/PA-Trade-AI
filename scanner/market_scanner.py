@@ -353,6 +353,7 @@ class MarketScanner:
             "AI_MODEL": ("ai", "model"),
             "AI_ENABLED": ("ai", "enabled"),
             "AI_API_KEY": ("ai", "api_key"),
+            "DECISION_MODE": ("decision_mode",),
             "FOREX_API_KEY": ("markets", "forex", "api_key"),
             "TWELVEDATA_API_KEY": ("markets", "forex", "api_key"),
         }
@@ -376,7 +377,7 @@ class MarketScanner:
                 target = target[part]
             target[path_parts[-1]] = val
 
-        logger.info("Configs loaded")
+        logger.info("Configs loaded — decision_mode=%s", self.config.get("decision_mode", "ai_only"))
 
     async def _init_exchange(self) -> None:
         """Initialize exchange connections (crypto + forex)."""
@@ -812,6 +813,7 @@ class MarketScanner:
 
         # ── PA Engine (deterministic rules) ─────────────────────────────
         decision_mode = self.config.get("decision_mode", "ai_only")
+        logger.info("[%s] decision_mode=%s", pair, decision_mode)
         if decision_mode == "pa_engine":
             from core.signal_engine import run_core_analysis
             from core.pa_engine import PAEngine
