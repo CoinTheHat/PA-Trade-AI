@@ -235,7 +235,7 @@ class ObFvgConfluence(BaseStrategy):
         )
 
     def get_exit(self, df_dict, position, analysis) -> Optional[dict]:
-        # Exit when TF alignment breaks
+        # Exit when HTF trend reverses OR MTF gives counter-trend BOS/CHoCH
         htf_df = self._get_tf_by_role(df_dict, "htf")
         mtf_df = self._get_tf_by_role(df_dict, "mtf")
         if htf_df is None or mtf_df is None:
@@ -244,11 +244,17 @@ class ObFvgConfluence(BaseStrategy):
         direction = position.get("direction", "long")
         dir_int = 1 if direction == "long" else -1
 
+        # HTF trend reversal = immediate exit
         htf_trend = int(htf_df["trend"].iloc[-1]) if "trend" in htf_df.columns else 0
-        mtf_trend = int(mtf_df["trend"].iloc[-1]) if "trend" in mtf_df.columns else 0
+        if htf_trend == -dir_int:
+            return {"action": "close", "reason": "HTF trend tersine dondu"}
 
-        if htf_trend != dir_int or mtf_trend != dir_int:
-            return {"action": "close", "reason": "TF alignment kirildi"}
+        # MTF counter-trend BOS/CHoCH (son 5 bar)
+        for col in ("bos", "choch"):
+            if col in mtf_df.columns:
+                recent = mtf_df[col].iloc[-5:]
+                if any(int(v) == -dir_int for v in recent.values if int(v) != 0):
+                    return {"action": "close", "reason": f"Ters {col.upper()} on MTF"}
         return None
 
     def get_status(self, df_dict: dict, config: dict) -> str:

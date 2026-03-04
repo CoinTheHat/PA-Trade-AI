@@ -123,7 +123,10 @@ class BaseStrategy(ABC):
         ltf_lookback: int = 80,
         mtf_lookback: int = 40,
     ) -> Optional[tuple[float, float, float]]:
-        """Calculate structural SL/TP using swing levels.
+        """Calculate structural SL + DOL-based TP.
+
+        SL: structural swing level + ATR buffer (unchanged).
+        TP: ICT/SMC Draw on Liquidity targets via find_dol_targets().
 
         Args:
             direction: 1 for long, -1 for short
@@ -144,7 +147,6 @@ class BaseStrategy(ABC):
             return None
 
         ltf_swings = market_structure.get_swing_levels(ltf_df, lookback=ltf_lookback)
-        mtf_swings = market_structure.get_swing_levels(mtf_df, lookback=mtf_lookback)
 
         if direction == 1:
             # --- LONG SL: nearest swing low below ref_sl_level (closest to price) ---
@@ -153,33 +155,11 @@ class BaseStrategy(ABC):
                 struct_sl = max(candidates, key=lambda x: x[1])[1]
                 stop_loss = struct_sl - atr * 0.5
             else:
-                stop_loss = ref_sl_level - atr * 1.5
+                stop_loss = ref_sl_level - atr * 0.8
 
             risk = entry_price - stop_loss
-            if risk <= 0 or risk / entry_price > 0.05:
+            if risk <= 0 or risk / entry_price > 0.08:
                 return None
-
-            # --- LONG TP1: nearest LTF swing high above entry, at least 1R away ---
-            tp1 = None
-            sh_candidates = [(i, p) for i, p in ltf_swings["swing_highs"]
-                             if p > entry_price and p - entry_price >= risk]
-            if sh_candidates:
-                tp1 = min(sh_candidates, key=lambda x: x[1])[1]
-            if tp1 is None:
-                sh_candidates = [(i, p) for i, p in mtf_swings["swing_highs"]
-                                 if p > entry_price and p - entry_price >= risk]
-                if sh_candidates:
-                    tp1 = min(sh_candidates, key=lambda x: x[1])[1]
-            if tp1 is None:
-                tp1 = entry_price + risk * 2.0
-
-            # --- LONG TP2: next swing high above TP1 ---
-            tp2 = None
-            tp2_candidates = [(i, p) for i, p in mtf_swings["swing_highs"] if p > tp1]
-            if tp2_candidates:
-                tp2 = min(tp2_candidates, key=lambda x: x[1])[1]
-            if tp2 is None:
-                tp2 = entry_price + risk * 3.0
         else:
             # --- SHORT SL: nearest swing high above ref_sl_level (closest to price) ---
             candidates = [(i, p) for i, p in ltf_swings["swing_highs"] if p > ref_sl_level]
@@ -187,35 +167,197 @@ class BaseStrategy(ABC):
                 struct_sl = min(candidates, key=lambda x: x[1])[1]
                 stop_loss = struct_sl + atr * 0.5
             else:
-                stop_loss = ref_sl_level + atr * 1.5
+                stop_loss = ref_sl_level + atr * 0.8
 
             risk = stop_loss - entry_price
-            if risk <= 0 or risk / entry_price > 0.05:
+            if risk <= 0 or risk / entry_price > 0.08:
                 return None
 
-            # --- SHORT TP1: nearest LTF swing low below entry, at least 1R away ---
-            tp1 = None
-            sl_candidates = [(i, p) for i, p in ltf_swings["swing_lows"]
-                             if p < entry_price and entry_price - p >= risk]
-            if sl_candidates:
-                tp1 = max(sl_candidates, key=lambda x: x[1])[1]
-            if tp1 is None:
-                sl_candidates = [(i, p) for i, p in mtf_swings["swing_lows"]
-                                 if p < entry_price and entry_price - p >= risk]
-                if sl_candidates:
-                    tp1 = max(sl_candidates, key=lambda x: x[1])[1]
-            if tp1 is None:
-                tp1 = entry_price - risk * 2.0
-
-            # --- SHORT TP2: next swing low below TP1 ---
-            tp2 = None
-            tp2_candidates = [(i, p) for i, p in mtf_swings["swing_lows"] if p < tp1]
-            if tp2_candidates:
-                tp2 = max(tp2_candidates, key=lambda x: x[1])[1]
-            if tp2 is None:
-                tp2 = entry_price - risk * 3.0
+        # --- TP: DOL-based targets (ICT/SMC) ---
+        targets = BaseStrategy.find_dol_targets(
+            direction=direction,
+            entry_price=entry_price,
+            risk=risk,
+            ltf_df=ltf_df,
+            mtf_df=mtf_df,
+            atr=atr,
+            min_rr=1.0,
+        )
+        tp1 = targets[0]
+        tp2 = targets[1] if len(targets) > 1 else (
+            entry_price + risk * 3.0 if direction == 1 else entry_price - risk * 3.0
+        )
 
         return (stop_loss, tp1, tp2)
+
+    @staticmethod
+    def find_dol_targets(
+        direction: int,
+        entry_price: float,
+        risk: float,
+        ltf_df: pd.DataFrame,
+        mtf_df: pd.DataFrame,
+        atr: float,
+        min_rr: float = 1.0,
+    ) -> list[float]:
+        """Find Draw on Liquidity (DOL) targets for TP calculation.
+
+        ICT/SMC priority:
+            1. Equal Highs/Lows (strongest liquidity magnet)
+            2. Unswept Liquidity Pools
+            3. Opposing OB/FVG (counter-direction zones)
+            4. Previous Session Extremes (prev daily/weekly H/L)
+            5. Swing Levels (fallback)
+
+        Args:
+            direction: 1 for long, -1 for short
+            entry_price: planned entry price
+            risk: absolute risk (|entry - sl|)
+            ltf_df: lower timeframe DataFrame (enriched)
+            mtf_df: middle timeframe DataFrame (enriched)
+            atr: Average True Range value
+            min_rr: minimum R:R for a target to qualify (default 1.0)
+
+        Returns:
+            Sorted list of TP levels [tp1, tp2, ...]. At least 2 elements.
+            Falls back to risk-multiple targets if no DOL found.
+        """
+        from core import market_structure, order_block, fvg_detector
+
+        if risk <= 0 or atr <= 0:
+            if direction == 1:
+                return [entry_price + atr * 2, entry_price + atr * 4]
+            return [entry_price - atr * 2, entry_price - atr * 4]
+
+        min_dist = risk * min_rr
+        # (price, source_score) — higher score = stronger DOL target
+        raw_targets: list[tuple[float, int]] = []
+
+        # ── 1. Equal Highs / Lows (score=10) ──
+        for df in (ltf_df, mtf_df):
+            if df is None:
+                continue
+            if direction == 1 and "equal_highs" in df.columns:
+                mask = df["equal_highs"] & df["eq_level"].notna()
+                for lvl in df.loc[mask, "eq_level"].unique():
+                    lvl_f = float(lvl)
+                    if lvl_f > entry_price:
+                        raw_targets.append((lvl_f, 10))
+            elif direction == -1 and "equal_lows" in df.columns:
+                mask = df["equal_lows"] & df["eq_level"].notna()
+                for lvl in df.loc[mask, "eq_level"].unique():
+                    lvl_f = float(lvl)
+                    if lvl_f < entry_price:
+                        raw_targets.append((lvl_f, 10))
+
+        # ── 2. Unswept Liquidity Pools (score=8) ──
+        for df in (ltf_df, mtf_df):
+            if df is None or "liquidity_pool" not in df.columns:
+                continue
+            if direction == 1:
+                # Buyside liquidity above (pool=1, not swept)
+                mask = (df["liquidity_pool"] == 1) & (~df["liquidity_swept"]) & df["liquidity_level"].notna()
+                for lvl in df.loc[mask, "liquidity_level"].unique():
+                    lvl_f = float(lvl)
+                    if lvl_f > entry_price:
+                        raw_targets.append((lvl_f, 8))
+            else:
+                # Sellside liquidity below (pool=-1, not swept)
+                mask = (df["liquidity_pool"] == -1) & (~df["liquidity_swept"]) & df["liquidity_level"].notna()
+                for lvl in df.loc[mask, "liquidity_level"].unique():
+                    lvl_f = float(lvl)
+                    if lvl_f < entry_price:
+                        raw_targets.append((lvl_f, 8))
+
+        # ── 3. Opposing OB / FVG (score=6) ──
+        opp_dir = -direction
+        for df in (ltf_df, mtf_df):
+            if df is None:
+                continue
+            try:
+                obs = order_block.get_active_obs(df, lookback=60)
+                for ob in obs:
+                    if ob["direction"] == opp_dir:
+                        mid = (ob["top"] + ob["bottom"]) / 2
+                        if (direction == 1 and mid > entry_price) or \
+                           (direction == -1 and mid < entry_price):
+                            raw_targets.append((float(mid), 6))
+            except Exception:
+                pass
+            try:
+                fvgs = fvg_detector.get_active_fvgs(df, lookback=40)
+                for fvg in fvgs:
+                    if fvg["direction"] == opp_dir:
+                        mid = fvg["midpoint"]
+                        if (direction == 1 and mid > entry_price) or \
+                           (direction == -1 and mid < entry_price):
+                            raw_targets.append((float(mid), 6))
+            except Exception:
+                pass
+
+        # ── 4. Previous Session Extremes (score=4) ──
+        ref_df = mtf_df if mtf_df is not None else ltf_df
+        if ref_df is not None:
+            for col_h, col_l in [
+                ("prev_1d_high", "prev_1d_low"),
+                ("prev_1w_high", "prev_1w_low"),
+            ]:
+                if direction == 1 and col_h in ref_df.columns:
+                    val = ref_df[col_h].iloc[-1]
+                    if pd.notna(val) and float(val) > entry_price:
+                        raw_targets.append((float(val), 4))
+                elif direction == -1 and col_l in ref_df.columns:
+                    val = ref_df[col_l].iloc[-1]
+                    if pd.notna(val) and float(val) < entry_price:
+                        raw_targets.append((float(val), 4))
+
+        # ── 5. Swing Levels — fallback (score=2) ──
+        for df, lookback in [(ltf_df, 80), (mtf_df, 40)]:
+            if df is None:
+                continue
+            swings = market_structure.get_swing_levels(df, lookback=lookback)
+            if direction == 1:
+                for _, p in swings["swing_highs"]:
+                    if p > entry_price:
+                        raw_targets.append((float(p), 2))
+            else:
+                for _, p in swings["swing_lows"]:
+                    if p < entry_price:
+                        raw_targets.append((float(p), 2))
+
+        # ── Filter & sort ──
+        # Remove duplicates within ATR*0.1 proximity (keep highest score)
+        deduped: list[tuple[float, int]] = []
+        proximity = atr * 0.1
+        for price, score in sorted(raw_targets, key=lambda x: -x[1]):
+            if not any(abs(price - dp) < proximity for dp, _ in deduped):
+                deduped.append((price, score))
+
+        # Filter by minimum distance
+        qualified = [(p, s) for p, s in deduped if abs(p - entry_price) >= min_dist]
+
+        # Sort by distance ascending (nearest first), score as tiebreaker
+        # This ensures TP1 < TP2 for LONG, TP1 > TP2 for SHORT
+        if direction == 1:
+            qualified.sort(key=lambda x: (x[0], -x[1]))
+        else:
+            qualified.sort(key=lambda x: (-x[0], -x[1]))
+
+        targets = [p for p, _ in qualified]
+
+        # Ensure at least 2 targets
+        if len(targets) == 0:
+            if direction == 1:
+                targets = [entry_price + risk * 2.0, entry_price + risk * 3.0]
+            else:
+                targets = [entry_price - risk * 2.0, entry_price - risk * 3.0]
+        elif len(targets) == 1:
+            if direction == 1:
+                targets.append(max(targets[0] + risk, entry_price + risk * 3.0))
+            else:
+                targets.append(min(targets[0] - risk, entry_price - risk * 3.0))
+
+        return targets
 
     @staticmethod
     def _get_tf_by_role(df_dict: dict, role: str) -> pd.DataFrame | None:

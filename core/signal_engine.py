@@ -142,9 +142,12 @@ def run_core_analysis(
     ftr_detector.check_ftr_mitigation(df)
     liquidity.detect_liquidity_pools(df, swing_length)
     liquidity.detect_liquidity_sweep(df)
+    liquidity.detect_equal_highs_lows(df, swing_length)
     session_tracker.detect_kill_zones(df)
     session_tracker.get_session_levels(df)
     session_tracker.get_daily_bias(df)
+    session_tracker.get_opening_prices(df, interval="1d")
+    session_tracker.get_opening_prices(df, interval="1w")
 
     # RSI 14 (Wilder's smoothing)
     delta = df["close"].diff()

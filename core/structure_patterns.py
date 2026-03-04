@@ -12,19 +12,19 @@ logger = get_logger(__name__)
 def detect_qml(df: pd.DataFrame, zigzag_len: int = 13) -> pd.DataFrame:
     """Detect Quasimodo (QML) Pattern based on ZigZag Pivots.
 
-    Bullish QML:
-    - Downtrend (retesting the left shoulder)
-    - Prev Highs make Lower High (h2 > h1)
-    - Prev Lows make Lower Low (l1 > l0 -> Head)
-    - Recent High made Higher High (h0 > h1 -> MSB)
-    - Price > Left Shoulder (l1)
+    Bearish QML (L -> H -> HL -> HH -> LL -> LH -> entry SHORT at LH):
+    - Prior uptrend: h2 < h1 (H < HH, higher highs)
+    - Structure break: l0 < l1 (LL < HL, broke swing low)
+    - Lower-high retest: h0 < h1 (LH < HH)
+    - Entry zone: h0 (LH), Head: h1 (HH), MSB: l0 (LL)
+    - Detected when t == -1 (after LH pivot confirmed)
 
-    Bearish QML:
-    - Uptrend (retesting the left shoulder)
-    - Prev Lows make Higher Low (l2 < l1)
-    - Prev Highs make Higher High (h1 < h0 -> Head)
-    - Recent Low made Lower Low (l0 < l1 -> MSB)
-    - Price < Left Shoulder (h1)
+    Bullish QML (H -> L -> H -> LL -> HH -> HL -> entry LONG at HL):
+    - Prior downtrend: l2 > l1 (L > LL, lower lows)
+    - Structure break: h0 > h1 (HH > H, broke swing high)
+    - Higher-low retest: l0 > l1 (HL > LL)
+    - Entry zone: l0 (HL), Head: l1 (LL), MSB: h0 (HH)
+    - Detected when t == 1 (after HL pivot confirmed)
     """
     validate_ohlcv(df)
     n = len(df)
@@ -116,24 +116,24 @@ def detect_qml(df: pd.DataFrame, zigzag_len: int = 13) -> pd.DataFrame:
             l2, l2i = l_arr[-3]
 
             if t == -1:
-                # Retesting Left Shoulder on the way down
-                bu_cond = (h2 > h1) and (l1 > l0) and (h0 > h1) and (close[i] > l1)
-                if bu_cond:
-                    # Valid Bullish QML structure is active
-                    qml_bullish[i] = True
-                    qml_level[i] = l1
-                    qml_head[i] = l0
-                    qml_msb[i] = h0
+                # Bearish QML: LH just confirmed (switched to down)
+                # h0=LH, h1=HH(head), h2=H; l0=LL(MSB), l1=HL
+                be_cond = (h2 < h1) and (l0 < l1) and (h0 < h1) and (close[i] < h1)
+                if be_cond:
+                    qml_bearish[i] = True
+                    qml_level[i] = h0   # LH — entry zone
+                    qml_head[i] = h1    # HH — head
+                    qml_msb[i] = l0     # LL — structure break
 
             elif t == 1:
-                # Retesting Left Shoulder on the way up
-                be_cond = (l2 < l1) and (h1 < h0) and (l0 < l1) and (close[i] < h1)
-                if be_cond:
-                    # Valid Bearish QML structure is active
-                    qml_bearish[i] = True
-                    qml_level[i] = h1
-                    qml_head[i] = h0
-                    qml_msb[i] = l0
+                # Bullish QML: HL just confirmed (switched to up)
+                # l0=HL, l1=LL(head), l2=L; h0=HH(MSB), h1=H
+                bu_cond = (l2 > l1) and (h0 > h1) and (l0 > l1) and (close[i] > l1)
+                if bu_cond:
+                    qml_bullish[i] = True
+                    qml_level[i] = l0   # HL — entry zone
+                    qml_head[i] = l1    # LL — head
+                    qml_msb[i] = h0     # HH — structure break
 
     df["qml_bullish"] = pd.Series(qml_bullish, index=df.index)
     df["qml_bearish"] = pd.Series(qml_bearish, index=df.index)

@@ -226,6 +226,11 @@ class PaPullbackConfirmation(BaseStrategy):
             "zone": best,
             "zone_candidates": len(candidates),
             "confirmation_type": conf_type,
+            "confirmation_candle": {
+                "close": float(last["close"]),
+                "high": float(last["high"]),
+                "low": float(last["low"]),
+            },
             "atr": atr,
             "in_kill_zone": in_kz,
             "kill_zone_name": kz_name,
@@ -238,6 +243,7 @@ class PaPullbackConfirmation(BaseStrategy):
         direction = analysis["setup_direction"]
         zone = analysis["zone"]
         cfg = self.get_config()
+        candle = analysis["confirmation_candle"]
 
         ltf_df = self._get_tf_by_role(df_dict, "ltf")
         mtf_df = self._get_tf_by_role(df_dict, "mtf")
@@ -245,32 +251,54 @@ class PaPullbackConfirmation(BaseStrategy):
             return None
         if mtf_df is None:
             mtf_df = ltf_df
-        current_price = float(ltf_df["close"].iloc[-1])
         atr = calc_atr(ltf_df)
-
-        entry_price = float(zone["midpoint"])
-        ref_level = float(zone["bottom"] if direction == 1 else zone["top"])
-        result = self.calc_structural_sl_tp(direction, entry_price, ref_level, ltf_df, mtf_df, atr)
-        if result is None:
+        if atr <= 0:
             return None
-        stop_loss, tp1, tp2 = result
+        buf = atr * 0.15
 
+        # ── Entry: onay mumu close fiyatı, market order ──
+        entry_price = candle["close"]
+
+        # ── SL: zone sınırı vs onay mumu extremi — hangisi daha koruyucuysa ──
+        if direction == 1:
+            # Long: SL = min(zone_bottom, candle_low) - buffer
+            invalidation = min(float(zone["bottom"]), candle["low"])
+            stop_loss = invalidation - buf
+        else:
+            # Short: SL = max(zone_top, candle_high) + buffer
+            invalidation = max(float(zone["top"]), candle["high"])
+            stop_loss = invalidation + buf
+
+        risk = abs(entry_price - stop_loss)
+        if risk <= 0 or risk / entry_price > 0.08:
+            return None
+
+        # ── TP: DOL-based targets (ICT/SMC) ──
         from core.risk_manager import calculate_rr
+        targets = self.find_dol_targets(
+            direction=direction,
+            entry_price=entry_price,
+            risk=risk,
+            ltf_df=ltf_df,
+            mtf_df=mtf_df,
+            atr=atr,
+            min_rr=cfg["min_rr_tp1"],
+        )
+        tp1 = targets[0]
+        tp2 = targets[1] if len(targets) > 1 else (
+            entry_price + risk * 3.0 if direction == 1 else entry_price - risk * 3.0
+        )
+
         rr_tp1 = calculate_rr(entry_price, stop_loss, tp1)
         rr_final = calculate_rr(entry_price, stop_loss, tp2)
         if rr_tp1 < cfg["min_rr_tp1"] or rr_final < cfg["min_rr"]:
             return None
 
-        entry_type = "limit"
-        # If already trading through the zone midpoint, allow market execution
-        if (direction == 1 and current_price <= entry_price) or (direction == -1 and current_price >= entry_price):
-            entry_type = "market"
-
         dir_str = "long" if direction == 1 else "short"
         return EntrySetup(
             direction=dir_str,
             entry_price=round(entry_price, 8),
-            entry_type=entry_type,
+            entry_type="market",
             stop_loss=round(stop_loss, 8),
             take_profit=[round(tp1, 8), round(tp2, 8)],
             trigger_reason=f"PA Pullback ({zone['source']} + {analysis['confirmation_type']})",
@@ -289,14 +317,15 @@ class PaPullbackConfirmation(BaseStrategy):
 
     def get_exit(self, df_dict, position, analysis) -> Optional[dict]:
         mtf_df = self._get_tf_by_role(df_dict, "mtf")
-        if mtf_df is None or "bos" not in mtf_df.columns:
+        if mtf_df is None:
             return None
         direction = position.get("direction", "long")
-        last_bos = int(mtf_df["bos"].iloc[-1])
-        if direction == "long" and last_bos == -1:
-            return {"action": "close", "reason": "MTF bearish BOS"}
-        if direction == "short" and last_bos == 1:
-            return {"action": "close", "reason": "MTF bullish BOS"}
+        dir_int = 1 if direction == "long" else -1
+        for col in ("bos", "choch"):
+            if col in mtf_df.columns:
+                recent = mtf_df[col].iloc[-5:]
+                if any(int(v) == -dir_int for v in recent.values if int(v) != 0):
+                    return {"action": "close", "reason": f"Ters {col.upper()} on MTF"}
         return None
 
     def get_status(self, df_dict: dict, config: dict) -> str:

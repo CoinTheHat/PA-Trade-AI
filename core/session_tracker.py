@@ -108,8 +108,13 @@ def get_opening_prices(
     validate_ohlcv(df)
     df = ensure_datetime_index(df)
 
-    # Resample to get period OHLC
-    resampled = df.resample(interval).agg(
+    # Resample to get period OHLC (use clean DataFrame to avoid attrs conflict)
+    ohlcv = pd.DataFrame(
+        {"open": df["open"].values, "high": df["high"].values,
+         "low": df["low"].values, "close": df["close"].values},
+        index=df.index,
+    )
+    resampled = ohlcv.resample(interval).agg(
         {"open": "first", "high": "max", "low": "min", "close": "last"}
     )
 

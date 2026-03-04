@@ -233,12 +233,12 @@ class SilverBullet(BaseStrategy):
         if ltf_df is None:
             return None
         direction = position.get("direction", "long")
-        if "bos" in ltf_df.columns:
-            last_bos = ltf_df["bos"].iloc[-1]
-            if direction == "long" and last_bos == -1:
-                return {"action": "close", "reason": "Bearish BOS on LTF"}
-            if direction == "short" and last_bos == 1:
-                return {"action": "close", "reason": "Bullish BOS on LTF"}
+        dir_int = 1 if direction == "long" else -1
+        for col in ("bos", "choch"):
+            if col in ltf_df.columns:
+                recent = ltf_df[col].iloc[-5:]
+                if any(int(v) == -dir_int for v in recent.values if int(v) != 0):
+                    return {"action": "close", "reason": f"Ters {col.upper()} on LTF"}
         return None
 
     def get_status(self, df_dict: dict, config: dict) -> str:

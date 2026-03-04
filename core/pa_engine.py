@@ -666,29 +666,42 @@ class PAEngine:
 
             confirm = self._get_ltf_confirmation(ltf_df, qml.direction) if ltf_df is not None else None
 
-            # SL at head level
+            # SL direkt head seviyesinde: Bearish → HH üstü, Bullish → LL altı
             head = qml.source_data.get("head", 0)
             if head <= 0:
                 continue
             if direction == "long":
-                sl = head - atr * 0.5
+                sl = head - atr * 0.2
             else:
-                sl = head + atr * 0.5
+                sl = head + atr * 0.2
 
             risk = abs(entry - sl)
-            if risk <= 0 or risk / entry > 0.05:
+            if risk <= 0 or risk / entry > 0.08:
                 continue
 
-            # Use structural TP
-            result = self._calc_sl_tp(direction, entry, qml, df_dict, ctx["ltf"], ctx["mtf"], atr)
-            if result is None:
-                # fallback TP
-                tps = [entry + risk * 2, entry + risk * 3] if direction == "long" else [entry - risk * 2, entry - risk * 3]
-                rr = 3.0
+            # TP1 = MSB seviyesi (Bullish → HH, Bearish → LL)
+            msb = qml.source_data.get("msb", 0)
+            tp1 = msb if msb > 0 else (entry + risk * 2 if direction == "long" else entry - risk * 2)
+
+            # TP2 = DOL hedefi (TP1 ötesindeki en güçlü likidite hedefi)
+            dir_int = 1 if direction == "long" else -1
+            all_targets = BaseStrategy.find_dol_targets(
+                direction=dir_int,
+                entry_price=entry,
+                risk=risk,
+                ltf_df=df_dict.get(ctx["ltf"]),
+                mtf_df=df_dict.get(ctx["mtf"]),
+                atr=atr,
+                min_rr=1.5,
+            )
+            if direction == "long":
+                beyond = [t for t in all_targets if t > tp1]
             else:
-                sl_struct, tps, rr = result
-                # keep QML-specific SL (head level) instead of structural
-                rr = abs(tps[-1] - entry) / risk if risk > 0 else 0
+                beyond = [t for t in all_targets if t < tp1]
+            tp2 = beyond[0] if beyond else (entry + risk * 3 if direction == "long" else entry - risk * 3)
+
+            tps = [tp1, tp2]
+            rr = abs(tps[-1] - entry) / risk if risk > 0 else 0
 
             matches.append(ConceptMatch(
                 concept_name="qml_pattern",

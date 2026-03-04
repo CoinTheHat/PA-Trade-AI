@@ -1,9 +1,8 @@
 """
 PA Strategy: QML (Quasimodo Level)
 
-Approximate Quasimodo structure:
-- Bearish: swing highs form head (HH) then lower high, price retests left-shoulder zone
-- Bullish: swing lows form head (LL) then higher low, price retests left-shoulder zone
+Bearish QML: L -> H -> HL -> HH -> LL -> LH  (entry SHORT at LH)
+Bullish QML: H -> L -> H -> LL -> HH -> HL   (entry LONG at HL)
 """
 
 from typing import Optional
@@ -124,6 +123,7 @@ class PaQml(BaseStrategy):
             "pattern": candidate["pattern"],
             "qml_level": candidate["qml_level"],
             "head_level": candidate["head_level"],
+            "msb_level": candidate["confirmation_swing"],
             "dist_pct": candidate["dist_pct"],
             "mtf_trend": mtf_trend,
             "ltf_trend": ltf_trend,
@@ -154,15 +154,41 @@ class PaQml(BaseStrategy):
             entry_type = "limit" if abs(entry_price - current_price) / max(current_price, 1e-12) * 100 < 1.0 else "market"
 
         atr = calc_atr(ltf_df)
-        # Head is invalidation anchor for QML
-        ref_level = float(analysis["head_level"])
-        # ICT teorisi: SL head'den biraz ötesinde olmalı (0.2 ATR buffer)
+        head_level = float(analysis["head_level"])
         buf = atr * 0.2
-        ref_level = ref_level + buf if direction == -1 else ref_level - buf
-        result = self.calc_structural_sl_tp(direction, entry_price, ref_level, ltf_df, mtf_df, atr)
-        if result is None:
+
+        # QML SL: direkt head seviyesinde
+        # Bearish → h1 (HH) üstüne,  Bullish → l1 (LL) altına
+        if direction == 1:
+            stop_loss = head_level - buf
+        else:
+            stop_loss = head_level + buf
+
+        risk = abs(entry_price - stop_loss)
+        if risk <= 0 or risk / entry_price > 0.08:
             return None
-        stop_loss, tp1, tp2 = result
+
+        # TP1 = MSB seviyesi (Bullish → HH, Bearish → LL)
+        msb_level = float(analysis["msb_level"])
+        tp1 = msb_level
+
+        # TP2 = DOL hedefi (TP1 ötesindeki en güçlü likidite hedefi)
+        all_targets = self.find_dol_targets(
+            direction=direction,
+            entry_price=entry_price,
+            risk=risk,
+            ltf_df=ltf_df,
+            mtf_df=mtf_df,
+            atr=atr,
+            min_rr=1.5,
+        )
+        if direction == 1:
+            tp2_candidates = [t for t in all_targets if t > tp1]
+        else:
+            tp2_candidates = [t for t in all_targets if t < tp1]
+        tp2 = tp2_candidates[0] if tp2_candidates else (
+            entry_price + risk * 3.0 if direction == 1 else entry_price - risk * 3.0
+        )
 
         from core.risk_manager import calculate_rr
         cfg = self.get_config()
