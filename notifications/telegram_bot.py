@@ -217,9 +217,15 @@ class TelegramBot:
                 if os.path.exists(chart_path):
                     logger.info("Sending signal chart: %s (%d bytes)", chart_path, os.path.getsize(chart_path))
                     try:
+                        pair_clean = signal.pair.replace("/", "")
+                        tf_str = signal.timeframe or ""
+                        dir_emoji = "\U0001f7e2" if signal.direction == "long" else "\U0001f534"
+                        dir_label = "LONG" if signal.direction == "long" else "SHORT"
+                        chart_caption = f"{dir_emoji} {pair_clean} {tf_str} | {dir_label}"
                         with open(chart_path, "rb") as photo:
                             await self.app.bot.send_photo(
                                 chat_id=self.chat_id, photo=photo,
+                                caption=chart_caption,
                             )
                     except Exception as e:
                         logger.error("Failed to send signal chart: %s", e, exc_info=True)
