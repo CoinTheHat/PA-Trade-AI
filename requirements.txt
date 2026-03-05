@@ -3,7 +3,7 @@ pandas>=2.2,<3.0
 numpy>=1.24
 # smartmoneyconcepts installed separately in Dockerfile (--no-deps, pandas pin conflict)
 ta>=0.11
-ccxt>=4.0
+ccxt>=4.0,<4.5.41
 
 # Notifications
 python-telegram-bot>=20.0
