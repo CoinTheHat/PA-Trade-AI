@@ -65,7 +65,7 @@ assert abs(best_bull['head'] - 70) < 5, f"Head should be ~70 (LL), got {best_bul
 
 # ── Bearish QML scenario ──
 # Pattern: L -> H(left shoulder) -> HL -> HH(head) -> LL(MSB) -> LH(entry) -> drop
-# Pivots expected:  h2=110(H), h1=130(HH/head), h0=120(LH/entry)
+# Pivots expected:  h2=110(H), h1=130(HH/head), h0=105(LH/entry, < h2!)
 #                   l1=85(HL), l0=75(LL/MSB)
 df_bear = _build_df([
     (70, 8),    # initial low (warmup)
@@ -75,8 +75,8 @@ df_bear = _build_df([
     (85, 8),    # HL (l1)
     (130, 8),   # HH - head (h1)
     (75, 8),    # LL - MSB (l0)
-    (120, 8),   # LH - entry zone (h0)
-    (105, 8),   # dropping, confirms LH (t=-1)
+    (105, 8),   # LH - entry zone (h0) — must be < h2(110) for valid QML
+    (90, 8),    # dropping, confirms LH (t=-1)
 ])
 
 df_bear = detect_qml(df_bear, zigzag_len=5)
@@ -93,8 +93,8 @@ assert df_bear['qml_bearish'].sum() > 0, "Bearish QML not detected!"
 bear_shorts = [a for a in actives_bear if a['direction'] == -1]
 assert bear_shorts, "Expected SHORT direction"
 best_bear = bear_shorts[0]
-# Entry should be near LH (120), head near HH (130)
-assert abs(best_bear['level'] - 120) < 5, f"Entry should be ~120 (LH), got {best_bear['level']:.1f}"
+# Entry should be near LH (105), head near HH (130)
+assert abs(best_bear['level'] - 105) < 5, f"Entry should be ~105 (LH), got {best_bear['level']:.1f}"
 assert abs(best_bear['head'] - 130) < 5, f"Head should be ~130 (HH), got {best_bear['head']:.1f}"
 
 print("\nAll assertions passed!")
