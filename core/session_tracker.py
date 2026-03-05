@@ -114,7 +114,10 @@ def get_opening_prices(
          "low": df["low"].values, "close": df["close"].values},
         index=df.index,
     )
-    resampled = ohlcv.resample(interval).agg(
+    # Map interval to pandas-compatible resample rule ('1w' → 'W' to avoid FutureWarning)
+    _RESAMPLE_MAP = {"1w": "W", "1W": "W"}
+    resample_rule = _RESAMPLE_MAP.get(interval, interval)
+    resampled = ohlcv.resample(resample_rule).agg(
         {"open": "first", "high": "max", "low": "min", "close": "last"}
     )
 
