@@ -664,6 +664,34 @@ class PAEngine:
 
             direction = "long" if qml.direction == 1 else "short"
             entry = qml.midpoint
+            msb = qml.source_data.get("msb", 0)
+
+            # --- Pullback Validation: reject entries at MSB breakout ---
+            # QML entry must be on PULLBACK to QML level, not at the breakout
+            if msb > 0:
+                # 1. QML level and MSB must have meaningful separation
+                #    If too close → compressed pattern, not a real pullback
+                qml_msb_dist = abs(msb - entry)
+                if qml_msb_dist < atr * 0.5:
+                    logger.debug("[QML] %s skip: QML-MSB too close (%.5f < %.5f)",
+                                 ctx.get("pair", "?"), qml_msb_dist, atr * 0.5)
+                    continue
+
+                # 2. Price must not be near MSB — must be at QML pullback level
+                if direction == "long" and price > msb - atr * 0.3:
+                    logger.debug("[QML] %s skip: price %.5f near MSB %.5f (bullish breakout)",
+                                 ctx.get("pair", "?"), price, msb)
+                    continue
+                if direction == "short" and price < msb + atr * 0.3:
+                    logger.debug("[QML] %s skip: price %.5f near MSB %.5f (bearish breakout)",
+                                 ctx.get("pair", "?"), price, msb)
+                    continue
+
+            # 3. Pattern must have some age — don't enter at initial detection
+            if qml.age < 2:
+                logger.debug("[QML] %s skip: pattern too fresh (age=%d bars)",
+                             ctx.get("pair", "?"), qml.age)
+                continue
 
             confirm = self._get_ltf_confirmation(ltf_df, qml.direction) if ltf_df is not None else None
 
@@ -681,7 +709,6 @@ class PAEngine:
                 continue
 
             # TP1 = MSB seviyesi (Bullish → HH, Bearish → LL)
-            msb = qml.source_data.get("msb", 0)
             tp1 = msb if msb > 0 else (entry + risk * 2 if direction == "long" else entry - risk * 2)
 
             # TP2 = DOL hedefi (TP1 ötesindeki en güçlü likidite hedefi)
