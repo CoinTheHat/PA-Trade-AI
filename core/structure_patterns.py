@@ -34,6 +34,7 @@ def detect_qml(df: pd.DataFrame, zigzag_len: int = 13) -> pd.DataFrame:
     df["qml_level"] = np.nan
     df["qml_head"] = np.nan
     df["qml_msb"] = np.nan
+    df["qml_left_shoulder"] = np.nan
 
     if n < zigzag_len * 2:
         return df
@@ -60,6 +61,7 @@ def detect_qml(df: pd.DataFrame, zigzag_len: int = 13) -> pd.DataFrame:
     qml_level = np.full(n, np.nan)
     qml_head = np.full(n, np.nan)
     qml_msb = np.full(n, np.nan)
+    qml_left_shoulder = np.full(n, np.nan)
 
     last_h_val, last_h_idx = np.nan, -1
     last_l_val, last_l_idx = np.nan, -1
@@ -121,9 +123,10 @@ def detect_qml(df: pd.DataFrame, zigzag_len: int = 13) -> pd.DataFrame:
                 be_cond = (h2 < h1) and (l0 < l1) and (h0 < h1) and (close[i] < h1)
                 if be_cond:
                     qml_bearish[i] = True
-                    qml_level[i] = h0   # LH — entry zone
+                    qml_level[i] = h0   # LH — right shoulder
                     qml_head[i] = h1    # HH — head
                     qml_msb[i] = l0     # LL — structure break
+                    qml_left_shoulder[i] = h2  # H — left shoulder
 
             elif t == 1:
                 # Bullish QML: HL just confirmed (switched to up)
@@ -131,15 +134,17 @@ def detect_qml(df: pd.DataFrame, zigzag_len: int = 13) -> pd.DataFrame:
                 bu_cond = (l2 > l1) and (h0 > h1) and (l0 > l1) and (close[i] > l1)
                 if bu_cond:
                     qml_bullish[i] = True
-                    qml_level[i] = l0   # HL — entry zone
+                    qml_level[i] = l0   # HL — right shoulder
                     qml_head[i] = l1    # LL — head
                     qml_msb[i] = h0     # HH — structure break
+                    qml_left_shoulder[i] = l2  # L — left shoulder
 
     df["qml_bullish"] = pd.Series(qml_bullish, index=df.index)
     df["qml_bearish"] = pd.Series(qml_bearish, index=df.index)
     df["qml_level"] = pd.Series(qml_level, index=df.index)
     df["qml_head"] = pd.Series(qml_head, index=df.index)
     df["qml_msb"] = pd.Series(qml_msb, index=df.index)
+    df["qml_left_shoulder"] = pd.Series(qml_left_shoulder, index=df.index)
 
     logger.debug(
         "QML Patterns detected: %d bullish, %d bearish",
@@ -173,9 +178,10 @@ def get_active_qml(df: pd.DataFrame, lookback: int = 150) -> list[dict]:
                     "level": float(df["qml_level"].iloc[i]),
                     "head": float(head),
                     "msb": float(df["qml_msb"].iloc[i]),
+                    "left_shoulder": float(df["qml_left_shoulder"].iloc[i]),
                     "age": len(df) - 1 - i
                 })
-        
+
         elif df["qml_bearish"].iloc[i]:
             # Bearish QML is invalid if price rises above the Head
             head = df["qml_head"].iloc[i]
@@ -191,6 +197,7 @@ def get_active_qml(df: pd.DataFrame, lookback: int = 150) -> list[dict]:
                     "level": float(df["qml_level"].iloc[i]),
                     "head": float(head),
                     "msb": float(df["qml_msb"].iloc[i]),
+                    "left_shoulder": float(df["qml_left_shoulder"].iloc[i]),
                     "age": len(df) - 1 - i
                 })
 

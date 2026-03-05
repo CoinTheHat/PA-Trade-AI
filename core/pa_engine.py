@@ -363,17 +363,17 @@ class PAEngine:
             except Exception:
                 pass
 
-            # QML
+            # QML — zone at LEFT SHOULDER level (entry on pullback)
             try:
                 for q in get_active_qml(df, lookback=n)[:4]:
-                    level = q["level"]
+                    ls = q.get("left_shoulder", q["level"])
                     head = q["head"]
-                    margin = abs(level - head) * 0.05
+                    margin = abs(ls - head) * 0.05
                     zones.append(Zone(
                         zone_type="qml",
                         direction=q["direction"],
-                        top=level + margin,
-                        bottom=level - margin,
+                        top=ls + margin,
+                        bottom=ls - margin,
                         strength=1.0,
                         age=q.get("age", 0),
                         timeframe=tf_key,
@@ -653,52 +653,64 @@ class PAEngine:
         self, zones: list[Zone], df_dict: dict, ctx: dict,
         price: float, atr: float,
     ) -> list[ConceptMatch]:
-        """QML Pattern: Quasimodo level retest with LTF confirmation."""
+        """QML Pattern: entry at LEFT SHOULDER level after MSB confirmation.
+
+        Correct QML flow:
+        Bearish: H(left shoulder) → HH(head) → LL(MSB break) → price returns to H → SHORT
+        Bullish: L(left shoulder) → LL(head) → HH(MSB break) → price returns to L → LONG
+
+        Entry is at LEFT SHOULDER level, NOT at the right shoulder pivot.
+        MSB must be confirmed (price went past MSB after pattern detection).
+        """
         matches = []
         qmls = [z for z in zones if z.zone_type == "qml"]
         ltf_df = df_dict.get(ctx["ltf"])
+        pair = ctx.get("pair", "?")
 
         for qml in qmls:
+            # Zone is now built around left shoulder — check price is there
             if not self._price_in_zone(price, qml, atr, 0.3):
                 continue
 
             direction = "long" if qml.direction == 1 else "short"
-            entry = qml.midpoint
+            left_shoulder = qml.source_data.get("left_shoulder", qml.midpoint)
+            entry = left_shoulder
             msb = qml.source_data.get("msb", 0)
+            head = qml.source_data.get("head", 0)
 
-            # --- Pullback Validation: reject entries at MSB breakout ---
-            # QML entry must be on PULLBACK to QML level, not at the breakout
-            if msb > 0:
-                # 1. QML level and MSB must have meaningful separation
-                #    If too close → compressed pattern, not a real pullback
-                qml_msb_dist = abs(msb - entry)
-                if qml_msb_dist < atr * 0.5:
-                    logger.debug("[QML] %s skip: QML-MSB too close (%.5f < %.5f)",
-                                 ctx.get("pair", "?"), qml_msb_dist, atr * 0.5)
+            if head <= 0 or msb <= 0:
+                continue
+
+            # --- MSB Confirmation: price must have gone PAST MSB after detection ---
+            # This confirms the structure break was real, not a fake-out
+            primary_df = df_dict.get(qml.timeframe)
+            if primary_df is not None:
+                detect_idx = qml.source_data.get("index", 0)
+                msb_confirmed = False
+                if direction == "long":
+                    # Bullish: at least one candle high must have reached MSB
+                    for j in range(detect_idx + 1, len(primary_df)):
+                        if primary_df["high"].iloc[j] >= msb * 0.998:
+                            msb_confirmed = True
+                            break
+                else:
+                    # Bearish: at least one candle low must have reached MSB
+                    for j in range(detect_idx + 1, len(primary_df)):
+                        if primary_df["low"].iloc[j] <= msb * 1.002:
+                            msb_confirmed = True
+                            break
+                if not msb_confirmed:
+                    logger.debug("[QML] %s skip: MSB %.5f not confirmed after detection", pair, msb)
                     continue
 
-                # 2. Price must not be near MSB — must be at QML pullback level
-                if direction == "long" and price > msb - atr * 0.3:
-                    logger.debug("[QML] %s skip: price %.5f near MSB %.5f (bullish breakout)",
-                                 ctx.get("pair", "?"), price, msb)
-                    continue
-                if direction == "short" and price < msb + atr * 0.3:
-                    logger.debug("[QML] %s skip: price %.5f near MSB %.5f (bearish breakout)",
-                                 ctx.get("pair", "?"), price, msb)
-                    continue
-
-            # 3. Pattern must have some age — don't enter at initial detection
-            if qml.age < 2:
-                logger.debug("[QML] %s skip: pattern too fresh (age=%d bars)",
-                             ctx.get("pair", "?"), qml.age)
+            # Pattern must have some age — don't enter at initial formation
+            if qml.age < 3:
+                logger.debug("[QML] %s skip: pattern too fresh (age=%d)", pair, qml.age)
                 continue
 
             confirm = self._get_ltf_confirmation(ltf_df, qml.direction) if ltf_df is not None else None
 
-            # SL direkt head seviyesinde: Bearish → HH üstü, Bullish → LL altı
-            head = qml.source_data.get("head", 0)
-            if head <= 0:
-                continue
+            # SL at head level: Bullish → below LL, Bearish → above HH
             if direction == "long":
                 sl = head - atr * 0.5
             else:
@@ -708,10 +720,10 @@ class PAEngine:
             if risk <= 0 or risk / entry > 0.08:
                 continue
 
-            # TP1 = MSB seviyesi (Bullish → HH, Bearish → LL)
-            tp1 = msb if msb > 0 else (entry + risk * 2 if direction == "long" else entry - risk * 2)
+            # TP1 = MSB level
+            tp1 = msb
 
-            # TP2 = DOL hedefi (TP1 ötesindeki en güçlü likidite hedefi)
+            # TP2 = DOL target beyond MSB
             dir_int = 1 if direction == "long" else -1
             all_targets = BaseStrategy.find_dol_targets(
                 direction=dir_int,
@@ -741,7 +753,7 @@ class PAEngine:
                 take_profit=tps,
                 risk_reward=rr,
                 base_score=CONCEPT_SCORES["qml_pattern"],
-                trigger_reason=f"QML Pattern @ {entry:.2f} head={head:.2f} ({qml.timeframe})",
+                trigger_reason=f"QML @ left_shoulder={entry:.4f} head={head:.4f} msb={msb:.4f} ({qml.timeframe})",
             ))
         return matches
 
