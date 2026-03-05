@@ -237,11 +237,19 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
         f"\u26a0\ufe0f <i>\u0130\u015flem kararlar\u0131n\u0131z\u0131 kendi sorumlulu\u011funuzda verin.</i>"
     )
 
+    # Timeframe display
+    TF_DISPLAY = {
+        "1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m",
+        "1h": "1h", "2h": "2h", "4h": "4h", "6h": "6h", "8h": "8h",
+        "12h": "12h", "1d": "1D", "1w": "1W",
+    }
+    tf_display = TF_DISPLAY.get(signal.timeframe, signal.timeframe)
+
     # Build message — Algola style
     message = (
         f"\U0001f514 <b>Yeni Sinyal Tespit Edildi!</b>\n"
         f"\n"
-        f"{dir_emoji} <b>{pair_clean} {dir_text}</b>\n"
+        f"{dir_emoji} <b>{pair_clean} ({tf_display}) {dir_text}</b>\n"
         f"\U0001f4ca Derece: <b>{grade}</b> | R:R: <b>{rr:.2f}R</b> | Boyut: <b>%{size_pct}</b>\n"
         f"{bar}  Skor: <b>{conf}/100</b>\n"
         f"\U0001f4cb Tip: <b>{trade_type}</b> | Konsept: <b>{concept_display}</b>\n"

@@ -299,6 +299,7 @@
                 <tr>
                     <th>#</th>
                     <th>Pair</th>
+                    <th>TF</th>
                     <th>Yon</th>
                     <th>Giris</th>
                     <th>Fiyat</th>
@@ -315,7 +316,7 @@
             </thead>
             <tbody id="signals-body">
                 <tr>
-                    <td colspan="14" class="loader">Yukleniyor...</td>
+                    <td colspan="15" class="loader">Yukleniyor...</td>
                 </tr>
             </tbody>
         </table>
@@ -392,14 +393,14 @@
                 renderSignals(data.signals || []);
             } catch (e) {
                 document.getElementById('signals-body').innerHTML =
-                    '<tr><td colspan="13" class="empty-state">API baglantisi kurulamadi</td></tr>';
+                    '<tr><td colspan="15" class="empty-state">API baglantisi kurulamadi</td></tr>';
             }
         }
 
         function renderSignals(signals) {
             const tbody = document.getElementById('signals-body');
             if (!signals.length) {
-                tbody.innerHTML = '<tr><td colspan="13" class="empty-state">Sinyal bulunamadi</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="15" class="empty-state">Sinyal bulunamadi</td></tr>';
                 return;
             }
             let html = '';
@@ -410,6 +411,7 @@
                 html += `<tr>
             <td>${s.id}</td>
             <td><strong>${(s.pair || '').replace('/USDT', '')}</strong></td>
+            <td style="color:var(--text2);font-size:12px">${s.timeframe || '-'}</td>
             <td>${dirBadge(s.direction)}</td>
             <td>${fmtPrice(s.entry_price)}</td>
             <td>${fmtPrice(s.current_price)}</td>
