@@ -660,7 +660,7 @@ class MarketScanner:
             if atr <= 0:
                 return signal
 
-            chase_threshold = atr * 1.5
+            chase_threshold = atr * 1.0
 
             if direction == "long" and demand_levels:
                 demands_below = [d for d in demand_levels if d < entry]
@@ -696,10 +696,51 @@ class MarketScanner:
             logger.debug("Chase entry filter error: %s", e)
             return signal  # fail-open
 
+    @staticmethod
+    def _mtf_trend_filter(signal, df_dict: dict, config: dict):
+        """Post-filter: reject 15m signals that conflict with MTF (1h) trend.
+
+        15m timeframe is noisy — require 1h trend alignment.
+        """
+        if signal is None:
+            return signal
+
+        if signal.timeframe != "15m":
+            return signal
+
+        # Find 1h dataframe in df_dict
+        mtf_df = df_dict.get("1h")
+        if mtf_df is None or mtf_df.empty:
+            return signal
+
+        if "trend" not in mtf_df.columns:
+            return signal
+
+        mtf_trend = int(mtf_df["trend"].iloc[-1])
+        if mtf_trend == 0:
+            return signal  # ranging — allow
+
+        if signal.direction == "long" and mtf_trend < 0:
+            logger.info(
+                "[MTF-FILTER] %s 15m LONG rejected: 1h trend is bearish",
+                signal.pair,
+            )
+            return None
+
+        if signal.direction == "short" and mtf_trend > 0:
+            logger.info(
+                "[MTF-FILTER] %s 15m SHORT rejected: 1h trend is bullish",
+                signal.pair,
+            )
+            return None
+
+        return signal
+
     def _post_filters(self, signal, df_dict: dict, config: dict):
         """Chain all post-analysis signal filters."""
         signal = self._sr_proximity_filter(signal, df_dict, config)
         signal = self._chase_entry_filter(signal, df_dict, config)
+        signal = self._mtf_trend_filter(signal, df_dict, config)
         return signal
 
     async def scan_pair(

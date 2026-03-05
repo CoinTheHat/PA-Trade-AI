@@ -143,6 +143,7 @@ class PAEngine:
             return PAEngineResult()
 
         context = self._build_market_context(df_dict, htf, mtf, ltf, btc_df)
+        context["pair"] = pair
         zones = self._collect_zones(df_dict, htf, mtf, ltf)
         current_price = float(ltf_df["close"].iloc[-1])
         atr = calc_atr(ltf_df, 14)
@@ -671,9 +672,9 @@ class PAEngine:
             if head <= 0:
                 continue
             if direction == "long":
-                sl = head - atr * 0.2
+                sl = head - atr * 0.5
             else:
-                sl = head + atr * 0.2
+                sl = head + atr * 0.5
 
             risk = abs(entry - sl)
             if risk <= 0 or risk / entry > 0.08:
@@ -929,17 +930,24 @@ class PAEngine:
         dir_int = 1 if match.direction == "long" else -1
         breakdown: dict = {"base": match.base_score}
 
-        # ── Trend alignment bonuses ──
+        # ── Trend alignment — HARD FILTERS + bonuses ──
         htf_trend = ctx.get("htf_trend", 0)
         mtf_trend = ctx.get("mtf_trend", 0)
         ltf_trend = ctx.get("ltf_trend", 0)
 
+        # HARD FILTER: HTF trend karşıtı → reject
+        # İstisna: MTF aynı yönde VE LTF konfirmasyon varsa (counter-trend reversal)
+        if htf_trend == -dir_int:
+            mtf_aligned = (mtf_trend == dir_int)
+            ltf_confirmed = match.confirmation_type in ("engulfing", "pinbar", "ltf_bos")
+            if not (mtf_aligned and ltf_confirmed):
+                match.total_score = 0
+                match.metadata["score_breakdown"] = {"rejected": "htf_trend_conflict"}
+                return
+
         if htf_trend == dir_int:
             score += 8
             breakdown["htf_trend"] = 8
-        elif htf_trend == -dir_int:
-            score -= 8
-            breakdown["htf_trend"] = -8
 
         if mtf_trend == dir_int:
             score += 6
@@ -949,11 +957,17 @@ class PAEngine:
             score += 4
             breakdown["ltf_trend"] = 4
 
-        # ── BTC correlation penalty (crypto only) ──
+        # ── BTC correlation — HARD FILTER for altcoins ──
         btc_trend = ctx.get("btc_trend", 0)
+        pair = ctx.get("pair", "")
         if btc_trend != 0 and btc_trend == -dir_int:
-            score -= 15
-            breakdown["btc_conflict"] = -15
+            if pair != "BTC/USDT":
+                match.total_score = 0
+                match.metadata["score_breakdown"] = {"rejected": "btc_trend_conflict"}
+                return
+            # BTC/USDT itself: soft penalty only
+            score -= 10
+            breakdown["btc_conflict"] = -10
 
         # ── Confluence: other zones at same level ──
         conf_count = 0
@@ -1030,13 +1044,18 @@ class PAEngine:
                 score += 2
                 breakdown["ote_entry"] = 2
 
-        # ── Confirmation type bonus/penalty ──
+        # ── Confirmation type gating + bonus/penalty ──
         if match.confirmation_type in ("engulfing", "pinbar", "ltf_bos"):
             pass  # no penalty, good confirmation
         elif match.confirmation_type == "inside_bar":
             score -= 2
             breakdown["weak_confirm"] = -2
         elif match.confirmation_type == "zone_touch":
+            # zone_touch without reversal candle — only allow if very strong score
+            if score < 85:
+                match.total_score = 0
+                match.metadata["score_breakdown"] = {"rejected": "zone_touch_weak"}
+                return
             score -= 5
             breakdown["no_confirm"] = -5
 

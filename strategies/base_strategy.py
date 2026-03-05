@@ -153,9 +153,9 @@ class BaseStrategy(ABC):
             candidates = [(i, p) for i, p in ltf_swings["swing_lows"] if p < ref_sl_level]
             if candidates:
                 struct_sl = max(candidates, key=lambda x: x[1])[1]
-                stop_loss = struct_sl - atr * 0.5
+                stop_loss = struct_sl - atr * 1.0
             else:
-                stop_loss = ref_sl_level - atr * 0.8
+                stop_loss = ref_sl_level - atr * 1.2
 
             risk = entry_price - stop_loss
             if risk <= 0 or risk / entry_price > 0.08:
@@ -165,9 +165,9 @@ class BaseStrategy(ABC):
             candidates = [(i, p) for i, p in ltf_swings["swing_highs"] if p > ref_sl_level]
             if candidates:
                 struct_sl = min(candidates, key=lambda x: x[1])[1]
-                stop_loss = struct_sl + atr * 0.5
+                stop_loss = struct_sl + atr * 1.0
             else:
-                stop_loss = ref_sl_level + atr * 0.8
+                stop_loss = ref_sl_level + atr * 1.2
 
             risk = stop_loss - entry_price
             if risk <= 0 or risk / entry_price > 0.08:
