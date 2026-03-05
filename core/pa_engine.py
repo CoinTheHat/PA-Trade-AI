@@ -10,10 +10,12 @@ Concepts implemented:
   2. Liq Sweep + Reversal
   3. OB Retest
   4. QML Pattern
-  5. Breaker Retest
-  6. FTR Retest
-  7. PO3 (AMD) wrapper
-  8. FVG Continuation
+  5. OTE Entry      (Fibonacci Golden Zone)
+  6. Breaker Retest
+  7. FTR Retest     (with FTB tracking)
+  8. Range Trade    (consolidation breakout/bounce)
+  9. PO3 (AMD) wrapper
+  10. FVG Continuation
 """
 
 from __future__ import annotations
@@ -102,10 +104,12 @@ class PAEngineResult:
 CONCEPT_SCORES = {
     "dragon_fruit":       80,
     "liq_sweep_reversal": 78,
+    "ote_entry":          76,
     "ob_retest":          75,
     "qml_pattern":        75,
     "breaker_retest":     73,
     "ftr_retest":         72,
+    "range_trade":        71,
     "po3_amd":            70,
     "fvg_continuation":   68,
 }
@@ -154,8 +158,10 @@ class PAEngine:
             self._match_ob_retest,
             self._match_liq_sweep_reversal,
             self._match_qml_pattern,
+            self._match_ote_entry,
             self._match_breaker_retest,
             self._match_ftr_retest,
+            self._match_range_trade,
             self._match_fvg_continuation,
             self._match_po3_amd,
         ]
@@ -288,6 +294,8 @@ class PAEngine:
         from core.ftr_detector import get_active_ftrs
         from core.structure_patterns import get_active_qml
         from core.sr_channels import get_sr_channels
+        from core.ote_detector import detect_ote_zones
+        from core.range_detector import get_active_ranges
 
         zones: list[Zone] = []
 
@@ -394,6 +402,39 @@ class PAEngine:
                         age=0,
                         timeframe=tf_key,
                         source_data=ch,
+                    ))
+            except Exception:
+                pass
+
+            # OTE Zones (Fibonacci Golden Zone)
+            try:
+                for ote in detect_ote_zones(df, lookback=n)[:4]:
+                    zones.append(Zone(
+                        zone_type="ote",
+                        direction=ote["direction"],
+                        top=ote["golden_top"],
+                        bottom=ote["golden_bottom"],
+                        strength=1.0,
+                        age=ote.get("age", 0),
+                        timeframe=tf_key,
+                        source_data=ote,
+                    ))
+            except Exception:
+                pass
+
+            # Range Zones
+            try:
+                for rng in get_active_ranges(df)[:3]:
+                    # Range as a zone — direction is 0 (neutral, determined by price position)
+                    zones.append(Zone(
+                        zone_type="range",
+                        direction=0,
+                        top=rng["range_top"],
+                        bottom=rng["range_low"],
+                        strength=rng.get("score", 5.0),
+                        age=0,
+                        timeframe=tf_key,
+                        source_data=rng,
                     ))
             except Exception:
                 pass
@@ -757,6 +798,87 @@ class PAEngine:
             ))
         return matches
 
+    def _match_ote_entry(
+        self, zones: list[Zone], df_dict: dict, ctx: dict,
+        price: float, atr: float,
+    ) -> list[ConceptMatch]:
+        """OTE Entry: price in Fibonacci Golden Zone (0.618–0.786) with confluence.
+
+        Golden Zone is the highest-probability pullback entry area.
+        If OB/FVG/FTR confluence exists → direct entry.
+        Otherwise → requires LTF reversal candle or BOS confirmation.
+
+        SL: beyond fib_786 + ATR buffer
+        TP: Sihirli Fibo extensions (-0.236, -0.618, -1.0)
+        """
+        matches = []
+        otes = [z for z in zones if z.zone_type == "ote"]
+        ltf_df = df_dict.get(ctx["ltf"])
+
+        for ote in otes:
+            if not self._price_in_zone(price, ote, atr, 0.2):
+                continue
+
+            direction = "long" if ote.direction == 1 else "short"
+            dir_int = ote.direction
+
+            src = ote.source_data
+            golden_top = src["golden_top"]
+            golden_bottom = src["golden_bottom"]
+            entry = (golden_top + golden_bottom) / 2  # midpoint of golden zone
+
+            # Check for confluence with OB, FVG, or FTR zones
+            confluence = []
+            for z in zones:
+                if z.zone_type in ("ob", "fvg", "ftr") and z.direction == dir_int:
+                    if self._zones_overlap(ote, z):
+                        confluence.append(z)
+
+            has_confluence = len(confluence) > 0
+
+            # Without confluence, require LTF confirmation
+            if not has_confluence:
+                confirm = self._get_ltf_confirmation(ltf_df, dir_int) if ltf_df is not None else None
+                if confirm is None:
+                    continue
+            else:
+                confirm = self._get_ltf_confirmation(ltf_df, dir_int) if ltf_df is not None else None
+
+            # SL: beyond fib_786 + ATR buffer
+            fib_786 = src["fib_786"]
+            if direction == "long":
+                sl = fib_786 - atr * 0.5
+            else:
+                sl = fib_786 + atr * 0.5
+
+            risk = abs(entry - sl)
+            if risk <= 0 or risk / entry > 0.08:
+                continue
+
+            # TP: Sihirli Fibo extensions
+            tp1 = src["ext_236"]
+            tp2 = src["ext_618"]
+
+            tps = [tp1, tp2]
+            rr = abs(tps[-1] - entry) / risk if risk > 0 else 0
+
+            matches.append(ConceptMatch(
+                concept_name="ote_entry",
+                direction=direction,
+                primary_zone=ote,
+                confluence_zones=confluence,
+                confirmation_type=confirm or "zone_touch",
+                entry_price=entry,
+                stop_loss=sl,
+                take_profit=tps,
+                risk_reward=rr,
+                base_score=CONCEPT_SCORES["ote_entry"],
+                trigger_reason=f"OTE Golden Zone @ {entry:.4f} ({ote.timeframe})"
+                               + (f" +{len(confluence)} confluence" if confluence else ""),
+                metadata={"has_confluence": has_confluence},
+            ))
+        return matches
+
     def _match_breaker_retest(
         self, zones: list[Zone], df_dict: dict, ctx: dict,
         price: float, atr: float,
@@ -798,10 +920,19 @@ class PAEngine:
         self, zones: list[Zone], df_dict: dict, ctx: dict,
         price: float, atr: float,
     ) -> list[ConceptMatch]:
-        """FTR Zone Retest: price at FTR zone with confirmation."""
+        """FTR Zone Retest with FTB (First Time Back) tracking.
+
+        Two entry methods:
+          1. FTB not happened yet + price in zone → "aggressive" entry
+          2. FTB happened within last 5 bars → "ftb" entry (preferred, +3 bonus)
+
+        SL: wick_extreme ± ATR * 0.3 (candle wick, not zone boundary)
+        LTF confirmation required for both methods.
+        """
         matches = []
         ftrs = [z for z in zones if z.zone_type == "ftr"]
         ltf_df = df_dict.get(ctx["ltf"])
+        n = len(df_dict.get(ctx["ltf"], pd.DataFrame()))
 
         for ftr in ftrs:
             if not self._price_in_zone(price, ftr, atr, 0.3):
@@ -811,23 +942,190 @@ class PAEngine:
             entry = ftr.midpoint
 
             confirm = self._get_ltf_confirmation(ltf_df, ftr.direction) if ltf_df is not None else None
+            if confirm is None:
+                continue  # LTF confirmation required
 
+            # Determine entry method
+            ftb_touched = ftr.source_data.get("ftb_touched", False)
+            ftb_bar = ftr.source_data.get("ftb_bar")
+            wick_extreme = ftr.source_data.get("wick_extreme", ftr.bottom if direction == "long" else ftr.top)
+
+            entry_method = "aggressive"
+            if ftb_touched and ftb_bar is not None and n > 0:
+                bars_since_ftb = n - 1 - ftb_bar
+                if bars_since_ftb <= 5:
+                    entry_method = "ftb"
+
+            # SL: wick extreme ± ATR buffer (more precise than zone boundary)
+            if direction == "long":
+                sl = wick_extreme - atr * 0.3
+            else:
+                sl = wick_extreme + atr * 0.3
+
+            risk = abs(entry - sl)
+            if risk <= 0 or risk / entry > 0.08:
+                continue
+
+            # Use structural TP
             result = self._calc_sl_tp(direction, entry, ftr, df_dict, ctx["ltf"], ctx["mtf"], atr)
             if result is None:
                 continue
-            sl, tps, rr = result
+            _, tps, rr = result
+            # Recalc RR with wick-based SL
+            rr = abs(tps[-1] - entry) / risk if risk > 0 else 0
 
             matches.append(ConceptMatch(
                 concept_name="ftr_retest",
                 direction=direction,
                 primary_zone=ftr,
-                confirmation_type=confirm or "zone_touch",
+                confirmation_type=confirm,
                 entry_price=entry,
                 stop_loss=sl,
                 take_profit=tps,
                 risk_reward=rr,
                 base_score=CONCEPT_SCORES["ftr_retest"],
-                trigger_reason=f"FTR Retest @ {entry:.2f} ({ftr.timeframe})",
+                trigger_reason=f"FTR Retest ({entry_method}) @ {entry:.2f} ({ftr.timeframe})",
+                metadata={"entry_method": entry_method},
+            ))
+        return matches
+
+    def _match_range_trade(
+        self, zones: list[Zone], df_dict: dict, ctx: dict,
+        price: float, atr: float,
+    ) -> list[ConceptMatch]:
+        """Range Trade: 5 entry methods based on price position within a range.
+
+        A: Range bottom bounce → LONG to midpoint/top
+        B: Fakeout below range + reclaim → LONG (strongest)
+        C: Midpoint reaction → direction of approach
+        D: Range top rejection → SHORT to midpoint/bottom
+        E: Fib extension reversal → back into range
+
+        All entries require reversal candle confirmation.
+        """
+        matches = []
+        range_zones = [z for z in zones if z.zone_type == "range"]
+        ltf_df = df_dict.get(ctx["ltf"])
+
+        for rz in range_zones:
+            src = rz.source_data
+            range_top = src["range_top"]
+            range_low = src["range_low"]
+            midpoint = src["midpoint"]
+            rng = range_top - range_low
+            if rng <= 0:
+                continue
+
+            tolerance = atr * 0.3
+            method = None
+            direction = None
+            entry = price
+            sl = 0.0
+            tp1 = 0.0
+            tp2 = 0.0
+
+            # Method A: Range bottom bounce
+            if abs(price - range_low) <= tolerance and price >= range_low - tolerance:
+                if not src.get("broken") or src.get("broken_dir") != -1:
+                    method = "A"
+                    direction = "long"
+                    sl = range_low - atr * 0.5
+                    tp1 = midpoint
+                    tp2 = range_top
+
+            # Method D: Range top rejection
+            elif abs(price - range_top) <= tolerance and price <= range_top + tolerance:
+                if not src.get("broken") or src.get("broken_dir") != 1:
+                    method = "D"
+                    direction = "short"
+                    sl = range_top + atr * 0.5
+                    tp1 = midpoint
+                    tp2 = range_low
+
+            # Method C: Midpoint reaction
+            elif abs(price - midpoint) <= tolerance:
+                # Determine direction from recent price movement
+                if ltf_df is not None and len(ltf_df) >= 3:
+                    recent_close = float(ltf_df["close"].iloc[-3])
+                    if recent_close < midpoint:
+                        # Approaching from below → likely rejection down
+                        method = "C"
+                        direction = "short"
+                        sl = midpoint + atr * 0.5
+                        tp1 = range_low
+                        tp2 = range_low
+                    elif recent_close > midpoint:
+                        # Approaching from above → likely rejection up
+                        method = "C"
+                        direction = "long"
+                        sl = midpoint - atr * 0.5
+                        tp1 = range_top
+                        tp2 = range_top
+
+            # Method B: Fakeout below range + reclaim (broken_dir == -1 but price back inside)
+            elif src.get("broken") and src.get("broken_dir") == -1:
+                if range_low - atr * 1.0 <= price <= range_low + tolerance:
+                    method = "B"
+                    direction = "long"
+                    sl = price - atr * 0.7
+                    tp1 = midpoint
+                    tp2 = range_top
+
+            # Method E: Fib extension reversal
+            elif src.get("broken"):
+                for ext_key, level_key in [
+                    ("ext_1272_high", 1), ("ext_1414_high", 1), ("ext_1500_high", 1),
+                    ("ext_1272_low", -1), ("ext_1414_low", -1), ("ext_1500_low", -1),
+                ]:
+                    ext_level = src.get(ext_key, 0)
+                    if ext_level > 0 and abs(price - ext_level) <= atr * 0.5:
+                        method = "E"
+                        if level_key == 1:
+                            # At high extension → SHORT back into range
+                            direction = "short"
+                            sl = ext_level + atr * 0.5
+                            tp1 = range_top
+                            tp2 = midpoint
+                        else:
+                            # At low extension → LONG back into range
+                            direction = "long"
+                            sl = ext_level - atr * 0.5
+                            tp1 = range_low
+                            tp2 = midpoint
+                        break
+
+            if method is None or direction is None:
+                continue
+
+            dir_int = 1 if direction == "long" else -1
+
+            # Reversal candle confirmation required for all methods
+            confirm = self._get_ltf_confirmation(ltf_df, dir_int) if ltf_df is not None else None
+            if confirm is None:
+                continue
+
+            risk = abs(entry - sl)
+            if risk <= 0 or risk / entry > 0.08:
+                continue
+
+            tps = [tp1, tp2]
+            rr = abs(tps[-1] - entry) / risk if risk > 0 else 0
+
+            matches.append(ConceptMatch(
+                concept_name="range_trade",
+                direction=direction,
+                primary_zone=rz,
+                confirmation_type=confirm,
+                entry_price=entry,
+                stop_loss=sl,
+                take_profit=tps,
+                risk_reward=rr,
+                base_score=CONCEPT_SCORES["range_trade"],
+                trigger_reason=f"Range {method}: {direction.upper()} @ {entry:.4f} ({rz.timeframe})",
+                metadata={
+                    "range_method": method,
+                    "total_touches": src.get("top_touches", 0) + src.get("bottom_touches", 0),
+                },
             ))
         return matches
 
@@ -1105,6 +1403,29 @@ class PAEngine:
             score -= penalty
             if penalty > 0:
                 breakdown["zone_age"] = -penalty
+
+        # ── Concept-specific bonuses ──
+        if match.concept_name == "ote_entry":
+            # OTE + S&D confluence → +4
+            if match.metadata.get("has_confluence"):
+                score += 4
+                breakdown["ote_confluence"] = 4
+
+        elif match.concept_name == "ftr_retest":
+            # FTB method → +3
+            if match.metadata.get("entry_method") == "ftb":
+                score += 3
+                breakdown["ftb_method"] = 3
+
+        elif match.concept_name == "range_trade":
+            # Fakeout method B → +4
+            if match.metadata.get("range_method") == "B":
+                score += 4
+                breakdown["range_fakeout"] = 4
+            # High touch count → +2
+            if match.metadata.get("total_touches", 0) >= 6:
+                score += 2
+                breakdown["range_touches"] = 2
 
         # ── Clamp and assign ──
         match.total_score = max(0, min(100, score))
