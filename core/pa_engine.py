@@ -1371,11 +1371,11 @@ class PAEngine:
         z = match.primary_zone
         zone_range = z.top - z.bottom
         if zone_range > 0 and match.entry_price > 0:
-            if z.direction == 1:  # demand zone — OTE is in lower portion
-                ote_top = z.bottom + zone_range * 0.79
-                ote_bot = z.bottom + zone_range * 0.21  # inverted: 62-79% from bottom
-            else:  # supply zone — OTE is in upper portion
-                ote_bot = z.top - zone_range * 0.79
+            if z.direction == 1:  # demand zone — OTE in lower portion (fib 62-79%)
+                ote_top = z.bottom + zone_range * 0.38  # fib 62% retrace from top
+                ote_bot = z.bottom + zone_range * 0.21  # fib 79% retrace from top
+            else:  # supply zone — OTE in upper portion
+                ote_bot = z.top - zone_range * 0.38
                 ote_top = z.top - zone_range * 0.21
             if ote_bot <= match.entry_price <= ote_top:
                 score += 2
