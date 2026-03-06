@@ -245,7 +245,7 @@ def _generate_config_from_env(path: str) -> dict | None:
                 "blacklist": [],
                 "always_include": ["BTC/USDT", "ETH/USDT", "SOL/USDT"],
             },
-            "confidence_threshold": 75,
+            "confidence_threshold": 70,
         }
 
     if "exchanges.json" in path and not path.endswith("example.json"):

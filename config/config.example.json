@@ -52,5 +52,5 @@
     "blacklist": [],
     "always_include": ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
   },
-  "confidence_threshold": 75
+  "confidence_threshold": 70
 }

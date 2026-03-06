@@ -43,7 +43,7 @@ SCAN_HIERARCHIES = [
 
 # After sending a signal for a pair, don't send another for this many seconds.
 # Prevents spam when price doesn't move and same setup keeps triggering.
-SIGNAL_PAIR_COOLDOWN = 7200  # 2 hours
+SIGNAL_PAIR_COOLDOWN = 3600  # 1 hour
 
 # Same pair + same strategy + same direction + similar SL zone = duplicate.
 # If SL moved significantly (>2x risk), it's a new setup — allow it.
@@ -1082,7 +1082,7 @@ class MarketScanner:
                         self._save_ai_memory()
                         logger.info("[AI MEMORY] %s: Cleared old note.", pair)
 
-                if ai_result and ai_result.get("confidence", 0) >= self.config.get("confidence_threshold", 75):
+                if ai_result and ai_result.get("confidence", 0) >= self.config.get("confidence_threshold", 70):
                     # Apply hard filters on AI-first signals (same as rule-based)
                     ai_entry = ai_result["entry_price"]
                     ai_sl = ai_result["stop_loss"]
@@ -1221,7 +1221,7 @@ class MarketScanner:
                             logger.warning("AI retry skipped for %s: LLM or market_data missing.", pair)
                             ai_result = None
                             
-                        if ai_result and ai_result["confidence"] >= self.config.get("confidence_threshold", 75):
+                        if ai_result and ai_result["confidence"] >= self.config.get("confidence_threshold", 70):
                             ai_entry = ai_result["entry_price"]
                             ai_sl = ai_result["stop_loss"]
                             ai_rr = ai_result["risk_reward"]

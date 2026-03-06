@@ -125,7 +125,7 @@ class PAEngine:
         self.min_rr = self.risk_config.get(
             "min_rr", self.risk_config.get("min_risk_reward", 2.0)
         )
-        self.min_score = config.get("pa_engine_min_score", 75)
+        self.min_score = config.get("pa_engine_min_score", 70)
 
     # ── Public API ───────────────────────────────────────────────────
 
@@ -1118,8 +1118,8 @@ class PAEngine:
             score -= 2
             breakdown["weak_confirm"] = -2
         elif match.confirmation_type == "zone_touch":
-            # zone_touch without reversal candle — only allow if very strong score
-            if score < 85:
+            # zone_touch without reversal candle — only allow if strong score
+            if score < 78:
                 match.total_score = 0
                 match.metadata["score_breakdown"] = {"rejected": "zone_touch_weak"}
                 return
