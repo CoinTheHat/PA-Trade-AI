@@ -96,14 +96,18 @@ class SweepMssFvg(BaseStrategy):
             # For LONG: need sellside sweep (-1)
             # For SHORT: need buyside sweep (1)
             target_sweep = -1 if htf_trend == 1 else 1
-            mask = mtf_recent["sweep"] == target_sweep
-            if mask.any():
-                last = mtf_recent.loc[mask].index[-1]
-                sweep_level = float(mtf_recent.loc[last, "sweep_price"])
-                sweep_wick = float(mtf_recent.loc[last, "sweep_wick_pct"]) if "sweep_wick_pct" in mtf_recent.columns else 0.5
+            sweep_vals = mtf_recent["sweep"].values
+            mask_arr = sweep_vals == target_sweep
+            if mask_arr.any():
+                # Use positional indexing to avoid duplicate DatetimeIndex crashes
+                rel_pos = int(np.where(mask_arr)[0][-1])
+                sweep_price_vals = mtf_recent["sweep_price"].values
+                sweep_level = float(sweep_price_vals[rel_pos])
+                sweep_wick_vals = mtf_recent["sweep_wick_pct"].values if "sweep_wick_pct" in mtf_recent.columns else None
+                sweep_wick = float(sweep_wick_vals[rel_pos]) if sweep_wick_vals is not None else 0.5
                 if sweep_wick >= cfg["sweep_min_wick_pct"]:
                     sweep_found = True
-                    sweep_idx = mtf_df.index.get_loc(last)
+                    sweep_idx = len(mtf_df) - lookback + rel_pos
 
         if not sweep_found:
             return self._no_setup("No qualifying sweep on MTF")
@@ -115,17 +119,19 @@ class SweepMssFvg(BaseStrategy):
         mss_found = False
         mss_level = 0.0
         if "bos" in mtf_after.columns:
-            bos_mask = mtf_after["bos"] == htf_trend
+            bos_vals = mtf_after["bos"].values
+            bos_mask = bos_vals == htf_trend
             if bos_mask.any():
                 mss_found = True
-                idx = mtf_after.loc[bos_mask].index[-1]
-                mss_level = float(mtf_after.loc[idx, "close"])
+                pos = int(np.where(bos_mask)[0][-1])
+                mss_level = float(mtf_after["close"].values[pos])
         if not mss_found and "choch" in mtf_after.columns:
-            choch_mask = mtf_after["choch"] == htf_trend
+            choch_vals = mtf_after["choch"].values
+            choch_mask = choch_vals == htf_trend
             if choch_mask.any():
                 mss_found = True
-                idx = mtf_after.loc[choch_mask].index[-1]
-                mss_level = float(mtf_after.loc[idx, "close"])
+                pos = int(np.where(choch_mask)[0][-1])
+                mss_level = float(mtf_after["close"].values[pos])
 
         if not mss_found:
             return self._no_setup("No MSS after sweep")

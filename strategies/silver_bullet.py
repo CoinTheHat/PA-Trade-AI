@@ -16,6 +16,7 @@ SHORT: inverse.
 """
 
 from typing import Optional
+import numpy as np
 import pandas as pd
 
 from strategies.base_strategy import BaseStrategy, EntrySetup, calc_atr
@@ -106,10 +107,11 @@ class SilverBullet(BaseStrategy):
         if "sweep" in ltf_df.columns:
             target_sweep = -1 if htf_trend == 1 else 1
             recent = ltf_df.iloc[-8:]  # last 2 hours
-            mask = recent["sweep"] == target_sweep
-            if mask.any():
-                last = recent.loc[mask].index[-1]
-                sweep_level = float(recent.loc[last, "sweep_price"])
+            sweep_vals = recent["sweep"].values
+            mask_arr = sweep_vals == target_sweep
+            if mask_arr.any():
+                pos = int(np.where(mask_arr)[0][-1])
+                sweep_level = float(recent["sweep_price"].values[pos])
                 sweep_found = True
 
         # Also check manually for recent swing low/high break

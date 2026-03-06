@@ -85,8 +85,8 @@ class PaFakey(BaseStrategy):
         atr = calc_atr(ltf_df)
         buffer = atr * cfg["breakout_buffer_atr"] if atr > 0 else current_price * 0.001
 
-        # Build recent MTF range from last completed bars (exclude the latest bar for cleaner breakout context)
-        range_window = mtf_df.iloc[-cfg["range_lookback"]:-1]
+        # Build recent MTF range from last bars (include latest for accurate range)
+        range_window = mtf_df.iloc[-cfg["range_lookback"]:]
         if len(range_window) < 8:
             return self._no_setup("Range icin veri az")
 

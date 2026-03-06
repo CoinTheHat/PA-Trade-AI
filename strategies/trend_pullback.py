@@ -310,13 +310,19 @@ class TrendPullback(BaseStrategy):
         # ─── 5. VERIFY ACTUAL PULLBACK OCCURRED ──────────────────────
         recent = ltf_df.iloc[-20:]
         if direction == -1:
-            recent_low = float(recent["low"].min())
+            low_vals = recent["low"].dropna()
+            if len(low_vals) == 0:
+                return self._no_setup("No valid low data")
+            recent_low = float(low_vals.min())
             pullback_size_pct = (current_price - recent_low) / recent_low * 100 if recent_low > 0 else 0
             if pullback_size_pct < cfg["min_rejection_pct"]:
                 return self._no_setup(
                     f"price {current_price:.4f} already at low ({recent_low:.4f}), pullback UP yok")
         else:
-            recent_high = float(recent["high"].max())
+            high_vals = recent["high"].dropna()
+            if len(high_vals) == 0:
+                return self._no_setup("No valid high data")
+            recent_high = float(high_vals.max())
             pullback_size_pct = (recent_high - current_price) / recent_high * 100 if recent_high > 0 else 0
             if pullback_size_pct < cfg["min_rejection_pct"]:
                 return self._no_setup(

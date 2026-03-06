@@ -155,35 +155,39 @@ class Po3Crypto(BaseStrategy):
         manipulation = None
         recent = mtf_df.iloc[-cfg["manip_lookback"]:]
 
+        recent_lows = recent["low"].values
+        recent_highs = recent["high"].values
+        recent_closes = recent["close"].values
+
         if htf_trend == 1:
             # Bullish: deviation below box_low with recovery back inside
-            for i in range(len(recent)):
-                low = float(recent["low"].iloc[i])
+            # Collect all valid sweeps, pick the most recent one
+            for i in range(len(recent) - 1, -1, -1):
+                low = float(recent_lows[i])
                 if low >= box_low:
                     continue
                 if (box_low - low) < min_deviation:
-                    continue  # gürültü, çok küçük sapma
-                # Aynı bar veya sonraki N bar içinde kutu içine geri dönüş
+                    continue
                 lookahead_end = min(i + recovery_bars + 1, len(recent))
-                lookahead_closes = recent["close"].iloc[i:lookahead_end].values
+                lookahead_closes = recent_closes[i:lookahead_end]
                 if any(c >= box_low for c in lookahead_closes):
-                    sweep_price = float(recent["low"].iloc[i:lookahead_end].min())
-                    side = "sellside_sweep" if float(recent["close"].iloc[i]) >= box_low else "deviation_below"
+                    sweep_price = float(np.min(recent_lows[i:lookahead_end]))
+                    side = "sellside_sweep" if float(recent_closes[i]) >= box_low else "deviation_below"
                     manipulation = {"direction": 1, "sweep_price": sweep_price, "side": side}
                     break
         else:
             # Bearish: deviation above box_high with recovery back inside
-            for i in range(len(recent)):
-                high = float(recent["high"].iloc[i])
+            for i in range(len(recent) - 1, -1, -1):
+                high = float(recent_highs[i])
                 if high <= box_high:
                     continue
                 if (high - box_high) < min_deviation:
                     continue
                 lookahead_end = min(i + recovery_bars + 1, len(recent))
-                lookahead_closes = recent["close"].iloc[i:lookahead_end].values
+                lookahead_closes = recent_closes[i:lookahead_end]
                 if any(c <= box_high for c in lookahead_closes):
-                    sweep_price = float(recent["high"].iloc[i:lookahead_end].max())
-                    side = "buyside_sweep" if float(recent["close"].iloc[i]) <= box_high else "deviation_above"
+                    sweep_price = float(np.max(recent_highs[i:lookahead_end]))
+                    side = "buyside_sweep" if float(recent_closes[i]) <= box_high else "deviation_above"
                     manipulation = {"direction": -1, "sweep_price": sweep_price, "side": side}
                     break
 

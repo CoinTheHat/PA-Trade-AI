@@ -90,10 +90,13 @@ class Po3Forex(BaseStrategy):
         # Manipulation: sweep of Asian range boundary, close back inside
         recent = ltf_df.iloc[-cfg["manip_lookback"]:]
         manipulation = None
-        for _, row in recent.iterrows():
-            low = float(row["low"])
-            high = float(row["high"])
-            close = float(row["close"])
+        r_lows = recent["low"].values
+        r_highs = recent["high"].values
+        r_closes = recent["close"].values
+        for i in range(len(recent) - 1, -1, -1):
+            low = float(r_lows[i])
+            high = float(r_highs[i])
+            close = float(r_closes[i])
 
             if low < asian_low and close >= asian_low:
                 manipulation = {"direction": 1, "sweep_price": low, "side": "sellside_sweep"}
