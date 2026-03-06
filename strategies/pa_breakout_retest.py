@@ -222,12 +222,20 @@ class PaBreakoutRetest(BaseStrategy):
                 risk = abs(entry_price - stop_loss)
                 if risk <= 0:
                     return None
-                if direction == 1:
-                    tp1 = entry_price + risk * 1.5
-                    tp2 = entry_price + risk * 2.5
+                # DOL-based TP fallback (ICT/SMC liquidity targets)
+                dol_targets = self.find_dol_targets(
+                    direction=direction, entry_price=entry_price,
+                    risk=risk, ltf_df=ltf_df, mtf_df=mtf_df, atr=atr,
+                )
+                if len(dol_targets) >= 2:
+                    tp1, tp2 = dol_targets[0], dol_targets[1]
+                elif len(dol_targets) == 1:
+                    tp1 = dol_targets[0]
+                    tp2 = entry_price + risk * 2.5 * (1 if direction == 1 else -1)
                 else:
-                    tp1 = entry_price - risk * 1.5
-                    tp2 = entry_price - risk * 2.5
+                    # Last resort: risk multiples
+                    tp1 = entry_price + risk * 1.5 * (1 if direction == 1 else -1)
+                    tp2 = entry_price + risk * 2.5 * (1 if direction == 1 else -1)
             else:
                 _, tp1, tp2 = result
 

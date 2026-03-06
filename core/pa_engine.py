@@ -1102,11 +1102,11 @@ class PAEngine:
         zone_range = z.top - z.bottom
         if zone_range > 0 and match.entry_price > 0:
             if z.direction == 1:  # demand zone — OTE is 62-79% fib retracement (lower portion)
-                ote_bot = z.bottom + zone_range * 0.21  # 100% - 79% = 21% from bottom
-                ote_top = z.bottom + zone_range * 0.38  # 100% - 62% = 38% from bottom
+                ote_bot = z.bottom + zone_range * 0.214  # 100% - 78.6% = 21.4% from bottom
+                ote_top = z.bottom + zone_range * 0.382  # 100% - 61.8% = 38.2% from bottom
             else:  # supply zone — OTE is 62-79% fib retracement (upper portion)
-                ote_bot = z.top - zone_range * 0.38     # 62% from top
-                ote_top = z.top - zone_range * 0.21     # 79% from top
+                ote_bot = z.top - zone_range * 0.382     # 61.8% from top
+                ote_top = z.top - zone_range * 0.214     # 78.6% from top
             if ote_bot <= match.entry_price <= ote_top:
                 score += 2
                 breakdown["ote_entry"] = 2

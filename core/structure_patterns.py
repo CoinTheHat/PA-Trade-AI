@@ -118,7 +118,7 @@ def detect_qml(df: pd.DataFrame, zigzag_len: int = 13) -> pd.DataFrame:
             if t == -1:
                 # Bearish QML: LH just confirmed (switched to down)
                 # h0=LH, h1=HH(head), h2=H; l0=LL(MSB), l1=HL
-                be_cond = (h2 < h1) and (l0 < l1) and (h0 < h1) and (close[i] < h1)
+                be_cond = (h2 < h1) and (l0 < l1) and (h0 < h1) and (h0 < h2) and (close[i] < h1)
                 if be_cond:
                     qml_bearish[i] = True
                     qml_level[i] = h0   # LH — entry zone
@@ -128,7 +128,7 @@ def detect_qml(df: pd.DataFrame, zigzag_len: int = 13) -> pd.DataFrame:
             elif t == 1:
                 # Bullish QML: HL just confirmed (switched to up)
                 # l0=HL, l1=LL(head), l2=L; h0=HH(MSB), h1=H
-                bu_cond = (l2 > l1) and (h0 > h1) and (l0 > l1) and (close[i] > l1)
+                bu_cond = (l2 > l1) and (h0 > h1) and (l0 > l1) and (l0 > l2) and (close[i] > l1)
                 if bu_cond:
                     qml_bullish[i] = True
                     qml_level[i] = l0   # HL — entry zone

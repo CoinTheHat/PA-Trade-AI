@@ -195,6 +195,7 @@ def _generate_config_from_env(path: str) -> dict | None:
                 "pa_fvg_continuation", "pa_qml", "po3_forex", "po3_crypto",
                 "sweep_mss_fvg", "unicorn_model", "funding_rate_squeeze",
                 "oi_divergence", "silver_bullet",
+                "ob_fvg_confluence", "vpoc_fvg_confluence", "trend_pullback",
             ],
             "active_strategy": "sweep_mss_fvg",
             "scan_interval": 60,
