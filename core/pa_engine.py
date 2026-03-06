@@ -1206,16 +1206,16 @@ class PAEngine:
                 return
 
         if htf_trend == dir_int:
-            score += 8
-            breakdown["htf_trend"] = 8
+            score += 5
+            breakdown["htf_trend"] = 5
 
         if mtf_trend == dir_int:
-            score += 6
-            breakdown["mtf_trend"] = 6
+            score += 3
+            breakdown["mtf_trend"] = 3
 
         if ltf_trend == dir_int:
-            score += 4
-            breakdown["ltf_trend"] = 4
+            score += 2
+            breakdown["ltf_trend"] = 2
 
         # ── BTC correlation — HARD FILTER for crypto altcoins only ──
         btc_trend = ctx.get("btc_trend", 0)
