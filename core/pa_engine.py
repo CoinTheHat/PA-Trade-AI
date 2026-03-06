@@ -627,7 +627,9 @@ class PAEngine:
                 continue
 
             # Must be a true retest: price moved away then returned
-            retest_df = df_dict.get(ob.timeframe) or ltf_df
+            retest_df = df_dict.get(ob.timeframe)
+            if retest_df is None:
+                retest_df = ltf_df
             if not self._has_impulse_and_retest(retest_df, ob, atr, min_away_mult=1.0):
                 continue
 
@@ -793,7 +795,9 @@ class PAEngine:
                 continue
 
             # Must be a true retest: price moved away then returned
-            retest_df = df_dict.get(bb.timeframe) or ltf_df
+            retest_df = df_dict.get(bb.timeframe)
+            if retest_df is None:
+                retest_df = ltf_df
             if not self._has_impulse_and_retest(retest_df, bb, atr, min_away_mult=1.0):
                 continue
 
@@ -835,7 +839,9 @@ class PAEngine:
                 continue
 
             # Must be a true retest: price moved away then returned
-            retest_df = df_dict.get(ftr.timeframe) or ltf_df
+            retest_df = df_dict.get(ftr.timeframe)
+            if retest_df is None:
+                retest_df = ltf_df
             if not self._has_impulse_and_retest(retest_df, ftr, atr, min_away_mult=1.0):
                 continue
 

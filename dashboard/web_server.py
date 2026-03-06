@@ -81,8 +81,9 @@ class DashboardServer:
 
         # Attach real-time current market price for active trades
         if signals:
-            crypto_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven") and "/" in s["pair"]})
-            forex_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven") and "/" not in s["pair"]})
+            _active = [s for s in signals if s["status"] in ("active", "tp1_hit", "breakeven")]
+            crypto_pairs = list({s["pair"] for s in _active if s["pair"].endswith("/USDT") or s["pair"].endswith("/USDC")})
+            forex_pairs = list({s["pair"] for s in _active if not s["pair"].endswith("/USDT") and not s["pair"].endswith("/USDC")})
 
             current_prices = {}
 
@@ -106,7 +107,8 @@ class DashboardServer:
                     if price is None:
                         # Fallback 1: Try to fetch ticker individually
                         try:
-                            ex = self.signal_tracker.forex_exchange if "/" not in s["pair"] else self.signal_tracker.exchange
+                            is_crypto = s["pair"].endswith("/USDT") or s["pair"].endswith("/USDC")
+                            ex = self.signal_tracker.exchange if is_crypto else self.signal_tracker.forex_exchange
                             if ex:
                                 ticker = await ex.exchange.fetch_ticker(s["pair"])
                                 price = ticker.get("last")

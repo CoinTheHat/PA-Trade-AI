@@ -193,7 +193,9 @@ class SilverBullet(BaseStrategy):
         entry_price = fvg["midpoint"]
 
         ltf_df = self._get_tf_by_role(df_dict, "ltf")
-        mtf_df = self._get_tf_by_role(df_dict, "mtf") or ltf_df
+        mtf_df = self._get_tf_by_role(df_dict, "mtf")
+        if mtf_df is None:
+            mtf_df = ltf_df
         atr = calc_atr(ltf_df)
 
         result = self.calc_structural_sl_tp(direction, entry_price, sweep_level, ltf_df, mtf_df, atr)

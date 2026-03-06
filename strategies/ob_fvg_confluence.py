@@ -199,7 +199,9 @@ class ObFvgConfluence(BaseStrategy):
 
         entry_price = zone["midpoint"]
         ltf_df = self._get_tf_by_role(df_dict, "ltf")
-        mtf_df = self._get_tf_by_role(df_dict, "mtf") or ltf_df
+        mtf_df = self._get_tf_by_role(df_dict, "mtf")
+        if mtf_df is None:
+            mtf_df = ltf_df
         atr = calc_atr(ltf_df)
 
         ref_level = ob["bottom"] if direction == 1 else ob["top"]

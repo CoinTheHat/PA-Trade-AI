@@ -105,10 +105,9 @@ class SignalTracker:
 
         for pair, signals in pair_signals.items():
             try:
-                # determine exchange: forex pairs have known base currencies
-                stripped = pair.replace("/", "")
-                is_forex = stripped[:3] in _FOREX_BASES or stripped[3:6] in _FOREX_BASES
-                ex = self.forex_exchange if is_forex else self.exchange
+                # Crypto pairs end with /USDT or /USDC; forex pairs don't
+                is_crypto = pair.endswith("/USDT") or pair.endswith("/USDC")
+                ex = self.exchange if is_crypto else self.forex_exchange
                 if not ex:
                     continue
                 

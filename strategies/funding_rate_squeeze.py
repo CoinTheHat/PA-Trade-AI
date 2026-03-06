@@ -168,7 +168,9 @@ class FundingRateSqueeze(BaseStrategy):
 
         entry_price = (fvg["bottom"] + fvg["top"]) / 2
         ltf_df = self._get_tf_by_role(df_dict, "ltf")
-        mtf_df = self._get_tf_by_role(df_dict, "mtf") or ltf_df
+        mtf_df = self._get_tf_by_role(df_dict, "mtf")
+        if mtf_df is None:
+            mtf_df = ltf_df
         atr = calc_atr(ltf_df)
 
         # Use swing level for SL reference (more structural than FVG boundary)
