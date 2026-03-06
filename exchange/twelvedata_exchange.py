@@ -67,16 +67,18 @@ class TwelveDataExchange(BaseExchange):
         self._session: Optional[aiohttp.ClientSession] = None
         self._connected = False
         self._last_request_time = 0.0
+        self._rate_lock = asyncio.Lock()
         # OHLCV cache: {cache_key: (timestamp, DataFrame)}
         self._ohlcv_cache: dict[str, tuple[float, pd.DataFrame]] = {}
 
     async def _rate_limit(self) -> None:
         """Enforce rate limiting (8 req/min = 1 req per 7.5s)."""
-        now = asyncio.get_event_loop().time()
-        elapsed = now - self._last_request_time
-        if elapsed < _REQUEST_INTERVAL:
-            await asyncio.sleep(_REQUEST_INTERVAL - elapsed)
-        self._last_request_time = asyncio.get_event_loop().time()
+        async with self._rate_lock:
+            now = asyncio.get_running_loop().time()
+            elapsed = now - self._last_request_time
+            if elapsed < _REQUEST_INTERVAL:
+                await asyncio.sleep(_REQUEST_INTERVAL - elapsed)
+            self._last_request_time = asyncio.get_running_loop().time()
 
     async def _request(self, endpoint: str, params: dict) -> dict:
         """Make a rate-limited API request."""

@@ -24,8 +24,10 @@ def is_bullish_engulfing(df: pd.DataFrame, idx: int = -1) -> bool:
     """
     if len(df) < 2:
         return False
+    if idx == 0:
+        return False
     row = df.iloc[idx]
-    prev = df.iloc[idx - 1] if idx != 0 else df.iloc[-2]
+    prev = df.iloc[idx - 1]
 
     o, c = float(row["open"]), float(row["close"])
     po, pc = float(prev["open"]), float(prev["close"])
@@ -43,8 +45,10 @@ def is_bearish_engulfing(df: pd.DataFrame, idx: int = -1) -> bool:
     """Check if candle at idx is a bearish engulfing pattern."""
     if len(df) < 2:
         return False
+    if idx == 0:
+        return False
     row = df.iloc[idx]
-    prev = df.iloc[idx - 1] if idx != 0 else df.iloc[-2]
+    prev = df.iloc[idx - 1]
 
     o, c = float(row["open"]), float(row["close"])
     po, pc = float(prev["open"]), float(prev["close"])
@@ -100,8 +104,10 @@ def is_inside_bar(df: pd.DataFrame, idx: int = -1) -> bool:
     """
     if len(df) < 2:
         return False
+    if idx == 0:
+        return False
     row = df.iloc[idx]
-    prev = df.iloc[idx - 1] if idx != 0 else df.iloc[-2]
+    prev = df.iloc[idx - 1]
 
     return float(row["high"]) < float(prev["high"]) and float(row["low"]) > float(prev["low"])
 
@@ -159,7 +165,13 @@ def has_displacement(df: pd.DataFrame, direction: int, lookback: int = 5, atr_mu
     if df is None or len(df) < lookback + 14:
         return False
 
-    atr_vals = (df["high"] - df["low"]).rolling(14).mean()
+    prev_close = df["close"].shift(1)
+    tr = pd.concat([
+        df["high"] - df["low"],
+        (df["high"] - prev_close).abs(),
+        (df["low"] - prev_close).abs(),
+    ], axis=1).max(axis=1)
+    atr_vals = tr.rolling(14).mean()
     recent = df.iloc[-lookback:]
 
     for i in range(len(recent)):

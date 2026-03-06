@@ -13,6 +13,9 @@ from core.utils import get_logger
 
 logger = get_logger(__name__)
 
+# Known forex base currencies for exchange routing
+_FOREX_BASES = {"EUR", "GBP", "USD", "JPY", "AUD", "NZD", "CAD", "CHF"}
+
 # Expire signals after 7 days with no outcome
 SIGNAL_EXPIRY_DAYS = 7
 
@@ -98,8 +101,9 @@ class SignalTracker:
 
         for pair, signals in pair_signals.items():
             try:
-                # determine exchange based on base vs quote format. Crypto usually has slash
-                is_forex = ("/" not in pair)
+                # determine exchange: forex pairs have known base currencies
+                stripped = pair.replace("/", "")
+                is_forex = stripped[:3] in _FOREX_BASES or stripped[3:6] in _FOREX_BASES
                 ex = self.forex_exchange if is_forex else self.exchange
                 if not ex:
                     continue

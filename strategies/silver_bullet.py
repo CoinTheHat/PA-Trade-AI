@@ -27,13 +27,12 @@ logger = get_logger(__name__)
 
 BASE_CONFIDENCE = 68
 
-# Silver Bullet time windows (UTC hours) — forex sessions only
+# ICT Silver Bullet windows (UTC) — narrower, real SB windows
+# Note: these are UTC hours. During US DST (Mar-Nov), NY is UTC-4; otherwise UTC-5.
 SB_WINDOWS = [
-    ("London SB", 8, 10),
-    ("London Mid", 10, 12),
-    ("NY Open SB", 13, 15),
-    ("NY Mid SB", 15, 17),
-    ("NY PM SB", 18, 20),
+    ("London SB", 9, 10),        # London 10:00-11:00 GMT (ICT London SB)
+    ("NY AM SB", 14, 15),        # NY 10:00-11:00 ET (UTC during EST)
+    ("NY PM SB", 19, 20),        # NY 3:00-4:00 PM ET (UTC during EST)
 ]
 
 

@@ -128,6 +128,10 @@ class PaBreakoutRetest(BaseStrategy):
         # New Pivot High forms → search closest Swing Low → if distance < tol
         # AND low of PH bar < stored SL price → bearish retest confirmed
         # ──────────────────────────────────────────────────────────────────────
+        # Check both bearish and bullish retests, pick the best one
+        bearish_setup = None
+        bullish_setup = None
+
         last_ph = ph_list[-1]   # Freshest pivot high (recently confirmed)
         ph_bar, ph_price = last_ph
 
@@ -143,21 +147,20 @@ class PaBreakoutRetest(BaseStrategy):
             if dist_bear < tolerance and ph_bar_low < sl_price:
                 # Bearish retest: PH formed near SL, and the PH candle poked below SL
                 if htf_trend <= 0:  # Must not be bullish on HTF
-                    return {
+                    bearish_setup = {
                         "setup_valid": True,
                         "setup_direction": -1,
                         "htf_trend": htf_trend,
-                        "breakout_level": sl_price,  # The swing low that was tested
+                        "breakout_level": sl_price,
                         "pivot_bar": ph_bar,
                         "atr": current_atr,
                         "tolerance": tolerance,
                         "confirmation_type": "bearish_pivot_retest",
+                        "_dist": dist_bear,
                     }
 
         # ──────────────────────────────────────────────────────────────────────
         # BULLISH RETEST  (AlgoAlpha: new PL near stored SH)
-        # New Pivot Low forms → search closest Swing High → if distance < tol
-        # AND high of PL bar > stored SH price → bullish retest confirmed
         # ──────────────────────────────────────────────────────────────────────
         last_pl = pl_list[-1]
         pl_bar, pl_price = last_pl
@@ -172,18 +175,30 @@ class PaBreakoutRetest(BaseStrategy):
             if dist_bull < tolerance and pl_bar_high > sh_price:
                 # Bullish retest: PL formed near SH, and the PL candle poked above SH
                 if htf_trend >= 0:  # Must not be bearish on HTF
-                    return {
+                    bullish_setup = {
                         "setup_valid": True,
                         "setup_direction": 1,
                         "htf_trend": htf_trend,
-                        "breakout_level": sh_price,  # The swing high that was tested
+                        "breakout_level": sh_price,
                         "pivot_bar": pl_bar,
                         "atr": current_atr,
                         "tolerance": tolerance,
                         "confirmation_type": "bullish_pivot_retest",
+                        "_dist": dist_bull,
                     }
 
-        return self._no_setup("Pivot retest yok")
+        # Pick the setup with the tighter distance (more precise retest)
+        if bearish_setup and bullish_setup:
+            result = bearish_setup if bearish_setup["_dist"] <= bullish_setup["_dist"] else bullish_setup
+        elif bearish_setup:
+            result = bearish_setup
+        elif bullish_setup:
+            result = bullish_setup
+        else:
+            return self._no_setup("Pivot retest yok")
+
+        result.pop("_dist", None)
+        return result
 
     def get_entry(self, df_dict: dict[str, pd.DataFrame], analysis: dict) -> Optional[EntrySetup]:
         if not analysis or not analysis.get("setup_valid"):

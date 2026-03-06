@@ -187,10 +187,15 @@ def check_ob_mitigation(df: pd.DataFrame) -> pd.DataFrame:
 
     mitigated = np.zeros(len(df), dtype=bool)
     active_obs = []  # (index, direction, top, bottom)
+    new_obs_this_bar = []
 
     for i in range(len(df)):
+        # Add OBs registered in the PREVIOUS bar (avoid off-by-one self-mitigation)
+        active_obs.extend(new_obs_this_bar)
+        new_obs_this_bar = []
+
         if df["ob"].iloc[i] != 0:
-            active_obs.append(
+            new_obs_this_bar.append(
                 (i, df["ob"].iloc[i], df["ob_top"].iloc[i], df["ob_bottom"].iloc[i])
             )
 

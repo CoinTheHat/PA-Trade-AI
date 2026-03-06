@@ -504,6 +504,7 @@ class TrendPullback(BaseStrategy):
                 "in_kill_zone": analysis.get("in_kill_zone", False),
                 "kill_zone_name": analysis.get("kill_zone_name", ""),
                 "dynamic_min_rr": min_rr,
+                "skip_bonuses": ["in_kill_zone"] if analysis.get("in_kill_zone") else [],
             },
         )
 

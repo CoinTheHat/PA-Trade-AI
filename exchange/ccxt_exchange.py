@@ -5,6 +5,7 @@ Supports Binance, Bybit, Bitget, OKX through the CCXT library.
 Reads configuration from config/exchanges.json.
 """
 
+import asyncio
 import os
 import time
 from datetime import datetime, timezone
@@ -19,25 +20,15 @@ from exchange.base_exchange import BaseExchange, OrderResult, Position, Ticker
 
 logger = get_logger(__name__)
 
-# ── OHLCV cache with TTL ──
-_ohlcv_cache: dict[str, tuple[float, pd.DataFrame]] = {}  # key → (timestamp, df)
+# ── Cache TTL constants ──
 OHLCV_CACHE_TTL = 300  # 5 minutes (default)
 # Per-timeframe cache TTL — shorter for small candles (outcome checks use 1m)
 _OHLCV_CACHE_TTL_BY_TF = {
     "1m": 10,
     "5m": 60,
 }
-
-# ── Balance / Position cache with TTL ──
-_balance_cache: tuple[float, dict] = (0.0, {})
-_positions_cache: tuple[float, list] = (0.0, [])
 ACCOUNT_CACHE_TTL = 15  # 15 seconds
-
-# ── Derivatives data cache ──
-_funding_cache: dict[str, tuple[float, dict]] = {}
 FUNDING_CACHE_TTL = 60  # 1 minute
-
-_oi_cache: dict[str, tuple[float, "pd.DataFrame"]] = {}
 OI_CACHE_TTL = 300  # 5 minutes
 
 # ── OHLCV limits per TF (reduce payload for higher TFs) ──
@@ -78,6 +69,14 @@ class CCXTExchange(BaseExchange):
         self.exchange: Optional[ccxt.Exchange] = None
         self._config: dict = {}
         self._rate_limiter: Optional[RateLimiter] = None
+
+        # ── Instance-level caches ──
+        self._ohlcv_cache: dict[str, tuple[float, pd.DataFrame]] = {}
+        self._balance_cache: tuple[float, dict] = (0.0, {})
+        self._positions_cache: tuple[float, list] = (0.0, [])
+        self._funding_cache: dict[str, tuple[float, dict]] = {}
+        self._oi_cache: dict[str, tuple[float, pd.DataFrame]] = {}
+        self._cache_lock = asyncio.Lock()
 
     def _load_config(self) -> dict:
         """Load exchange-specific config from exchanges.json (env vars override)."""
@@ -202,8 +201,8 @@ class CCXTExchange(BaseExchange):
         # ── Cache check ──
         cache_key = f"{symbol}:{timeframe}:{limit}"
         now = time.time()
-        if cache_key in _ohlcv_cache:
-            cached_time, cached_df = _ohlcv_cache[cache_key]
+        if cache_key in self._ohlcv_cache:
+            cached_time, cached_df = self._ohlcv_cache[cache_key]
             ttl = _OHLCV_CACHE_TTL_BY_TF.get(timeframe, OHLCV_CACHE_TTL)
             if now - cached_time < ttl:
                 return cached_df.copy()
@@ -231,51 +230,51 @@ class CCXTExchange(BaseExchange):
         df.set_index("timestamp", inplace=True)
 
         # ── Store in cache ──
-        _ohlcv_cache[cache_key] = (now, df)
+        self._ohlcv_cache[cache_key] = (now, df)
 
         # ── Evict old cache entries (prevent memory leak) ──
-        if len(_ohlcv_cache) > 500:
-            expired_keys = [k for k, (t, _) in _ohlcv_cache.items() if now - t > OHLCV_CACHE_TTL]
+        if len(self._ohlcv_cache) > 500:
+            expired_keys = [k for k, (t, _) in self._ohlcv_cache.items() if now - t > OHLCV_CACHE_TTL]
             for k in expired_keys:
-                del _ohlcv_cache[k]
+                del self._ohlcv_cache[k]
 
         logger.debug(
             "Fetched %d candles for %s %s (cache=%d entries)",
-            len(df), symbol, timeframe, len(_ohlcv_cache),
+            len(df), symbol, timeframe, len(self._ohlcv_cache),
         )
         return df
 
     async def get_balance(self) -> dict:
         """Get account balance (USDT) with caching."""
-        global _balance_cache
         self._ensure_connected()
 
-        # Cache check
-        now = time.time()
-        cached_time, cached_data = _balance_cache
-        if cached_data and now - cached_time < ACCOUNT_CACHE_TTL:
-            return cached_data
+        async with self._cache_lock:
+            # Cache check
+            now = time.time()
+            cached_time, cached_data = self._balance_cache
+            if cached_data and now - cached_time < ACCOUNT_CACHE_TTL:
+                return cached_data
 
-        if self._rate_limiter:
-            await self._rate_limiter.acquire()
+            if self._rate_limiter:
+                await self._rate_limiter.acquire()
 
-        try:
-            balance = await self.exchange.fetch_balance()
-        except Exception as e:
-            logger.error("Failed to fetch balance from %s: %s", self.exchange_id, e)
-            raise
+            try:
+                balance = await self.exchange.fetch_balance()
+            except Exception as e:
+                logger.error("Failed to fetch balance from %s: %s", self.exchange_id, e)
+                raise
 
-        usdt = balance.get("USDT", balance.get("total", {}))
+            usdt = balance.get("USDT", balance.get("total", {}))
 
-        result = {
-            "total": float(usdt.get("total", 0) if isinstance(usdt, dict) else 0),
-            "free": float(usdt.get("free", 0) if isinstance(usdt, dict) else 0),
-            "used": float(usdt.get("used", 0) if isinstance(usdt, dict) else 0),
-            "currency": "USDT",
-        }
+            result = {
+                "total": float(usdt.get("total", 0) if isinstance(usdt, dict) else 0),
+                "free": float(usdt.get("free", 0) if isinstance(usdt, dict) else 0),
+                "used": float(usdt.get("used", 0) if isinstance(usdt, dict) else 0),
+                "currency": "USDT",
+            }
 
-        _balance_cache = (now, result)
-        return result
+            self._balance_cache = (now, result)
+            return result
 
     async def create_order(
         self,
@@ -410,13 +409,12 @@ class CCXTExchange(BaseExchange):
         self, symbol: Optional[str] = None
     ) -> list[Position]:
         """Get open futures/swap positions with caching."""
-        global _positions_cache
         self._ensure_connected()
 
         # Cache check (only for all-positions call, not symbol-specific)
         now = time.time()
         if not symbol:
-            cached_time, cached_data = _positions_cache
+            cached_time, cached_data = self._positions_cache
             if cached_data is not None and now - cached_time < ACCOUNT_CACHE_TTL:
                 return cached_data
 
@@ -462,7 +460,7 @@ class CCXTExchange(BaseExchange):
 
         # Cache all-positions result
         if not symbol:
-            _positions_cache = (time.time(), result)
+            self._positions_cache = (time.time(), result)
 
         logger.debug("Found %d open positions", len(result))
         return result
@@ -547,8 +545,8 @@ class CCXTExchange(BaseExchange):
 
         cache_key = symbol
         now = time.time()
-        if cache_key in _funding_cache:
-            cached_time, cached_data = _funding_cache[cache_key]
+        if cache_key in self._funding_cache:
+            cached_time, cached_data = self._funding_cache[cache_key]
             if now - cached_time < FUNDING_CACHE_TTL:
                 return cached_data
 
@@ -569,7 +567,7 @@ class CCXTExchange(BaseExchange):
             "estimated_rate": float(result.get("fundingRate", 0) or 0),
         }
 
-        _funding_cache[cache_key] = (now, data)
+        self._funding_cache[cache_key] = (now, data)
         return data
 
     async def get_funding_rate_history(
@@ -612,8 +610,8 @@ class CCXTExchange(BaseExchange):
 
         cache_key = f"{symbol}:{timeframe}:{limit}"
         now = time.time()
-        if cache_key in _oi_cache:
-            cached_time, cached_df = _oi_cache[cache_key]
+        if cache_key in self._oi_cache:
+            cached_time, cached_df = self._oi_cache[cache_key]
             if now - cached_time < OI_CACHE_TTL:
                 return cached_df.copy()
 
@@ -646,7 +644,7 @@ class CCXTExchange(BaseExchange):
         df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
         df.set_index("timestamp", inplace=True)
 
-        _oi_cache[cache_key] = (now, df)
+        self._oi_cache[cache_key] = (now, df)
         return df
 
     # ── Health ─────────────────────────────────────────────────────

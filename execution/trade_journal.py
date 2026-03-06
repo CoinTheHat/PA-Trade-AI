@@ -7,6 +7,7 @@ All public methods are async for DB compatibility.
 
 import json
 import os
+import uuid
 from datetime import date, datetime, timezone
 from typing import Optional
 
@@ -66,7 +67,7 @@ class TradeJournal:
 
     async def record_signal(self, signal: Signal) -> str:
         """Record a new signal (before execution). Returns trade ID."""
-        trade_id = f"T{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}_{signal.pair.replace('/', '')}_{signal.direction[0].upper()}"
+        trade_id = f"T{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:8]}_{signal.pair.replace('/', '')}_{signal.direction[0].upper()}"
 
         if self._use_db:
             try:

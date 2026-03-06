@@ -189,9 +189,12 @@ def determine_trend(df: pd.DataFrame, swing_length: int = 5) -> pd.DataFrame:
             current_trend = 1
         elif bos_val == -1:
             current_trend = -1
-        elif choch_val != 0:
-            # CHoCH signals potential reversal → transition
-            current_trend = 0
+        elif choch_val == 1:
+            # Bullish CHoCH: potential reversal from bearish to bullish
+            current_trend = 1
+        elif choch_val == -1:
+            # Bearish CHoCH: potential reversal from bullish to bearish
+            current_trend = -1
 
         trend[i] = current_trend
 

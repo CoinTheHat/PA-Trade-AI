@@ -5,6 +5,7 @@ Flow: Signal → ONAYLA/REDDET → Leverage → Amount → Confirm → Execute
 """
 
 import asyncio
+import threading
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -61,6 +62,7 @@ class ApprovalHandler:
 
         # Pending signals: key → PendingSignal
         self._pending: dict[str, PendingSignal] = {}
+        self._lock = threading.Lock()
 
     async def add_signal(self, signal: Signal, message_id: int = 0, chat_id: int = 0) -> str:
         """Register a new signal for approval.
@@ -105,37 +107,41 @@ class ApprovalHandler:
 
     def handle_approve(self, pair: str, direction: str) -> Optional[PendingSignal]:
         """Handle ONAYLA button press. Moves to leverage selection."""
-        key = f"{pair}_{direction}"
-        ps = self.get_pending(key)
-        if ps:
-            ps.state = "leverage"
-            logger.info("Signal approved (step 1): %s", key)
-        return ps
+        with self._lock:
+            key = f"{pair}_{direction}"
+            ps = self.get_pending(key)
+            if ps:
+                ps.state = "leverage"
+                logger.info("Signal approved (step 1): %s", key)
+            return ps
 
     def handle_approve_by_key(self, key: str) -> Optional[PendingSignal]:
         """Handle approval by exact key (supports setup-indexed keys like pair_dir_s1)."""
-        ps = self.get_pending(key)
-        if ps:
-            ps.state = "leverage"
-            logger.info("Signal approved (step 1): %s", key)
-        return ps
+        with self._lock:
+            ps = self.get_pending(key)
+            if ps:
+                ps.state = "leverage"
+                logger.info("Signal approved (step 1): %s", key)
+            return ps
 
     def handle_reject(self, pair: str, direction: str) -> Optional[PendingSignal]:
         """Handle REDDET button press. Cancels the signal."""
-        key = f"{pair}_{direction}"
-        ps = self._pending.pop(key, None)
-        if ps:
-            ps.state = "rejected"
-            logger.info("Signal rejected: %s", key)
-        return ps
+        with self._lock:
+            key = f"{pair}_{direction}"
+            ps = self._pending.pop(key, None)
+            if ps:
+                ps.state = "rejected"
+                logger.info("Signal rejected: %s", key)
+            return ps
 
     def handle_reject_by_key(self, key: str) -> Optional[PendingSignal]:
         """Handle rejection by exact key (supports setup-indexed keys)."""
-        ps = self._pending.pop(key, None)
-        if ps:
-            ps.state = "rejected"
-            logger.info("Signal rejected: %s", key)
-        return ps
+        with self._lock:
+            ps = self._pending.pop(key, None)
+            if ps:
+                ps.state = "rejected"
+                logger.info("Signal rejected: %s", key)
+            return ps
 
     def handle_leverage(
         self, pair: str, direction: str, leverage: int
@@ -145,13 +151,14 @@ class ApprovalHandler:
         Returns:
             PendingSignal if found.
         """
-        key = f"{pair}_{direction}"
-        ps = self.get_pending(key)
-        if ps and ps.state == "leverage":
-            ps.leverage = leverage
-            ps.state = "amount"
-            logger.info("Leverage selected: %s = %dx", key, leverage)
-        return ps
+        with self._lock:
+            key = f"{pair}_{direction}"
+            ps = self.get_pending(key)
+            if ps and ps.state == "leverage":
+                ps.leverage = leverage
+                ps.state = "amount"
+                logger.info("Leverage selected: %s = %dx", key, leverage)
+            return ps
 
     def handle_amount(
         self, pair: str, direction: str, amount_pct: int
@@ -161,25 +168,27 @@ class ApprovalHandler:
         Returns:
             PendingSignal if found.
         """
-        key = f"{pair}_{direction}"
-        ps = self.get_pending(key)
-        if ps and ps.state == "amount":
-            ps.amount_pct = amount_pct
-            ps.state = "confirm"
-            logger.info("Amount selected: %s = %d%%", key, amount_pct)
-        return ps
+        with self._lock:
+            key = f"{pair}_{direction}"
+            ps = self.get_pending(key)
+            if ps and ps.state == "amount":
+                ps.amount_pct = amount_pct
+                ps.state = "confirm"
+                logger.info("Amount selected: %s = %d%%", key, amount_pct)
+            return ps
 
     def handle_back_to_leverage(
         self, pair: str, direction: str
     ) -> Optional[PendingSignal]:
         """Handle back button — return to leverage selection."""
-        key = f"{pair}_{direction}"
-        ps = self.get_pending(key)
-        if ps:
-            ps.state = "leverage"
-            ps.leverage = None
-            ps.amount_pct = None
-        return ps
+        with self._lock:
+            key = f"{pair}_{direction}"
+            ps = self.get_pending(key)
+            if ps:
+                ps.state = "leverage"
+                ps.leverage = None
+                ps.amount_pct = None
+            return ps
 
     async def handle_execute(
         self, pair: str, direction: str, balance: float = 0.0
@@ -238,12 +247,13 @@ class ApprovalHandler:
 
     def handle_cancel(self, pair: str, direction: str) -> Optional[PendingSignal]:
         """Handle IPTAL button at any step."""
-        key = f"{pair}_{direction}"
-        ps = self._pending.pop(key, None)
-        if ps:
-            ps.state = "cancelled"
-            logger.info("Signal cancelled: %s", key)
-        return ps
+        with self._lock:
+            key = f"{pair}_{direction}"
+            ps = self._pending.pop(key, None)
+            if ps:
+                ps.state = "cancelled"
+                logger.info("Signal cancelled: %s", key)
+            return ps
 
     def cleanup_expired(self) -> list[str]:
         """Remove expired signals. Returns list of expired keys."""

@@ -11,6 +11,7 @@ Scoring criteria:
 Inspired by Algola's scored S/R display (e.g. "S: $66,760 (Skor: 240)").
 """
 
+import copy
 import math
 from typing import Optional
 
@@ -83,7 +84,7 @@ def score_level(
         most_recent_touch = touch_indices[-1]
         age = len(df) - 1 - most_recent_touch
         # half-life depends on timeframe
-        half_life = {"4h": 20, "1h": 40, "15m": 60}.get(tf_name, 40)
+        half_life = {"1w": 8, "1d": 12, "4h": 20, "1h": 40, "15m": 60, "5m": 80}.get(tf_name, 40)
         recency_score = int(math.exp(-age / half_life) * 100)
 
     # 4. Rejection strength (max 100 points)
@@ -136,6 +137,7 @@ def score_levels(
     Returns:
         Same list with "score" field added, sorted by score desc.
     """
+    levels = copy.deepcopy(levels)
     scored = []
     for level in levels:
         price = level.get("price", 0)

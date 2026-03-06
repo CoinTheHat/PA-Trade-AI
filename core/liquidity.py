@@ -116,6 +116,11 @@ def detect_liquidity_sweep(df: pd.DataFrame) -> pd.DataFrame:
                 remaining.append((idx, direction, level))
                 continue
 
+            # Only record the first sweep per bar — keep the level unconsumed
+            if sweep[i] != 0:
+                remaining.append((idx, direction, level))
+                continue
+
             if direction == 1:  # Buyside liquidity (resistance)
                 # Sweep: wick goes above but close stays below
                 if df["high"].iloc[i] > level and df["close"].iloc[i] <= level:

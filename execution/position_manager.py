@@ -96,8 +96,8 @@ class PositionManager:
 
         trail = self._trail_state[symbol]
         trailing_config = self.risk_config.get("trailing_stop", {})
-        breakeven_r = trailing_config.get("breakeven_at_r", 1.0)
-        trail_start_r = trailing_config.get("trail_after_r", 1.5)
+        breakeven_r = trailing_config.get("breakeven_at_rr", trailing_config.get("breakeven_at_r", 1.0))
+        trail_start_r = trailing_config.get("trail_start_rr", trailing_config.get("trail_after_r", 1.5))
         trail_offset_pct = trailing_config.get("trail_offset_pct", 0.5) / 100
 
         actions_taken = []
@@ -149,23 +149,74 @@ class PositionManager:
     async def _update_sl(
         self, symbol: str, pos: Position, new_sl: float
     ) -> bool:
-        """Update stop-loss for a position.
+        """Update stop-loss for a position via exchange API.
 
-        This is exchange-specific. For exchanges that support modifying SL,
-        we use the appropriate method. Otherwise, we cancel and re-place.
+        Uses exchange-specific SL modification. For CCXT exchanges this
+        places a new stop-market order after cancelling the old one.
         """
         try:
-            # Most futures exchanges support modifying position SL
-            params = {"stop_loss": new_sl}
-            if pos.take_profit:
-                params["take_profit"] = pos.take_profit
-
-            # Use a market order approach: close old SL, set new one
-            # This is a simplified approach; real implementation depends on exchange
+            old_sl = pos.stop_loss or 0
             logger.info(
                 "Updating SL for %s: %.4f → %.4f",
-                symbol, pos.stop_loss or 0, new_sl,
+                symbol, old_sl, new_sl,
             )
+
+            # Build exchange-specific SL params
+            exchange = self.exchange
+            exchange_id = getattr(exchange, "exchange_id", "")
+
+            if exchange_id == "bitget":
+                params = {"stopLossPrice": new_sl}
+                if pos.take_profit:
+                    params["takeProfitPrice"] = pos.take_profit
+            elif exchange_id == "bybit":
+                params = {"stopLoss": str(new_sl)}
+                if pos.take_profit:
+                    params["takeProfit"] = str(pos.take_profit)
+            elif exchange_id == "binance":
+                params = {"stopLoss": {"triggerPrice": new_sl}}
+                if pos.take_profit:
+                    params["takeProfit"] = {"triggerPrice": pos.take_profit}
+            else:
+                params = {"stopLoss": new_sl}
+                if pos.take_profit:
+                    params["takeProfit"] = pos.take_profit
+
+            # Use CCXT's edit_order or set_position_mode to update SL
+            ccxt_exchange = getattr(exchange, "exchange", None)
+            if ccxt_exchange is not None and hasattr(ccxt_exchange, "set_margin_mode"):
+                # Most futures exchanges: use create_order with reduceOnly stop-market
+                # Cancel existing SL orders first
+                try:
+                    open_orders = await ccxt_exchange.fetch_open_orders(symbol)
+                    for order in open_orders:
+                        order_type = order.get("type", "")
+                        if "stop" in order_type.lower() or "trigger" in order_type.lower():
+                            await ccxt_exchange.cancel_order(order["id"], symbol)
+                            logger.debug("Cancelled old SL order %s", order["id"])
+                except Exception as e:
+                    logger.warning("Could not cancel old SL orders for %s: %s", symbol, e)
+
+                # Place new SL order
+                side = "sell" if pos.side == "long" else "buy"
+                try:
+                    await ccxt_exchange.create_order(
+                        symbol, "market", side, pos.amount,
+                        params={
+                            "stopPrice": new_sl,
+                            "triggerPrice": new_sl,
+                            "reduceOnly": True,
+                            **params,
+                        }
+                    )
+                except Exception:
+                    # Fallback: try exchange-specific position SL endpoint
+                    await ccxt_exchange.create_order(
+                        symbol, "market", side, pos.amount,
+                        params={"stopLossPrice": new_sl, "reduceOnly": True}
+                    )
+
+            logger.info("SL updated successfully for %s: %.4f", symbol, new_sl)
             return True
 
         except Exception as e:
@@ -185,6 +236,10 @@ class PositionManager:
         Returns:
             True if closed successfully.
         """
+        if amount_pct <= 0 or amount_pct > 100:
+            logger.error("Invalid amount_pct %.1f for %s — must be 0 < pct <= 100", amount_pct, symbol)
+            return False
+
         try:
             result = await self.exchange.close_position(symbol, amount_pct)
         except Exception as e:

@@ -26,8 +26,20 @@ class DashboardServer:
         self.signal_tracker = signal_tracker
         self.scanner = scanner
         self.port = port
-        self.app = web.Application()
+        self.app = web.Application(middlewares=[self._cors_middleware])
         self._setup_routes()
+
+    @web.middleware
+    async def _cors_middleware(self, request: web.Request, handler):
+        """Add basic CORS headers to all responses."""
+        if request.method == "OPTIONS":
+            response = web.Response(status=204)
+        else:
+            response = await handler(request)
+        response.headers["Access-Control-Allow-Origin"] = "*"
+        response.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        return response
 
     def _setup_routes(self):
         self.app.router.add_get("/", self._index)
@@ -55,8 +67,14 @@ class DashboardServer:
     async def _api_signals(self, request: web.Request) -> web.Response:
         """GET /api/signals?status=active&limit=50&offset=0"""
         status = request.query.get("status")
-        limit = int(request.query.get("limit", 50))
-        offset = int(request.query.get("offset", 0))
+        try:
+            limit = int(request.query.get("limit", 50))
+        except (ValueError, TypeError):
+            limit = 50
+        try:
+            offset = int(request.query.get("offset", 0))
+        except (ValueError, TypeError):
+            offset = 0
 
         signals = await self.signal_tracker.get_signals(status=status, limit=limit, offset=offset)
         total = await self.signal_tracker.get_signal_count(status=status)
@@ -73,14 +91,14 @@ class DashboardServer:
                     tickers = await self.signal_tracker.exchange.exchange.fetch_tickers(crypto_pairs)
                     current_prices.update({p: t.get("last") for p, t in tickers.items()})
                 except Exception as e:
-                    logger.debug(f"Failed to fetch crypto tickers for dashboard: {e}")
+                    logger.debug("Failed to fetch crypto tickers for dashboard: %s", e)
 
             if forex_pairs and self.signal_tracker.forex_exchange:
                 try:
                     tickers = await self.signal_tracker.forex_exchange.exchange.fetch_tickers(forex_pairs)
                     current_prices.update({p: t.get("last") for p, t in tickers.items()})
                 except Exception as e:
-                    logger.debug(f"Failed to fetch forex tickers for dashboard: {e}")
+                    logger.debug("Failed to fetch forex tickers for dashboard: %s", e)
 
             for s in signals:
                 if s["status"] in ("active", "tp1_hit", "breakeven"):
@@ -117,7 +135,7 @@ class DashboardServer:
         pairs_count = 0
         if self.scanner:
             scan_count = getattr(self.scanner, "_scan_count", 0)
-            pairs_count = len(self.scanner.config.get("pairs", {}).get("crypto", []))
+            pairs_count = len(self.scanner.pairs_config.get("crypto", [])) if hasattr(self.scanner, "pairs_config") else 0
 
         return web.json_response({
             "running": True,

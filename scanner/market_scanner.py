@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.utils import get_logger, load_json_config
-from core.signal_engine import generate_signal, generate_all_strategy_statuses, load_strategy, Signal
+from core.signal_engine import generate_signal, load_strategy, Signal
 from exchange.base_exchange import BaseExchange
 from execution.order_manager import OrderManager
 from execution.position_manager import PositionManager
@@ -24,13 +24,6 @@ from notifications.approval_handler import ApprovalHandler
 from scanner.pair_fetcher import PairFetcher
 
 logger = get_logger(__name__)
-
-# ── TF hierarchies: selected TF → HTF/MTF/LTF mapping ──
-TF_HIERARCHIES = {
-    "15m": {"htf": "4h", "mtf": "1h", "ltf": "15m"},
-    "1h":  {"htf": "1d", "mtf": "4h", "ltf": "1h"},
-    "4h":  {"htf": "1w", "mtf": "1d", "ltf": "4h"},
-}
 
 # Scan loop: iterate these hierarchies per pair (order = priority)
 # Each hierarchy has a cooldown (seconds) based on LTF — no point rescanning
@@ -64,22 +57,6 @@ FOREX_SCAN_HIERARCHIES = [
     {"htf": "1h", "mtf": "15m", "ltf": "5m", "cooldown": 300},  # 5 min
 ]
 FOREX_ALL_SCAN_TFS = ["5m", "15m", "1h"]
-
-# Trade style parameters (for /analyze command)
-TRADE_STYLE_CONFIG = {
-    "scalp": {
-        "label": "Scalp",
-        "description": "Hızlı işlemler, dar stop",
-        "sl_multiplier": 0.8,
-        "tp_ratios": [1.0, 1.5, 2.0],
-    },
-    "daily": {
-        "label": "Günlük",
-        "description": "Gün içi işlemler, geniş stop",
-        "sl_multiplier": 1.2,
-        "tp_ratios": [1.5, 2.5, 3.5],
-    },
-}
 
 # TF display names for Telegram messages
 TF_DISPLAY_NAMES = {
@@ -343,7 +320,6 @@ class MarketScanner:
         self.risk_config = load_json_config(self.risk_path)
 
         # Environment variable overlay — Railway env vars override config.json
-        import os
         _env_map = {
             "TELEGRAM_BOT_TOKEN": ("telegram", "bot_token"),
             "TELEGRAM_CHAT_ID": ("telegram", "chat_id"),
@@ -356,6 +332,7 @@ class MarketScanner:
             "DECISION_MODE": ("decision_mode",),
             "FOREX_API_KEY": ("markets", "forex", "api_key"),
             "TWELVEDATA_API_KEY": ("markets", "forex", "api_key"),
+            "DATABASE_URL": ("database_url",),
         }
         for env_key, path_parts in _env_map.items():
             val = os.environ.get(env_key, "")
@@ -861,7 +838,6 @@ class MarketScanner:
             from core.signal_engine import run_core_analysis, Signal
             from core.pa_engine import PAEngine
             from core.risk_manager import validate_trade
-            from datetime import datetime, timezone
 
             for tf_key, tf_df in df_dict.items():
                 run_core_analysis(tf_df)
@@ -1228,7 +1204,6 @@ class MarketScanner:
             try:
                 from core.signal_engine import run_core_analysis as _pa_rca, Signal
                 from core.pa_engine import PAEngine
-                from datetime import datetime, timezone
 
                 for tf_key, tf_df in df_dict.items():
                     _pa_rca(tf_df)
@@ -1450,8 +1425,16 @@ class MarketScanner:
                 _breakdown_parts.append(f"{_bl}:{'+' if _bv_int > 0 else ''}{_bv_int}")
         breakdown_line = " | ".join(_breakdown_parts) if _breakdown_parts else ""
 
-        # BTC trend for messaging (safe access)
-        _btc_t_az = btc_trend_int_az if "btc_trend_int_az" in dir() else 0
+        # BTC trend for messaging — derive from HTF BTC data if available
+        _btc_t_az = 0
+        if pair != "BTC/USDT" and self.exchange:
+            try:
+                btc_df = await self.exchange.get_ohlcv("BTC/USDT", htf, limit=50)
+                from core.signal_engine import run_core_analysis
+                run_core_analysis(btc_df)
+                _btc_t_az = int(btc_df["trend"].iloc[-1]) if "trend" in btc_df.columns else 0
+            except Exception:
+                _btc_t_az = 0
         _trend_map_tr = {1: "YUKARI TREND\u0130", -1: "D\u00dc\u015e\u00dc\u015e TREND\u0130", 0: "YATAY"}
         _btc_label = _trend_map_tr.get(_btc_t_az, "YATAY")
         _pair_label = _trend_map_tr.get(htf_trend_int, "YATAY")
@@ -2196,9 +2179,15 @@ class MarketScanner:
         ltf = scan_ltf or tf_config.get("ltf", "15m")
 
         try:
+            # Use forex exchange for forex pairs
+            is_forex = trade_meta.get("market_type") == "forex"
+            exchange = self.forex_exchange if is_forex and self.forex_exchange else self.exchange
+            if exchange is None:
+                return
+
             df_dict = {}
             for tf in [htf, mtf, ltf]:
-                df = await self.exchange.get_ohlcv(pair, tf, limit=100)
+                df = await exchange.get_ohlcv(pair, tf, limit=100)
                 df_dict[tf] = df
         except Exception:
             return
@@ -2487,7 +2476,6 @@ class MarketScanner:
             if not rows:
                 return
 
-            import time
             now = time.time()
             restored = 0
 

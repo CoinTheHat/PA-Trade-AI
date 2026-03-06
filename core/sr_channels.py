@@ -37,6 +37,11 @@ def get_sr_channels(
     if len(df) < prd * 2:
         return []
 
+    required_cols = ["high", "low", "close"]
+    for col in required_cols:
+        if col not in df.columns:
+            return []
+
     highs = df['high'].values
     lows = df['low'].values
     n = len(df)
@@ -63,9 +68,11 @@ def get_sr_channels(
         is_ph = (highs[i] == np.max(h_slice))
         is_pl = (lows[i] == np.min(l_slice))
         
-        if is_ph or is_pl:
-            # Unshift: insert at beginning so newest is first
-            pivotvals.insert(0, highs[i] if is_ph else lows[i])
+        if is_ph:
+            pivotvals.insert(0, highs[i])
+            pivotlocs.insert(0, i)
+        if is_pl:
+            pivotvals.insert(0, lows[i])
             pivotlocs.insert(0, i)
             
     # Filter strictly by loopback

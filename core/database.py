@@ -136,6 +136,7 @@ class DatabaseManager:
                 min_size=2,
                 max_size=10,
                 command_timeout=30,
+                ssl="require",
             )
             logger.info("Connected to PostgreSQL (pool: 2-10)")
             return True

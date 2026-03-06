@@ -11,10 +11,7 @@ from scanner.market_scanner import MarketScanner
 
 async def run():
     scanner = MarketScanner()
-    try:
-        await scanner.start()
-    finally:
-        await scanner.stop()
+    await scanner.start()
 
 
 if __name__ == "__main__":

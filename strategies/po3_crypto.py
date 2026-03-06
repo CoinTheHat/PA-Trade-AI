@@ -207,18 +207,21 @@ class Po3Crypto(BaseStrategy):
         for src, name in [(htf_obs, "HTF OB"), (htf_fvgs, "HTF FVG"), (mtf_obs, "MTF OB")]:
             valid_pois.extend([{"top": p["top"], "bottom": p["bottom"], "name": name} for p in src if p["direction"] == direction])
             
-        # Check if the sweep_price is inside or beyond the POI (tapped it)
+        # Check if the sweep_price actually entered or passed through the POI zone
         sweep_price = manipulation["sweep_price"]
         for poi in valid_pois:
             if direction == 1:
-                # Bullish sweep (downwards) must reach at least the top of the POI
-                if sweep_price <= poi["top"]:
+                # Bullish sweep (downwards): sweep must reach INTO the POI zone
+                # sweep_price <= poi["top"] AND sweep_price >= poi["bottom"] - atr_buffer
+                atr_buf = (poi["top"] - poi["bottom"]) * 0.5 if poi["top"] != poi["bottom"] else 0
+                if sweep_price <= poi["top"] and sweep_price >= poi["bottom"] - atr_buf:
                     tapped_poi = True
                     poi_conf = poi["name"]
                     break
             else:
-                # Bearish sweep (upwards) must reach at least the bottom of the POI
-                if sweep_price >= poi["bottom"]:
+                # Bearish sweep (upwards): sweep must reach INTO the POI zone
+                atr_buf = (poi["top"] - poi["bottom"]) * 0.5 if poi["top"] != poi["bottom"] else 0
+                if sweep_price >= poi["bottom"] and sweep_price <= poi["top"] + atr_buf:
                     tapped_poi = True
                     poi_conf = poi["name"]
                     break

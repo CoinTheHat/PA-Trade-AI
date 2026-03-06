@@ -62,7 +62,7 @@ class MT5Exchange(BaseExchange):
             self._mt5 = mt5
 
             # Run MT5 init in thread pool (blocking call)
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             initialized = await loop.run_in_executor(None, self._init_mt5)
 
             if not initialized:
@@ -73,7 +73,7 @@ class MT5Exchange(BaseExchange):
             self._connected = True
 
             # Get account info
-            account_info = mt5.account_info()
+            account_info = await loop.run_in_executor(None, mt5.account_info)
             if account_info:
                 logger.info(
                     "Connected to MT5 | Account: %s | Server: %s | Balance: %.2f %s",
@@ -113,7 +113,7 @@ class MT5Exchange(BaseExchange):
     async def disconnect(self) -> None:
         """Shutdown MT5 connection."""
         if self._mt5 and self._connected:
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             await loop.run_in_executor(None, self._mt5.shutdown)
             self._connected = False
             logger.info("Disconnected from MT5")
@@ -138,7 +138,7 @@ class MT5Exchange(BaseExchange):
         mt5 = self._mt5
         mt5_tf = self._get_mt5_timeframe(timeframe)
 
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         rates = await loop.run_in_executor(
             None, lambda: mt5.copy_rates_from_pos(symbol, mt5_tf, 0, limit)
         )
@@ -168,7 +168,7 @@ class MT5Exchange(BaseExchange):
         """Get MT5 account balance."""
         self._ensure_connected()
 
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         info = await loop.run_in_executor(None, self._mt5.account_info)
 
         if info is None:
@@ -196,7 +196,7 @@ class MT5Exchange(BaseExchange):
         params = params or {}
 
         # Get symbol info for filling
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         symbol_info = await loop.run_in_executor(
             None, lambda: mt5.symbol_info(symbol)
         )
@@ -298,7 +298,7 @@ class MT5Exchange(BaseExchange):
             "order": int(order_id),
         }
 
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(
             None, lambda: mt5.order_send(request)
         )
@@ -317,7 +317,7 @@ class MT5Exchange(BaseExchange):
         self._ensure_connected()
         mt5 = self._mt5
 
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
 
         if symbol:
             positions = await loop.run_in_executor(
@@ -405,7 +405,7 @@ class MT5Exchange(BaseExchange):
         self._ensure_connected()
         mt5 = self._mt5
 
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         tick = await loop.run_in_executor(
             None, lambda: mt5.symbol_info_tick(symbol)
         )
@@ -435,7 +435,7 @@ class MT5Exchange(BaseExchange):
         """Check MT5 terminal connection."""
         try:
             self._ensure_connected()
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             info = await loop.run_in_executor(None, self._mt5.terminal_info)
             return info is not None and info.connected
         except Exception:

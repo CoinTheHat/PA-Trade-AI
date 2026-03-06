@@ -626,7 +626,8 @@ def extract_analysis_data(
         _htf_t = int(htf_df["trend"].iloc[-1]) if "trend" in htf_df.columns else 0
         _mtf_t = int(mtf_df["trend"].iloc[-1]) if "trend" in mtf_df.columns else 0
         dominant_trend = _htf_t if _htf_t != 0 else _mtf_t
-    except Exception:
+    except Exception as e:
+        logger.debug("Dominant trend detection failed: %s", e)
         dominant_trend = 0
 
     data = {
@@ -660,8 +661,8 @@ def extract_analysis_data(
                     "direction": fvg["direction"],
                     "tf": search_tf,
                 })
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("FVG collection failed for %s: %s", search_tf, e)
     data["fvgs"] = data["fvgs"][:MAX_LEVELS]
 
     # ── Collect OBs (all TFs — HTF first for chart priority) ────
@@ -676,8 +677,8 @@ def extract_analysis_data(
                     "strength": ob.get("strength", 0),
                     "tf": search_tf,
                 })
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("OB collection failed for %s: %s", search_tf, e)
     data["obs"] = data["obs"][:MAX_LEVELS]
 
     # ── Collect FTRs (all TFs — HTF first for chart priority) ────
@@ -692,8 +693,8 @@ def extract_analysis_data(
                     "direction": ftr["direction"],
                     "tf": search_tf,
                 })
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("FTR collection failed for %s: %s", search_tf, e)
     data["ftrs"] = data["ftrs"][:MAX_LEVELS]
 
     # ── Collect Breaker Blocks (all TFs) ───────────────────────────
@@ -707,8 +708,8 @@ def extract_analysis_data(
                     "direction": br["direction"],
                     "tf": search_tf,
                 })
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("Breaker collection failed for %s: %s", search_tf, e)
     data["breakers"] = data["breakers"][:MAX_LEVELS]
 
     # ── Supports & Resistances ────────────────────────────────────
@@ -793,8 +794,8 @@ def extract_analysis_data(
                         "price": level,
                         "label": f"Swing Low ({search_tf})",
                     })
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("Swing level collection failed for %s: %s", search_tf, e)
         # Keep trying both TFs — don't break, collect from both
 
     # ── S/R Channels (LonesomeTheBlue pivot clustering) ──────────
@@ -814,8 +815,8 @@ def extract_analysis_data(
                     data["supports"].append(entry)
                 else:
                     data["resistances"].append(entry)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug("SR channel collection failed: %s", e)
 
     # Re-classify by PRICE relative to current price (not smc direction)
     # Fiyatın altı = Destek, Fiyatın üstü = Direnç
@@ -882,8 +883,8 @@ def extract_analysis_data(
                     data["sellside_liq"] = float(sell_rows["liquidity_level"].iloc[-1])
                 if len(buy_rows) > 0:
                     data["buyside_liq"] = float(buy_rows["liquidity_level"].iloc[-1])
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug("Liquidity level collection failed: %s", e)
 
     # ── Signal data ───────────────────────────────────────────────
     if signal:

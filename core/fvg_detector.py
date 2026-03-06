@@ -136,10 +136,16 @@ def check_fvg_mitigation(df: pd.DataFrame) -> pd.DataFrame:
     # Track active FVGs and check mitigation
     active_fvgs = []  # (index, direction, top, bottom)
 
+    new_fvgs_this_bar = []  # defer registration to avoid self-mitigation
+
     for i in range(len(df)):
-        # Register new FVG
+        # Add FVGs registered in the PREVIOUS bar (avoid off-by-one self-mitigation)
+        active_fvgs.extend(new_fvgs_this_bar)
+        new_fvgs_this_bar = []
+
+        # Register new FVG (will be checked starting next bar)
         if df["fvg"].iloc[i] != 0:
-            active_fvgs.append(
+            new_fvgs_this_bar.append(
                 (i, df["fvg"].iloc[i], df["fvg_top"].iloc[i], df["fvg_bottom"].iloc[i])
             )
 

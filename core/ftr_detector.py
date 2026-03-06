@@ -98,8 +98,8 @@ def detect_ftr(
 
                     # Check failure to return: price doesn't touch zone for min_fail_bars
                     failed = True
-                    check_end = min(i + min_fail_bars + 1, n)
-                    for m in range(i + 1, check_end):
+                    check_end = min(i + min_fail_bars + 2, n)
+                    for m in range(i + 2, check_end):
                         if high[m] >= zone_bottom:  # price returned to zone
                             failed = False
                             break
@@ -134,8 +134,8 @@ def detect_ftr(
 
                     # Check failure to return
                     failed = True
-                    check_end = min(i + min_fail_bars + 1, n)
-                    for m in range(i + 1, check_end):
+                    check_end = min(i + min_fail_bars + 2, n)
+                    for m in range(i + 2, check_end):
                         if low[m] <= zone_top:  # price returned to zone
                             failed = False
                             break

@@ -86,7 +86,7 @@ def calculate_position_size(
         return 0.0
 
     risk_amount = account_balance * (risk_pct / 100)
-    position_size = risk_amount / distance
+    position_size = (risk_amount * leverage) / distance
 
     logger.debug(
         "Position size: balance=%.2f risk=%.1f%% entry=%.4f sl=%.4f lev=%dx → size=%.6f",
@@ -170,6 +170,13 @@ def validate_trade(
         TradeValidation with is_valid, rejection_reasons, and calculations.
     """
     reasons = []
+
+    # Validate SL direction
+    direction = "long" if take_profit > entry_price else "short"
+    if direction == "long" and stop_loss >= entry_price:
+        reasons.append(f"Long trade SL ({stop_loss:.4f}) must be below entry ({entry_price:.4f})")
+    elif direction == "short" and stop_loss <= entry_price:
+        reasons.append(f"Short trade SL ({stop_loss:.4f}) must be above entry ({entry_price:.4f})")
 
     # Calculate R:R
     rr = calculate_rr(entry_price, stop_loss, take_profit)

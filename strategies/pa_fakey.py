@@ -109,9 +109,11 @@ class PaFakey(BaseStrategy):
             # Long fakey: downside sweep, close back inside range
             if low < (range_low - buffer) and close >= range_low:
                 fakey_event = {"direction": 1, "sweep_price": low, "event_idx": i}
+                break
             # Short fakey: upside sweep, close back inside range
-            if high > (range_high + buffer) and close <= range_high:
+            elif high > (range_high + buffer) and close <= range_high:
                 fakey_event = {"direction": -1, "sweep_price": high, "event_idx": i}
+                break
 
         if fakey_event is None:
             return self._no_setup("Fakey sweep yok")
@@ -209,8 +211,14 @@ class PaFakey(BaseStrategy):
         range_mid = float(analysis["range_mid"])
         if direction == 1 and tp1 < range_mid and range_mid > entry_price:
             tp1 = range_mid
-        if direction == -1 and tp1 > range_mid and range_mid < entry_price:
+        elif direction == -1 and tp1 > range_mid and range_mid < entry_price:
             tp1 = range_mid
+
+        # Re-validate RR after TP override
+        rr_tp1 = calculate_rr(entry_price, stop_loss, tp1)
+        rr_final = calculate_rr(entry_price, stop_loss, tp2)
+        if rr_tp1 < cfg["min_rr_tp1"] or rr_final < cfg["min_rr"]:
+            return None
 
         dir_str = "long" if direction == 1 else "short"
         return EntrySetup(

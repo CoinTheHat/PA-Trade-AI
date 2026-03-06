@@ -108,6 +108,13 @@ class BaseStrategy(ABC):
         """
         pass
 
+    @abstractmethod
+    def get_status(
+        self, df_dict: dict[str, pd.DataFrame], config: dict
+    ) -> str:
+        """Return a human-readable status string for the strategy."""
+        pass
+
     def get_config(self) -> dict:
         """Return strategy-specific default configuration."""
         return {}
@@ -158,7 +165,7 @@ class BaseStrategy(ABC):
                 stop_loss = ref_sl_level - atr * 1.2
 
             risk = entry_price - stop_loss
-            if risk <= 0 or risk / entry_price > 0.08:
+            if risk <= 0 or risk / entry_price > 0.03:
                 return None
         else:
             # --- SHORT SL: nearest swing high above ref_sl_level (closest to price) ---
@@ -170,7 +177,7 @@ class BaseStrategy(ABC):
                 stop_loss = ref_sl_level + atr * 1.2
 
             risk = stop_loss - entry_price
-            if risk <= 0 or risk / entry_price > 0.08:
+            if risk <= 0 or risk / entry_price > 0.03:
                 return None
 
         # --- TP: DOL-based targets (ICT/SMC) ---
@@ -225,9 +232,11 @@ class BaseStrategy(ABC):
         from core import market_structure, order_block, fvg_detector
 
         if risk <= 0 or atr <= 0:
+            # Fallback: use percentage-based targets when ATR unavailable
+            fallback_dist = entry_price * 0.02  # 2% as minimum fallback
             if direction == 1:
-                return [entry_price + atr * 2, entry_price + atr * 4]
-            return [entry_price - atr * 2, entry_price - atr * 4]
+                return [entry_price + fallback_dist, entry_price + fallback_dist * 2]
+            return [entry_price - fallback_dist, entry_price - fallback_dist * 2]
 
         min_dist = risk * min_rr
         # (price, source_score) — higher score = stronger DOL target
@@ -386,8 +395,12 @@ class BaseStrategy(ABC):
         if not sorted_keys:
             return None
 
-        role_map = {"htf": 0, "mtf": 1, "ltf": -1}
-        idx = role_map.get(role, -1)
-        if abs(idx) >= len(sorted_keys):
-            idx = 0
+        n = len(sorted_keys)
+        if n == 1:
+            return df_dict[sorted_keys[0]]
+        if n == 2:
+            role_map = {"htf": 0, "mtf": 0, "ltf": 1}
+        else:
+            role_map = {"htf": 0, "mtf": n // 2, "ltf": n - 1}
+        idx = role_map.get(role, n - 1)
         return df_dict[sorted_keys[idx]]
