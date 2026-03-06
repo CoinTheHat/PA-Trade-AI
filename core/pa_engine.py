@@ -61,7 +61,7 @@ def _resolve_tfs(df_dict: dict) -> tuple[str, str, str]:
 
 @dataclass
 class Zone:
-    zone_type: str        # "ob", "breaker", "fvg", "ftr", "qml", "sr", "eq_level"
+    zone_type: str        # "ob", "breaker", "fvg", "ftr", "qml", "sr", "eq_level", "ote", "range"
     direction: int        # 1=demand/support, -1=supply/resistance
     top: float
     bottom: float
@@ -112,6 +112,8 @@ CONCEPT_SCORES = {
     "ftr_retest":         72,
     "po3_amd":            70,
     "fvg_continuation":   68,
+    "ote_retest":         74,
+    "range_bounce":       71,
 }
 
 
@@ -163,6 +165,8 @@ class PAEngine:
             "ftr_retest": self._match_ftr_retest,
             "fvg_continuation": self._match_fvg_continuation,
             "po3_amd": self._match_po3_amd,
+            "ote_retest": self._match_ote_retest,
+            "range_bounce": self._match_range_bounce,
         }
         # Aliases: config-level concept IDs → PA engine IDs
         _aliases = {
@@ -311,6 +315,8 @@ class PAEngine:
         from core.ftr_detector import get_active_ftrs
         from core.structure_patterns import get_active_qml
         from core.sr_channels import get_sr_channels
+        from core.ote_detector import get_active_otes
+        from core.range_detector import get_active_ranges
 
         zones: list[Zone] = []
 
@@ -418,6 +424,59 @@ class PAEngine:
                         timeframe=tf_key,
                         source_data=ch,
                     ))
+            except Exception:
+                pass
+
+            # OTE Zones
+            try:
+                for ote in get_active_otes(df, lookback=n)[:4]:
+                    zones.append(Zone(
+                        zone_type="ote",
+                        direction=ote["direction"],
+                        top=ote["top"],
+                        bottom=ote["bottom"],
+                        strength=ote["strength"],
+                        age=ote.get("age", 0),
+                        timeframe=tf_key,
+                        source_data=ote,
+                    ))
+            except Exception:
+                pass
+
+            # Range Zones — direction determined by price position within range
+            try:
+                current = float(df["close"].iloc[-1])
+                for rng in get_active_ranges(df)[:4]:
+                    if rng.get("broken"):
+                        continue
+                    r_top = rng["range_top"]
+                    r_low = rng["range_low"]
+                    r_range = r_top - r_low
+                    midpoint = rng["midpoint"]
+                    if current < midpoint:
+                        # Price in lower half → demand zone (bounce long)
+                        zones.append(Zone(
+                            zone_type="range",
+                            direction=1,
+                            top=r_low + r_range * 0.25,
+                            bottom=r_low,
+                            strength=rng.get("score", 5.0),
+                            age=0,
+                            timeframe=tf_key,
+                            source_data=rng,
+                        ))
+                    else:
+                        # Price in upper half → supply zone (bounce short)
+                        zones.append(Zone(
+                            zone_type="range",
+                            direction=-1,
+                            top=r_top,
+                            bottom=r_top - r_range * 0.25,
+                            strength=rng.get("score", 5.0),
+                            age=0,
+                            timeframe=tf_key,
+                            source_data=rng,
+                        ))
             except Exception:
                 pass
 
@@ -911,6 +970,130 @@ class PAEngine:
                 risk_reward=rr,
                 base_score=CONCEPT_SCORES["fvg_continuation"],
                 trigger_reason=f"FVG Continuation @ {entry:.2f} ({fvg.timeframe})",
+            ))
+        return matches
+
+    def _match_ote_retest(
+        self, zones: list[Zone], df_dict: dict, ctx: dict,
+        price: float, atr: float,
+    ) -> list[ConceptMatch]:
+        """OTE Retest: price pulled back into the golden zone (0.618-0.786 fib)."""
+        matches = []
+        otes = [z for z in zones if z.zone_type == "ote"]
+        ltf_df = df_dict.get(ctx["ltf"])
+
+        for ote in otes:
+            if not self._price_in_zone(price, ote, atr, 0.3):
+                continue
+
+            # Must be a true retest: price moved away then returned
+            retest_df = df_dict.get(ote.timeframe)
+            if retest_df is None:
+                retest_df = ltf_df
+            if not self._has_impulse_and_retest(retest_df, ote, atr, min_away_mult=1.0):
+                continue
+
+            direction = "long" if ote.direction == 1 else "short"
+            entry = ote.midpoint
+
+            confirm = self._get_ltf_confirmation(ltf_df, ote.direction) if ltf_df is not None else None
+
+            result = self._calc_sl_tp(direction, entry, ote, df_dict, ctx["ltf"], ctx["mtf"], atr)
+            if result is None:
+                continue
+            sl, tps, rr = result
+
+            # Use fib extension targets if available and better than structural TP
+            src = ote.source_data
+            ext_236 = src.get("ext_236")
+            ext_618 = src.get("ext_618")
+            if ext_236 and ext_618:
+                if direction == "long" and ext_236 > entry:
+                    tps = [ext_236, ext_618]
+                elif direction == "short" and ext_236 < entry:
+                    tps = [ext_236, ext_618]
+                risk = abs(entry - sl)
+                if risk > 0:
+                    rr = abs(tps[-1] - entry) / risk
+
+            matches.append(ConceptMatch(
+                concept_name="ote_retest",
+                direction=direction,
+                primary_zone=ote,
+                confirmation_type=confirm or "zone_touch",
+                entry_price=entry,
+                stop_loss=sl,
+                take_profit=tps,
+                risk_reward=rr,
+                base_score=CONCEPT_SCORES["ote_retest"],
+                trigger_reason=f"OTE Retest @ {entry:.2f} golden zone ({ote.timeframe})",
+            ))
+        return matches
+
+    def _match_range_bounce(
+        self, zones: list[Zone], df_dict: dict, ctx: dict,
+        price: float, atr: float,
+    ) -> list[ConceptMatch]:
+        """Range Bounce: price at range boundary with fakeout/bounce confirmation."""
+        matches = []
+        range_zones = [z for z in zones if z.zone_type == "range"]
+        ltf_df = df_dict.get(ctx["ltf"])
+
+        for rz in range_zones:
+            if not self._price_in_zone(price, rz, atr, 0.3):
+                continue
+
+            direction = "long" if rz.direction == 1 else "short"
+            dir_int = rz.direction
+            src = rz.source_data
+            r_top = src.get("range_top", rz.top)
+            r_low = src.get("range_low", rz.bottom)
+            midpoint = src.get("midpoint", (r_top + r_low) / 2)
+
+            # Fakeout check: wick beyond boundary then close back inside
+            if ltf_df is not None and len(ltf_df) >= 3:
+                last = ltf_df.iloc[-1]
+                if direction == "long":
+                    fakeout = last["low"] < r_low and last["close"] > r_low
+                else:
+                    fakeout = last["high"] > r_top and last["close"] < r_top
+            else:
+                fakeout = False
+
+            confirm = self._get_ltf_confirmation(ltf_df, dir_int) if ltf_df is not None else None
+            if confirm is None and not fakeout:
+                continue  # need either LTF confirmation or fakeout
+
+            # Entry at range boundary (bounce point)
+            if direction == "long":
+                entry = r_low + atr * 0.1
+                sl = r_low - atr * 0.5
+                tp1 = midpoint
+                tp2 = r_top
+            else:
+                entry = r_top - atr * 0.1
+                sl = r_top + atr * 0.5
+                tp1 = midpoint
+                tp2 = r_low
+
+            risk = abs(entry - sl)
+            if risk <= 0 or risk / entry > 0.08:
+                continue
+            rr = abs(tp2 - entry) / risk
+
+            conf_type = "fakeout" if fakeout else (confirm or "zone_touch")
+
+            matches.append(ConceptMatch(
+                concept_name="range_bounce",
+                direction=direction,
+                primary_zone=rz,
+                confirmation_type=conf_type,
+                entry_price=entry,
+                stop_loss=sl,
+                take_profit=[tp1, tp2],
+                risk_reward=rr,
+                base_score=CONCEPT_SCORES["range_bounce"],
+                trigger_reason=f"Range Bounce @ {entry:.2f} ({'fakeout' if fakeout else 'bounce'}) ({rz.timeframe})",
             ))
         return matches
 

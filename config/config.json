@@ -1,0 +1,97 @@
+{
+    "mode": "signal_only",
+    "decision_mode": "pa_engine",
+    "active_concepts": [
+        "sweep_fvg",
+        "po3_crypto",
+        "fvg_continuation",
+        "fakey_reversal",
+        "breakout_retest",
+        "oi_divergence",
+        "unicorn",
+        "ote_retest",
+        "range_bounce"
+    ],
+    "strategy_mode": "hybrid",
+    "strategy_allowlist": [
+        "pa_fakey",
+        "pa_pullback_confirmation",
+        "pa_breakout_retest",
+        "pa_fvg_continuation",
+        "pa_qml",
+        "po3_forex",
+        "po3_crypto",
+        "sweep_mss_fvg",
+        "unicorn_model",
+        "funding_rate_squeeze",
+        "oi_divergence",
+        "silver_bullet"
+    ],
+    "active_strategy": "sweep_mss_fvg",
+    "scan_interval": 60,
+    "analysis_interval": 300,
+    "setup_expiry_seconds": 900,
+    "entry_zone_buffer_pct": 0.15,
+    "entry_zone_buffer_pct_forex": 0.05,
+    "auto_trade": {
+        "enabled": false,
+        "min_confidence": 85,
+        "max_leverage": 3,
+        "max_amount_pct": 10,
+        "allowed_pairs": [
+            "BTC/USDT",
+            "ETH/USDT"
+        ]
+    },
+    "markets": {
+        "crypto": {
+            "enabled": true,
+            "default_exchange": "bitget"
+        },
+        "forex": {
+            "enabled": false,
+            "api_key": ""
+        }
+    },
+    "timeframes": {
+        "htf": "4h",
+        "mtf": "1h",
+        "ltf": "15m"
+    },
+    "forex_timeframes": {
+        "htf": "1h",
+        "mtf": "15m",
+        "ltf": "5m"
+    },
+    "forex_scan_interval": 900,
+    "telegram": {
+        "bot_token": "",
+        "chat_id": 0,
+        "approval_timeout_minutes": 30
+    },
+    "ai": {
+        "enabled": true,
+        "provider": "deepseek",
+        "model": "deepseek-chat",
+        "openai_api_key": "",
+        "anthropic_api_key": "",
+        "deepseek_api_key": "",
+        "grok_api_key": "",
+        "retry_on_failure": false,
+        "commentary_only": true,
+        "commentary_language": "tr"
+    },
+    "pair_filter": {
+        "auto_fetch": true,
+        "min_daily_volume_usdt": 25000000,
+        "max_pairs": 40,
+        "blacklist": [],
+        "always_include": [
+            "BTC/USDT",
+            "ETH/USDT",
+            "SOL/USDT"
+        ]
+    },
+    "confidence_threshold": 75,
+    "database_url": ""
+}

@@ -189,24 +189,30 @@ def check_ob_mitigation(df: pd.DataFrame) -> pd.DataFrame:
     active_obs = []  # (index, direction, top, bottom)
     new_obs_this_bar = []
 
+    ob_vals = df["ob"].values
+    ob_top_vals = df["ob_top"].values
+    ob_bottom_vals = df["ob_bottom"].values
+    low_vals = df["low"].values
+    high_vals = df["high"].values
+
     for i in range(len(df)):
         # Add OBs registered in the PREVIOUS bar (avoid off-by-one self-mitigation)
         active_obs.extend(new_obs_this_bar)
         new_obs_this_bar = []
 
-        if df["ob"].iloc[i] != 0:
+        if ob_vals[i] != 0:
             new_obs_this_bar.append(
-                (i, df["ob"].iloc[i], df["ob_top"].iloc[i], df["ob_bottom"].iloc[i])
+                (i, ob_vals[i], ob_top_vals[i], ob_bottom_vals[i])
             )
 
         remaining = []
         for idx, direction, top, bottom in active_obs:
             if direction == 1:  # Bullish OB mitigated when price drops below bottom
-                if df["low"].iloc[i] < bottom:
+                if low_vals[i] < bottom:
                     mitigated[idx] = True
                     continue
             else:  # Bearish OB mitigated when price rises above top
-                if df["high"].iloc[i] > top:
+                if high_vals[i] > top:
                     mitigated[idx] = True
                     continue
             remaining.append((idx, direction, top, bottom))
@@ -226,18 +232,27 @@ def get_active_obs(df: pd.DataFrame, lookback: int = 150) -> list[dict]:
     start_idx = max(0, len(df) - lookback)
     active = []
 
-    for i in range(start_idx, len(df)):
-        if df["ob"].iloc[i] != 0 and not df["ob_mitigated"].iloc[i]:
-            strength = df["ob_strength"].iloc[i]
+    ob_vals = df["ob"].values
+    ob_mit_vals = df["ob_mitigated"].values
+    ob_top_vals = df["ob_top"].values
+    ob_bottom_vals = df["ob_bottom"].values
+    ob_volume_vals = df["ob_volume"].values
+    ob_strength_vals = df["ob_strength"].values
+    n = len(df)
+
+    for i in range(start_idx, n):
+        if ob_vals[i] != 0 and not ob_mit_vals[i]:
+            strength = ob_strength_vals[i]
+            vol = ob_volume_vals[i]
             active.append(
                 {
                     "index": i,
-                    "direction": int(df["ob"].iloc[i]),
-                    "top": float(df["ob_top"].iloc[i]),
-                    "bottom": float(df["ob_bottom"].iloc[i]),
-                    "volume": float(df["ob_volume"].iloc[i]) if not np.isnan(df["ob_volume"].iloc[i]) else 0.0,
+                    "direction": int(ob_vals[i]),
+                    "top": float(ob_top_vals[i]),
+                    "bottom": float(ob_bottom_vals[i]),
+                    "volume": float(vol) if not np.isnan(vol) else 0.0,
                     "strength": float(strength) if not np.isnan(strength) else 0.0,
-                    "age": len(df) - 1 - i,
+                    "age": n - 1 - i,
                 }
             )
 
@@ -443,21 +458,25 @@ def get_active_breakers(df: pd.DataFrame, lookback: int = 100) -> list[dict]:
         detect_breaker_blocks(df)
 
     start_idx = max(0, len(df) - lookback)
-    current_price = df["close"].iloc[-1]
     close = df["close"].values
+    current_price = close[-1]
+    breaker_vals = df["breaker"].values
+    breaker_top_vals = df["breaker_top"].values
+    breaker_bottom_vals = df["breaker_bottom"].values
     active = []
+    n = len(df)
 
-    for i in range(start_idx, len(df)):
-        if df["breaker"].iloc[i] == 0:
+    for i in range(start_idx, n):
+        if breaker_vals[i] == 0:
             continue
 
-        top = df["breaker_top"].iloc[i]
-        bottom = df["breaker_bottom"].iloc[i]
-        direction = int(df["breaker"].iloc[i])
+        top = breaker_top_vals[i]
+        bottom = breaker_bottom_vals[i]
+        direction = int(breaker_vals[i])
 
         # Check if breaker has been mitigated since detection
         mitigated = False
-        for j in range(i + 1, len(df)):
+        for j in range(i + 1, n):
             if direction == 1:  # Bullish breaker — mitigated if close below bottom
                 if close[j] < bottom:
                     mitigated = True
@@ -474,7 +493,7 @@ def get_active_breakers(df: pd.DataFrame, lookback: int = 100) -> list[dict]:
                 "top": float(top),
                 "bottom": float(bottom),
                 "midpoint": float((top + bottom) / 2),
-                "age": len(df) - 1 - i,
+                "age": n - 1 - i,
             })
 
     # Sort by proximity to current price

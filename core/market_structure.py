@@ -278,10 +278,14 @@ def get_swing_levels(df: pd.DataFrame, lookback: int = 50) -> dict:
     start = max(0, len(df) - lookback)
     highs = []
     lows = []
+    sh_vals = df["swing_high"].values
+    sl_vals = df["swing_low"].values
+    high_vals = df["high"].values
+    low_vals = df["low"].values
     for i in range(start, len(df)):
-        if df["swing_high"].iloc[i]:
-            highs.append((i, float(df["high"].iloc[i])))
-        if df["swing_low"].iloc[i]:
-            lows.append((i, float(df["low"].iloc[i])))
+        if sh_vals[i]:
+            highs.append((i, float(high_vals[i])))
+        if sl_vals[i]:
+            lows.append((i, float(low_vals[i])))
 
     return {"swing_highs": highs, "swing_lows": lows}

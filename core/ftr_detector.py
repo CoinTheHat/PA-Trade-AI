@@ -214,21 +214,30 @@ def get_active_ftrs(df: pd.DataFrame, lookback: int = 150) -> list[dict]:
     if "ftr_mitigated" not in df.columns:
         check_ftr_mitigation(df)
 
-    current_price = float(df["close"].iloc[-1])
+    close_vals = df["close"].values
+    current_price = float(close_vals[-1])
     start_idx = max(0, len(df) - lookback)
     active = []
 
-    for i in range(start_idx, len(df)):
-        if df["ftr"].iloc[i] != 0 and not df["ftr_mitigated"].iloc[i]:
-            top = float(df["ftr_top"].iloc[i])
-            bottom = float(df["ftr_bottom"].iloc[i])
+    ftr_vals = df["ftr"].values
+    ftr_mit_vals = df["ftr_mitigated"].values
+    ftr_top_vals = df["ftr_top"].values
+    ftr_bottom_vals = df["ftr_bottom"].values
+    ftr_strength_vals = df["ftr_strength"].values
+    n = len(df)
+
+    for i in range(start_idx, n):
+        if ftr_vals[i] != 0 and not ftr_mit_vals[i]:
+            top = float(ftr_top_vals[i])
+            bottom = float(ftr_bottom_vals[i])
             mid = (top + bottom) / 2
-            age = len(df) - 1 - i
-            strength = float(df["ftr_strength"].iloc[i]) if not np.isnan(df["ftr_strength"].iloc[i]) else 0.0
+            age = n - 1 - i
+            str_val = ftr_strength_vals[i]
+            strength = float(str_val) if not np.isnan(str_val) else 0.0
 
             active.append({
                 "index": i,
-                "direction": int(df["ftr"].iloc[i]),
+                "direction": int(ftr_vals[i]),
                 "top": top,
                 "bottom": bottom,
                 "strength": strength,

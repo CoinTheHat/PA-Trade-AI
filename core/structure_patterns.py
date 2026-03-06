@@ -157,41 +157,50 @@ def get_active_qml(df: pd.DataFrame, lookback: int = 150) -> list[dict]:
     start_idx = max(0, len(df) - lookback)
     active = []
 
-    for i in range(start_idx, len(df)):
-        if df["qml_bullish"].iloc[i]:
+    qml_bull_vals = df["qml_bullish"].values
+    qml_bear_vals = df["qml_bearish"].values
+    qml_head_vals = df["qml_head"].values
+    qml_level_vals = df["qml_level"].values
+    qml_msb_vals = df["qml_msb"].values
+    low_vals = df["low"].values
+    high_vals = df["high"].values
+    n = len(df)
+
+    for i in range(start_idx, n):
+        if qml_bull_vals[i]:
             # Bullish QML is invalid if price drops below the Head
-            head = df["qml_head"].iloc[i]
+            head = qml_head_vals[i]
             invalidated = False
-            for j in range(i + 1, len(df)):
-                if df["low"].iloc[j] < head:
+            for j in range(i + 1, n):
+                if low_vals[j] < head:
                     invalidated = True
                     break
             if not invalidated:
                 active.append({
                     "index": i,
                     "direction": 1,
-                    "level": float(df["qml_level"].iloc[i]),
+                    "level": float(qml_level_vals[i]),
                     "head": float(head),
-                    "msb": float(df["qml_msb"].iloc[i]),
-                    "age": len(df) - 1 - i
+                    "msb": float(qml_msb_vals[i]),
+                    "age": n - 1 - i
                 })
-        
-        elif df["qml_bearish"].iloc[i]:
+
+        elif qml_bear_vals[i]:
             # Bearish QML is invalid if price rises above the Head
-            head = df["qml_head"].iloc[i]
+            head = qml_head_vals[i]
             invalidated = False
-            for j in range(i + 1, len(df)):
-                if df["high"].iloc[j] > head:
+            for j in range(i + 1, n):
+                if high_vals[j] > head:
                     invalidated = True
                     break
             if not invalidated:
                 active.append({
                     "index": i,
                     "direction": -1,
-                    "level": float(df["qml_level"].iloc[i]),
+                    "level": float(qml_level_vals[i]),
                     "head": float(head),
-                    "msb": float(df["qml_msb"].iloc[i]),
-                    "age": len(df) - 1 - i
+                    "msb": float(qml_msb_vals[i]),
+                    "age": n - 1 - i
                 })
 
     # Return the most recent valid pattern

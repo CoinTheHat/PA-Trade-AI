@@ -1743,6 +1743,7 @@ class MarketScanner:
                     logger.error(
                         "Scan failed for %s (%s/%s/%s): %s",
                         pair, hierarchy["htf"], hierarchy["mtf"], hierarchy["ltf"], e,
+                        exc_info=True,
                     )
                     continue
 

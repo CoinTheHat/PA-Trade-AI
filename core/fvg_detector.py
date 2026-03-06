@@ -138,15 +138,21 @@ def check_fvg_mitigation(df: pd.DataFrame) -> pd.DataFrame:
 
     new_fvgs_this_bar = []  # defer registration to avoid self-mitigation
 
+    fvg_vals = df["fvg"].values
+    fvg_top_vals = df["fvg_top"].values
+    fvg_bottom_vals = df["fvg_bottom"].values
+    low_vals = df["low"].values
+    high_vals = df["high"].values
+
     for i in range(len(df)):
         # Add FVGs registered in the PREVIOUS bar (avoid off-by-one self-mitigation)
         active_fvgs.extend(new_fvgs_this_bar)
         new_fvgs_this_bar = []
 
         # Register new FVG (will be checked starting next bar)
-        if df["fvg"].iloc[i] != 0:
+        if fvg_vals[i] != 0:
             new_fvgs_this_bar.append(
-                (i, df["fvg"].iloc[i], df["fvg_top"].iloc[i], df["fvg_bottom"].iloc[i])
+                (i, fvg_vals[i], fvg_top_vals[i], fvg_bottom_vals[i])
             )
 
         # Check mitigation for all active FVGs
@@ -159,10 +165,10 @@ def check_fvg_mitigation(df: pd.DataFrame) -> pd.DataFrame:
                 continue
 
             if direction == 1:  # Bullish FVG - mitigated when price drops into it
-                fill = top - df["low"].iloc[i]
+                fill = top - low_vals[i]
                 pct = min(fill / gap_size, 1.0) if gap_size > 0 else 0.0
             else:  # Bearish FVG - mitigated when price rises into it
-                fill = df["high"].iloc[i] - bottom
+                fill = high_vals[i] - bottom
                 pct = min(fill / gap_size, 1.0) if gap_size > 0 else 0.0
 
             pct = max(pct, 0.0)
@@ -193,26 +199,36 @@ def get_active_fvgs(df: pd.DataFrame, lookback: int = 100) -> list[dict]:
     if "fvg_mitigation_pct" not in df.columns:
         check_fvg_mitigation(df)
 
-    current_price = df["close"].iloc[-1]
+    close_vals = df["close"].values
+    current_price = close_vals[-1]
     start_idx = max(0, len(df) - lookback)
     active = []
 
-    for i in range(start_idx, len(df)):
-        if df["fvg"].iloc[i] != 0 and not df["fvg_mitigated"].iloc[i]:
-            top = df["fvg_top"].iloc[i]
-            bottom = df["fvg_bottom"].iloc[i]
+    fvg_vals = df["fvg"].values
+    fvg_mit_vals = df["fvg_mitigated"].values
+    fvg_top_vals = df["fvg_top"].values
+    fvg_bottom_vals = df["fvg_bottom"].values
+    fvg_gap_pct_vals = df["fvg_gap_pct"].values
+    fvg_mit_pct_vals = df["fvg_mitigation_pct"].values
+    n = len(df)
+
+    for i in range(start_idx, n):
+        if fvg_vals[i] != 0 and not fvg_mit_vals[i]:
+            top = fvg_top_vals[i]
+            bottom = fvg_bottom_vals[i]
             midpoint = (top + bottom) / 2
-            age = len(df) - 1 - i
-            mit_pct = df["fvg_mitigation_pct"].iloc[i]
+            age = n - 1 - i
+            mit_pct = fvg_mit_pct_vals[i]
+            gap_pct = fvg_gap_pct_vals[i]
 
             active.append(
                 {
                     "index": i,
-                    "direction": int(df["fvg"].iloc[i]),
+                    "direction": int(fvg_vals[i]),
                     "top": float(top),
                     "bottom": float(bottom),
                     "midpoint": float(midpoint),
-                    "gap_pct": float(df["fvg_gap_pct"].iloc[i]) if not np.isnan(df["fvg_gap_pct"].iloc[i]) else 0.0,
+                    "gap_pct": float(gap_pct) if not np.isnan(gap_pct) else 0.0,
                     "age": age,
                     "mitigation_pct": float(mit_pct) if not np.isnan(mit_pct) else 0.0,
                 }
