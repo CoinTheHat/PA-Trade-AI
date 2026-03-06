@@ -1139,10 +1139,17 @@ class PAEngine:
         otes = [z for z in zones if z.zone_type == "ote"]
         ltf_df = df_dict.get(ctx["ltf"])
 
+        # OTE = trend-following pullback entry — MUST align with HTF trend
+        htf_trend = ctx.get("htf_trend", 0)
+
         # Collect S&D zones for confluence check
         sd_zones = [z for z in zones if z.zone_type in ("ob", "fvg")]
 
         for ote in otes:
+            # Hard block: OTE against HTF trend is never valid
+            if htf_trend != 0 and ote.direction != htf_trend:
+                continue
+
             if not self._price_in_zone(price, ote, atr, 0.3):
                 continue
 
