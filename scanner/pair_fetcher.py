@@ -22,6 +22,18 @@ DEFAULT_FILTER = {
     "always_include": ["BTC/USDT", "ETH/USDT", "SOL/USDT"],
 }
 
+# Bases that are NOT crypto — forex, stocks, commodities.
+# These get categorised as "stocks" market_type so BTC correlation is skipped.
+NON_CRYPTO_BASES = {
+    # Stocks / equities tokenized
+    "TSLA", "MSTR", "NVDA", "PLTR", "AAPL", "AMZN", "GOOG", "META",
+    "COIN", "GME", "AMC",
+    # Forex
+    "EUR", "GBP", "JPY", "AUD", "CAD", "CHF", "NZD",
+    # Commodities & precious metals
+    "XAU", "XAUT", "PAXG", "XAG",
+}
+
 
 class PairFetcher:
     """Fetches and filters top pairs from exchange by volume."""
@@ -92,16 +104,10 @@ class PairFetcher:
             if clean_symbol in blacklist:
                 continue
 
-            # Skip stablecoins, commodities, and stock tokens
+            # Skip stablecoins (not tradeable assets)
             base = clean_symbol.split("/")[0]
             skip_bases = {
-                # Stablecoins
                 "USDC", "BUSD", "DAI", "TUSD", "FDUSD", "USDD", "USDP",
-                # Commodities & precious metals (not real crypto)
-                "XAU", "XAUT", "PAXG", "XAG",
-                # Stocks / equities tokenized
-                "TSLA", "MSTR", "NVDA", "PLTR", "AAPL", "AMZN", "GOOG", "META",
-                "COIN", "GME", "AMC",
             }
             if base in skip_bases:
                 continue
@@ -114,13 +120,19 @@ class PairFetcher:
             if quote_vol < min_volume:
                 continue
 
-            pairs_with_volume.append((clean_symbol, quote_vol))
+            pairs_with_volume.append((clean_symbol, quote_vol, base))
 
         # Sort by volume descending
         pairs_with_volume.sort(key=lambda x: x[1], reverse=True)
 
-        # Take top N
-        top_pairs = [p[0] for p in pairs_with_volume[:max_pairs]]
+        # Take top N and categorise
+        top_pairs = []
+        stock_pairs = []
+        for symbol, _vol, base in pairs_with_volume[:max_pairs]:
+            if base in NON_CRYPTO_BASES:
+                stock_pairs.append(symbol)
+            else:
+                top_pairs.append(symbol)
 
         # Ensure always_include pairs are present
         for pair in always_include:
@@ -128,31 +140,42 @@ class PairFetcher:
                 top_pairs.append(pair)
 
         # Validate tickers — remove pairs whose ticker/swap symbol doesn't work
-        validated = []
-        for pair in top_pairs:
+        all_to_validate = top_pairs + stock_pairs
+        validated_crypto = []
+        validated_stocks = []
+        removed = 0
+        for pair in all_to_validate:
             try:
                 t = await self.exchange.exchange.fetch_ticker(pair)
                 if t and t.get("last"):
-                    validated.append(pair)
+                    base = pair.split("/")[0]
+                    if base in NON_CRYPTO_BASES:
+                        validated_stocks.append(pair)
+                    else:
+                        validated_crypto.append(pair)
+                else:
+                    removed += 1
             except Exception:
                 logger.warning("Ticker validation failed, removing: %s", pair)
-        removed = len(top_pairs) - len(validated)
-        top_pairs = validated
+                removed += 1
+        top_pairs = validated_crypto
+        stock_pairs = validated_stocks
 
         self._last_fetch = datetime.utcnow()
 
         logger.info(
-            "Fetched %d pairs (from %d tickers, min_vol=%s, max=%d, %d removed by ticker check)",
+            "Fetched %d crypto + %d stocks pairs (from %d tickers, min_vol=%s, max=%d, %d removed)",
             len(top_pairs),
+            len(stock_pairs),
             len(tickers),
             f"${min_volume:,.0f}",
             max_pairs,
             removed,
         )
 
-        return top_pairs
+        return top_pairs, stock_pairs
 
-    def update_pairs_config(self, pairs: list[str]) -> None:
+    def update_pairs_config(self, pairs: list[str], stock_pairs: list[str] | None = None) -> None:
         """Write fetched pairs to pairs.json."""
         try:
             pairs_config = load_json_config(self.pairs_path)
@@ -163,6 +186,7 @@ class PairFetcher:
         forex_pairs = pairs_config.get("forex", [])
 
         pairs_config["crypto"] = pairs
+        pairs_config["stocks"] = stock_pairs or []
         pairs_config["forex"] = forex_pairs
 
         try:
@@ -170,18 +194,19 @@ class PairFetcher:
             with open(self.pairs_path, "w", encoding="utf-8") as f:
                 json.dump(pairs_config, f, indent=2)
 
-            logger.info("Pairs config updated: %d crypto pairs", len(pairs))
+            logger.info("Pairs config updated: %d crypto + %d stocks", len(pairs), len(stock_pairs or []))
         except IOError as e:
             logger.error("Failed to save pairs config: %s", e)
 
     async def fetch_and_update(self) -> list[str]:
-        """Fetch top pairs and update config. Returns the pair list."""
-        pairs = await self.fetch_top_pairs()
+        """Fetch top pairs and update config. Returns the crypto pair list."""
+        result = await self.fetch_top_pairs()
+        crypto_pairs, stock_pairs = result if isinstance(result, tuple) else (result, [])
 
-        if pairs:
-            self.update_pairs_config(pairs)
+        if crypto_pairs or stock_pairs:
+            self.update_pairs_config(crypto_pairs, stock_pairs)
 
-        return pairs
+        return crypto_pairs
 
     async def auto_fetch_loop(self, interval_hours: float = 6.0) -> None:
         """Periodic loop: fetch and update pairs every N hours.

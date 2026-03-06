@@ -475,6 +475,8 @@ class MarketScanner:
         if self.exchange:
             for p in self.pairs_config.get("crypto", []):
                 pairs.append((p, "crypto"))
+            for p in self.pairs_config.get("stocks", []):
+                pairs.append((p, "stocks"))
 
         if self.forex_exchange:
             for p in self.pairs_config.get("forex", []):
@@ -2463,16 +2465,18 @@ class MarketScanner:
 
         while self._running:
             pairs = self._get_pairs()
-            crypto_pairs = [(p, t) for p, t in pairs if t == "crypto"]
+            # stocks use same Bitget exchange + hierarchies as crypto
+            crypto_pairs = [(p, t) for p, t in pairs if t in ("crypto", "stocks")]
             forex_pairs = [(p, t) for p, t in pairs if t == "forex"]
 
             if self._scan_count == 0:
-                crypto_count = len(crypto_pairs)
+                crypto_count = sum(1 for _, t in crypto_pairs if t == "crypto")
+                stocks_count = sum(1 for _, t in crypto_pairs if t == "stocks")
                 forex_count = len(forex_pairs)
                 logger.info(
-                    "Analysis loop started | %d pairs (%d crypto, %d forex) | "
+                    "Analysis loop started | %d pairs (%d crypto, %d stocks, %d forex) | "
                     "Crypto: %d hierarchies | Forex: %s | Analysis interval=%ds",
-                    len(pairs), crypto_count, forex_count,
+                    len(pairs), crypto_count, stocks_count, forex_count,
                     len(SCAN_HIERARCHIES),
                     "1h/15m/5m" if forex_count > 0 else "disabled",
                     analysis_interval,
@@ -2506,7 +2510,7 @@ class MarketScanner:
             # Log what's being scanned
             labels = []
             if crypto_active:
-                labels.append(f"crypto({len(crypto_pairs)}p)")
+                labels.append(f"crypto+stocks({len(crypto_pairs)}p)")
             if forex_active:
                 labels.append(f"forex({len(forex_pairs)}p)")
             logger.info("Scan cycle #%d — %s", self._scan_count, " + ".join(labels))
