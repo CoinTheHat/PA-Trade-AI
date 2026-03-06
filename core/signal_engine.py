@@ -129,20 +129,32 @@ def run_core_analysis(
     df: pd.DataFrame, swing_length: int = 5
 ) -> pd.DataFrame:
     """Run all core analysis modules on a single DataFrame."""
+    import logging as _logging
+    _log = _logging.getLogger(__name__)
+
     market_structure.detect_swing_points(df, swing_length)
     market_structure.detect_bos(df, swing_length)
     market_structure.detect_choch(df, swing_length)
     market_structure.determine_trend(df, swing_length)
-    fvg_detector.detect_fvg(df)
-    fvg_detector.check_fvg_mitigation(df)
-    order_block.detect_order_blocks(df, swing_length)
-    order_block.check_ob_mitigation(df)
-    order_block.detect_breaker_blocks(df, swing_length)
-    ftr_detector.detect_ftr(df)
-    ftr_detector.check_ftr_mitigation(df)
-    liquidity.detect_liquidity_pools(df, swing_length)
-    liquidity.detect_liquidity_sweep(df)
-    liquidity.detect_equal_highs_lows(df, swing_length)
+
+    # SMC detectors may fail on low-liquidity pairs — guard each one
+    for name, fn in [
+        ("fvg", lambda: fvg_detector.detect_fvg(df)),
+        ("fvg_mitigation", lambda: fvg_detector.check_fvg_mitigation(df)),
+        ("ob", lambda: order_block.detect_order_blocks(df, swing_length)),
+        ("ob_mitigation", lambda: order_block.check_ob_mitigation(df)),
+        ("breaker", lambda: order_block.detect_breaker_blocks(df, swing_length)),
+        ("ftr", lambda: ftr_detector.detect_ftr(df)),
+        ("ftr_mitigation", lambda: ftr_detector.check_ftr_mitigation(df)),
+        ("liquidity_pools", lambda: liquidity.detect_liquidity_pools(df, swing_length)),
+        ("liquidity_sweep", lambda: liquidity.detect_liquidity_sweep(df)),
+        ("equal_hl", lambda: liquidity.detect_equal_highs_lows(df, swing_length)),
+    ]:
+        try:
+            fn()
+        except Exception as _e:
+            _log.debug("SMC detector '%s' failed: %s", name, _e)
+
     session_tracker.detect_kill_zones(df)
     session_tracker.get_session_levels(df)
     session_tracker.get_daily_bias(df)
