@@ -63,45 +63,29 @@ class DashboardServer:
 
         # Attach real-time current market price for active trades
         if signals:
-            has_ex = self.signal_tracker.exchange is not None
-            has_ccxt = has_ex and hasattr(self.signal_tracker.exchange, "exchange") and self.signal_tracker.exchange.exchange is not None
-            logger.info("Dashboard price fetch: exchange=%s, ccxt=%s", has_ex, has_ccxt)
-
             crypto_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven") and "/" in s["pair"]})
-            forex_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven") and "/" not in s["pair"]})
 
             current_prices = {}
 
             if crypto_pairs and self.signal_tracker.exchange:
+                # Try batch first, fall back to individual on failure
                 try:
                     tickers = await self.signal_tracker.exchange.exchange.fetch_tickers(crypto_pairs)
                     current_prices.update({p: t.get("last") for p, t in tickers.items()})
-                    logger.info("Dashboard fetched %d/%d crypto prices", len(current_prices), len(crypto_pairs))
-                except Exception as e:
-                    logger.warning("Failed to fetch crypto tickers for dashboard: %s", e)
-
-            if forex_pairs and self.signal_tracker.forex_exchange:
-                try:
-                    tickers = await self.signal_tracker.forex_exchange.exchange.fetch_tickers(forex_pairs)
-                    current_prices.update({p: t.get("last") for p, t in tickers.items()})
-                except Exception as e:
-                    logger.warning("Failed to fetch forex tickers for dashboard: %s", e)
+                except Exception:
+                    # Batch failed (e.g. one invalid symbol kills all) — fetch individually
+                    for pair in crypto_pairs:
+                        try:
+                            ticker = await self.signal_tracker.exchange.exchange.fetch_ticker(pair)
+                            last = ticker.get("last")
+                            if last:
+                                current_prices[pair] = last
+                        except Exception:
+                            pass
 
             for s in signals:
                 if s["status"] in ("active", "tp1_hit", "breakeven"):
-                    price = current_prices.get(s["pair"])
-                    if price is None:
-                        # Fallback 1: Try to fetch ticker individually
-                        try:
-                            ex = self.signal_tracker.forex_exchange if "/" not in s["pair"] else self.signal_tracker.exchange
-                            if ex:
-                                ticker = await ex.exchange.fetch_ticker(s["pair"])
-                                price = ticker.get("last")
-                        except Exception as e:
-                            logger.warning("Fallback fetch_ticker failed for %s: %s", s["pair"], e)
-                    
-                    # Fallback 2: Exit price (if trailing), Setup 3: Entry price (approximate active marker)
-                    s["current_price"] = price or s.get("exit_price") or s.get("entry_price")
+                    s["current_price"] = current_prices.get(s["pair"]) or s.get("exit_price") or s.get("entry_price")
                 else:
                     s["current_price"] = s.get("exit_price")
 
