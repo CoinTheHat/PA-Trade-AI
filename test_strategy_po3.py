@@ -45,6 +45,7 @@ strategy.get_config = lambda: {
     "min_rr": 1.5, "min_rr_tp1": 1.0,
     "box_min_pct": 0.1, "box_max_pct": 10.0,
     "sweep_min_wick_pct": 10.0,
+    "deviation_recovery_bars": 5,
     "manip_lookback": 20, "fvg_lookback": 20
 }
 

@@ -31,7 +31,10 @@ strategy = TrendPullback()
 config = {"timeframes": {"htf": "4h", "mtf": "1h", "ltf": "15m"}}
 strategy.get_config = lambda: {
     "min_rr": 1.5,
-    "proximity_pct": 10.0,
+    "proximity_atr_mult": 0.6,
+    "max_sl_atr": 1.5,
+    "min_rejection_pct": 0.8,
+    "exhaustion_atr_mult": 6.0,
     "ob_lookback": 50,
     "fvg_lookback": 50,
 }
