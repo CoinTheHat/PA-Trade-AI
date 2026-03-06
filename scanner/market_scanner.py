@@ -2502,9 +2502,16 @@ class MarketScanner:
         # 1. Load configs
         self._load_configs()
 
-        # 2. Load strategy
-        strategy_name = self.config.get("active_strategy", "liquidity_sweep_bos_fvg")
-        self.strategy = load_strategy(strategy_name)
+        # 2. Load strategy (only needed for legacy/hybrid mode, PA Engine doesn't use it)
+        strategy_name = self.config.get("active_strategy", "")
+        if strategy_name:
+            try:
+                self.strategy = load_strategy(strategy_name)
+            except ImportError as e:
+                logger.warning("Strategy load failed, continuing without: %s", e)
+                self.strategy = None
+        else:
+            self.strategy = None
 
         # 3. Init database (optional — falls back to JSON if no DATABASE_URL)
         try:
