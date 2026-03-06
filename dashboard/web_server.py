@@ -63,6 +63,10 @@ class DashboardServer:
 
         # Attach real-time current market price for active trades
         if signals:
+            has_ex = self.signal_tracker.exchange is not None
+            has_ccxt = has_ex and hasattr(self.signal_tracker.exchange, "exchange") and self.signal_tracker.exchange.exchange is not None
+            logger.info("Dashboard price fetch: exchange=%s, ccxt=%s", has_ex, has_ccxt)
+
             crypto_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven") and "/" in s["pair"]})
             forex_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven") and "/" not in s["pair"]})
 
@@ -72,15 +76,16 @@ class DashboardServer:
                 try:
                     tickers = await self.signal_tracker.exchange.exchange.fetch_tickers(crypto_pairs)
                     current_prices.update({p: t.get("last") for p, t in tickers.items()})
+                    logger.info("Dashboard fetched %d/%d crypto prices", len(current_prices), len(crypto_pairs))
                 except Exception as e:
-                    logger.debug(f"Failed to fetch crypto tickers for dashboard: {e}")
+                    logger.warning("Failed to fetch crypto tickers for dashboard: %s", e)
 
             if forex_pairs and self.signal_tracker.forex_exchange:
                 try:
                     tickers = await self.signal_tracker.forex_exchange.exchange.fetch_tickers(forex_pairs)
                     current_prices.update({p: t.get("last") for p, t in tickers.items()})
                 except Exception as e:
-                    logger.debug(f"Failed to fetch forex tickers for dashboard: {e}")
+                    logger.warning("Failed to fetch forex tickers for dashboard: %s", e)
 
             for s in signals:
                 if s["status"] in ("active", "tp1_hit", "breakeven"):
@@ -92,8 +97,8 @@ class DashboardServer:
                             if ex:
                                 ticker = await ex.exchange.fetch_ticker(s["pair"])
                                 price = ticker.get("last")
-                        except Exception:
-                            pass
+                        except Exception as e:
+                            logger.warning("Fallback fetch_ticker failed for %s: %s", s["pair"], e)
                     
                     # Fallback 2: Exit price (if trailing), Setup 3: Entry price (approximate active marker)
                     s["current_price"] = price or s.get("exit_price") or s.get("entry_price")
@@ -117,7 +122,10 @@ class DashboardServer:
         pairs_count = 0
         if self.scanner:
             scan_count = getattr(self.scanner, "_scan_count", 0)
-            pairs_count = len(self.scanner.config.get("pairs", {}).get("crypto", []))
+            if hasattr(self.scanner, "pairs_config"):
+                pairs_count = len(self.scanner.pairs_config.get("crypto", []))
+            else:
+                pairs_count = len(self.scanner.config.get("pairs", {}).get("crypto", []))
 
         return web.json_response({
             "running": True,
