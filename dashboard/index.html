@@ -372,14 +372,7 @@
             return '<span class="badge badge-short">SHORT</span>';
         }
 
-        function pnlCell(pnl, entry, sl, currentPrice, direction, status) {
-            // For active signals, calculate live PnL from current price
-            if ((pnl === null || pnl === undefined) && currentPrice && entry) {
-                if (status === 'active' || status === 'tp1_hit' || status === 'breakeven') {
-                    const dir = direction === 'long' ? 1 : -1;
-                    pnl = ((currentPrice - entry) / entry * 100) * dir;
-                }
-            }
+        function pnlCell(pnl, entry, sl) {
             if (pnl === null || pnl === undefined) return '-';
             const sign = pnl >= 0 ? '+' : '-';
             const cls = pnl >= 0 ? 'pnl-pos' : 'pnl-neg';
@@ -421,7 +414,7 @@
             <td style="color:var(--text2);font-size:12px">${s.timeframe || '-'}</td>
             <td>${dirBadge(s.direction)}</td>
             <td>${fmtPrice(s.entry_price)}</td>
-            <td>${fmtPrice(s.current_price)}${s.price_stale ? ' <span style="color:var(--red);font-size:10px" title="Fiyat stale">!</span>' : ''}</td>
+            <td>${fmtPrice(s.current_price)}</td>
             <td>${fmtPrice(s.stop_loss)}</td>
             <td>${fmtPrice(tps[0])}</td>
             <td>${fmtPrice(tps[1])}</td>
@@ -429,7 +422,7 @@
             <td>${s.confidence || '-'}</td>
             <td style="color:var(--text2);font-size:11px">${(s.strategy_name || '').replace('AI (', '').replace(')', '')}</td>
             <td>${statusBadge(s.status)}</td>
-            <td>${pnlCell(s.pnl_pct, s.entry_price, s.stop_loss, s.current_price, s.direction, s.status)}</td>
+            <td>${pnlCell(s.pnl_pct, s.entry_price, s.stop_loss)}</td>
             <td style="color:var(--text2)">${fmtTime(s.signal_time)}</td>
         </tr>`;
             });
@@ -454,21 +447,16 @@
             } catch (e) { }
         }
 
-        let _failCount = 0;
         async function loadStatus() {
             try {
                 const res = await fetch('/api/status');
                 const d = await res.json();
                 const badge = document.getElementById('status-badge');
-                const dbTag = d.db_connected ? 'DB ✓' : 'DB ✗';
-                const priceTag = d.price_age_s >= 0 ? `Fiyat: ${d.price_age_s}s` : 'Fiyat: -';
-                badge.textContent = `Bot: ${d.uptime} | ${d.scan_count} tarama | ${d.pairs} pair | ${dbTag} | ${priceTag}`;
-                badge.className = 'status-badge ' + (d.db_connected ? 'status-online' : 'status-offline');
-                _failCount = 0;
+                badge.textContent = `Bot: ${d.uptime} | ${d.scan_count} tarama | ${d.pairs} pair`;
+                badge.className = 'status-badge status-online';
             } catch (e) {
-                _failCount++;
                 const badge = document.getElementById('status-badge');
-                badge.textContent = _failCount >= 3 ? 'Baglanti yok (yeniden denenecek)' : 'Baglanti yok';
+                badge.textContent = 'Baglanti yok';
                 badge.className = 'status-badge status-offline';
             }
         }

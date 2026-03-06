@@ -26,19 +26,8 @@ class DashboardServer:
         self.signal_tracker = signal_tracker
         self.scanner = scanner
         self.port = port
-        self.app = web.Application(middlewares=[self._cors_middleware])
+        self.app = web.Application()
         self._setup_routes()
-
-    @web.middleware
-    async def _cors_middleware(self, request: web.Request, handler):
-        if request.method == "OPTIONS":
-            response = web.Response(status=204)
-        else:
-            response = await handler(request)
-        response.headers["Access-Control-Allow-Origin"] = "*"
-        response.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
-        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
-        return response
 
     def _setup_routes(self):
         self.app.router.add_get("/", self._index)
@@ -66,14 +55,8 @@ class DashboardServer:
     async def _api_signals(self, request: web.Request) -> web.Response:
         """GET /api/signals?status=active&limit=50&offset=0"""
         status = request.query.get("status")
-        try:
-            limit = int(request.query.get("limit", 50))
-        except (ValueError, TypeError):
-            limit = 50
-        try:
-            offset = int(request.query.get("offset", 0))
-        except (ValueError, TypeError):
-            offset = 0
+        limit = int(request.query.get("limit", 50))
+        offset = int(request.query.get("offset", 0))
 
         signals = await self.signal_tracker.get_signals(status=status, limit=limit, offset=offset)
         total = await self.signal_tracker.get_signal_count(status=status)
@@ -81,6 +64,7 @@ class DashboardServer:
         # Attach real-time current market price for active trades
         if signals:
             crypto_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven") and "/" in s["pair"]})
+            forex_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven") and "/" not in s["pair"]})
 
             current_prices = {}
 
@@ -89,21 +73,29 @@ class DashboardServer:
                     tickers = await self.signal_tracker.exchange.exchange.fetch_tickers(crypto_pairs)
                     current_prices.update({p: t.get("last") for p, t in tickers.items()})
                 except Exception as e:
-                    logger.warning("Failed to fetch tickers for dashboard: %s", e)
+                    logger.debug(f"Failed to fetch crypto tickers for dashboard: {e}")
+
+            if forex_pairs and self.signal_tracker.forex_exchange:
+                try:
+                    tickers = await self.signal_tracker.forex_exchange.exchange.fetch_tickers(forex_pairs)
+                    current_prices.update({p: t.get("last") for p, t in tickers.items()})
+                except Exception as e:
+                    logger.debug(f"Failed to fetch forex tickers for dashboard: {e}")
 
             for s in signals:
                 if s["status"] in ("active", "tp1_hit", "breakeven"):
                     price = current_prices.get(s["pair"])
                     if price is None:
-                        # Fallback: individual fetch
+                        # Fallback 1: Try to fetch ticker individually
                         try:
-                            ex = self.signal_tracker.exchange
+                            ex = self.signal_tracker.forex_exchange if "/" not in s["pair"] else self.signal_tracker.exchange
                             if ex:
                                 ticker = await ex.exchange.fetch_ticker(s["pair"])
                                 price = ticker.get("last")
                         except Exception:
                             pass
-
+                    
+                    # Fallback 2: Exit price (if trailing), Setup 3: Entry price (approximate active marker)
                     s["current_price"] = price or s.get("exit_price") or s.get("entry_price")
                 else:
                     s["current_price"] = s.get("exit_price")
@@ -125,18 +117,12 @@ class DashboardServer:
         pairs_count = 0
         if self.scanner:
             scan_count = getattr(self.scanner, "_scan_count", 0)
-            if hasattr(self.scanner, "pairs_config"):
-                pairs_count = len(self.scanner.pairs_config.get("crypto", []))
-            elif hasattr(self.scanner, "config"):
-                pairs_count = len(self.scanner.config.get("pairs", {}).get("crypto", []))
-
-        db_ok = self.db.is_connected if self.db else False
+            pairs_count = len(self.scanner.config.get("pairs", {}).get("crypto", []))
 
         return web.json_response({
             "running": True,
             "uptime": f"{hours}h {minutes}m {seconds}s",
             "scan_count": scan_count,
             "pairs": pairs_count,
-            "db_connected": db_ok,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         })
