@@ -108,18 +108,27 @@ class PAEngineResult:
 # ── Concept base scores ─────────────────────────────────────────────
 
 CONCEPT_SCORES = {
-    "dragon_fruit":       80,
-    "liq_sweep_reversal": 78,
-    "ob_retest":          75,
-    "qml_pattern":        75,
-    "ote_retest":         74,
-    "tt3":                73,
-    "breaker_retest":     73,
-    "failure_swing":      72,
-    "ftr_retest":         72,
-    "range_bounce":       71,
-    "po3_amd":            70,
+    "dragon_fruit":       82,   # T1: OB+FVG overlap = ICT "Unicorn", gold standard
+    "liq_sweep_reversal": 79,   # T1: Sweep + MSB + reversal
+    "ob_retest":          75,   # T2: Institutional footprint, core ICT
+    "qml_pattern":        74,   # T2: Strong reversal pattern
+    "ote_retest":         73,   # T2: Fibo zone + S&D confluence
+    "breaker_retest":     72,   # T3: Failed OB flip, reversal = riskier
+    "tt3":                71,   # T3: Alfa Crypto specific
+    "ftr_retest":         71,   # T3: Depends on QML quality
+    "failure_swing":      68,   # T4: Conditional HL/LH failure
+    "range_bounce":       67,   # T4: Range-only
+    "po3_amd":            66,   # T4: Timing-dependent
 }
+
+# Concepts that already include certain features — skip double-counting bonuses
+_SKIP_BONUS = {
+    "dragon_fruit": {"zone_confluence"},       # OB+FVG overlap IS the concept
+    "liq_sweep_reversal": {"recent_sweep"},    # Sweep IS the concept
+    "ote_retest": {"ote_entry"},               # OTE entry IS the concept
+}
+
+_MAX_BONUS = 20  # Maximum total bonus on top of base score
 
 
 # ═════════════════════════════════════════════════════════════════════
@@ -1319,6 +1328,7 @@ class PAEngine:
         matches = []
         tt3_zones = [z for z in zones if z.zone_type == "tt3"]
         ltf_df = df_dict.get(ctx["ltf"])
+        mtf_df = df_dict.get(ctx["mtf"])
 
         for tz in tt3_zones:
             if not self._price_in_zone(price, tz, atr, 0.5):
@@ -1348,7 +1358,7 @@ class PAEngine:
                 continue
 
             # TP from DOL targets
-            tps = self._find_dol_targets(direction, entry, df_dict, ctx["ltf"], ctx["mtf"], atr)
+            tps = BaseStrategy.find_dol_targets(dir_int, entry, risk, ltf_df, mtf_df, atr)
             if not tps:
                 continue
 
@@ -1383,6 +1393,7 @@ class PAEngine:
         matches = []
         fs_zones = [z for z in zones if z.zone_type == "failure_swing"]
         ltf_df = df_dict.get(ctx["ltf"])
+        mtf_df = df_dict.get(ctx["mtf"])
 
         for fz in fs_zones:
             src = fz.source_data
@@ -1396,7 +1407,7 @@ class PAEngine:
             mb_bottom = src.get("mb_bottom", 0)
 
             in_ob = ob_bottom - atr * 0.3 <= price <= ob_top + atr * 0.3
-            in_mb = mb_top > 0 and mb_bottom - atr * 0.3 <= price <= mb_top + atr * 0.3
+            in_mb = mb_top > 0 and mb_bottom > 0 and mb_bottom - atr * 0.3 <= price <= mb_top + atr * 0.3
 
             if not in_ob and not in_mb:
                 continue
@@ -1430,7 +1441,7 @@ class PAEngine:
                 continue
 
             # TP: DOL targets
-            tps = self._find_dol_targets(direction, entry, df_dict, ctx["ltf"], ctx["mtf"], atr)
+            tps = BaseStrategy.find_dol_targets(dir_int, entry, risk, ltf_df, mtf_df, atr)
             if not tps:
                 if direction == "long":
                     tps = [entry + risk * 2.5, entry + risk * 4.0]
@@ -1543,10 +1554,18 @@ class PAEngine:
         market_type: str,
         df_dict: dict | None = None,
     ) -> None:
-        """Score a concept match with confluence bonuses and penalties."""
+        """Score a concept match with confluence bonuses and penalties.
+
+        Scoring v2:
+        - Base scores spread 66-82 (was 70-80) for better differentiation
+        - Total bonus capped at _MAX_BONUS (+20)
+        - Double-counting prevention via _SKIP_BONUS
+        - Dynamic zone_touch threshold (base + 5, not fixed 78)
+        """
         score = match.base_score
         dir_int = 1 if match.direction == "long" else -1
         breakdown: dict = {"base": match.base_score}
+        skip = _SKIP_BONUS.get(match.concept_name, set())
 
         # ── Trend alignment — HARD FILTERS + bonuses ──
         htf_trend = ctx.get("htf_trend", 0)
@@ -1564,8 +1583,8 @@ class PAEngine:
                 return
 
         if htf_trend == dir_int:
-            score += 5
-            breakdown["htf_trend"] = 5
+            score += 4
+            breakdown["htf_trend"] = 4
 
         if mtf_trend == dir_int:
             score += 3
@@ -1597,22 +1616,22 @@ class PAEngine:
             if self._zones_overlap(match.primary_zone, z):
                 conf_count += 1
                 match.confluence_zones.append(z)
-        if conf_count > 0:
-            bonus = min(conf_count * 4, 10)
+        if conf_count > 0 and "zone_confluence" not in skip:
+            bonus = min(conf_count * 3, 6)
             score += bonus
             breakdown["zone_confluence"] = bonus
 
         # ── Recent liquidity sweep bonus ──
         ltf_key = ctx.get("ltf", "")
         ltf_df = df_dict.get(ltf_key) if df_dict else None
-        if ltf_df is not None:
+        if ltf_df is not None and "recent_sweep" not in skip:
             sweep = self._recent_sweep(ltf_df, lookback=10)
             if sweep is not None:
                 # Sweep in trade direction's favor (swept opposite side)
                 if (dir_int == 1 and sweep["direction"] == -1) or \
                    (dir_int == -1 and sweep["direction"] == 1):
-                    score += 5
-                    breakdown["recent_sweep"] = 5
+                    score += 4
+                    breakdown["recent_sweep"] = 4
 
         # ── Displacement bonus ──
         if ltf_df is not None:
@@ -1624,43 +1643,47 @@ class PAEngine:
         # ── Premium / Discount (swing range based, not RSI) ──
         pd_val = ctx.get("premium_discount", 0)
         if match.direction == "long" and pd_val == 1:
-            score += 3
-            breakdown["premium_discount"] = 3
+            score += 2
+            breakdown["premium_discount"] = 2
         elif match.direction == "short" and pd_val == -1:
-            score += 3
-            breakdown["premium_discount"] = 3
+            score += 2
+            breakdown["premium_discount"] = 2
 
         # ── Zone quality score bonus ──
         zs = match.primary_zone.zone_score
         if zs >= 7:
-            score += 4
-            breakdown["zone_quality"] = 4
+            score += 3
+            breakdown["zone_quality"] = 3
         elif zs >= 5:
             score += 2
             breakdown["zone_quality"] = 2
 
         # ── HTF zone weight bonus ──
         tf_bonus = self._TF_WEIGHT.get(match.primary_zone.timeframe, 0)
-        if tf_bonus >= 3:
-            score += 3
-            breakdown["htf_zone"] = 3
-        elif tf_bonus >= 2:
+        if tf_bonus >= 2:
             score += 2
             breakdown["htf_zone"] = 2
 
         # ── OTE entry refinement (Fibonacci 62-79% of zone) ──
-        z = match.primary_zone
-        zone_range = z.top - z.bottom
-        if zone_range > 0 and match.entry_price > 0:
-            if z.direction == 1:  # demand zone — OTE is 62-79% fib retracement (lower portion)
-                ote_bot = z.bottom + zone_range * 0.214  # 100% - 78.6% = 21.4% from bottom
-                ote_top = z.bottom + zone_range * 0.382  # 100% - 61.8% = 38.2% from bottom
-            else:  # supply zone — OTE is 62-79% fib retracement (upper portion)
-                ote_bot = z.top - zone_range * 0.382     # 61.8% from top
-                ote_top = z.top - zone_range * 0.214     # 78.6% from top
-            if ote_bot <= match.entry_price <= ote_top:
-                score += 2
-                breakdown["ote_entry"] = 2
+        if "ote_entry" not in skip:
+            z = match.primary_zone
+            zone_range = z.top - z.bottom
+            if zone_range > 0 and match.entry_price > 0:
+                if z.direction == 1:  # demand zone
+                    ote_bot = z.bottom + zone_range * 0.214
+                    ote_top = z.bottom + zone_range * 0.382
+                else:  # supply zone
+                    ote_bot = z.top - zone_range * 0.382
+                    ote_top = z.top - zone_range * 0.214
+                if ote_bot <= match.entry_price <= ote_top:
+                    score += 2
+                    breakdown["ote_entry"] = 2
+
+        # ── Apply bonus cap ──
+        total_bonus = score - match.base_score
+        if total_bonus > _MAX_BONUS:
+            score = match.base_score + _MAX_BONUS
+            breakdown["bonus_capped"] = _MAX_BONUS
 
         # ── Confirmation type gating + bonus/penalty ──
         if match.confirmation_type in ("engulfing", "pinbar", "ltf_bos"):
@@ -1669,8 +1692,9 @@ class PAEngine:
             score -= 2
             breakdown["weak_confirm"] = -2
         elif match.confirmation_type == "zone_touch":
-            # zone_touch without reversal candle — only allow if strong score
-            if score < 78:
+            # Dynamic threshold: base_score + 5 (not fixed 78)
+            zt_threshold = match.base_score + 5
+            if score < zt_threshold:
                 match.total_score = 0
                 match.metadata["score_breakdown"] = {"rejected": "zone_touch_weak"}
                 return

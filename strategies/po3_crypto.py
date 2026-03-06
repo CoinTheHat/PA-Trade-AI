@@ -91,7 +91,7 @@ class Po3Crypto(BaseStrategy):
                 high = float(np.max(window_highs))
                 low = float(np.min(window_lows))
                 range_width = high - low
-                range_pct = (range_width / current_price) * 100
+                range_pct = (range_width / max(current_price, 1e-12)) * 100
 
                 if range_pct < cfg["box_min_pct"] or range_pct > cfg["box_max_pct"]:
                     continue

@@ -193,8 +193,10 @@ def _find_tt3_patterns(
                     "tap2_extreme": tap2_extreme,
                     "level": level,
                 })
-                break  # found valid tap3, don't look further
-            break  # found valid tap2, don't look further
+                break  # found valid tap3 for this tap2
+            else:
+                continue  # no valid tap3 found, try next tap2
+            break  # tap3 found → stop searching tap2 for this tap1
 
     # Deduplicate by proximity
     return _deduplicate_tt3(patterns, tolerance)

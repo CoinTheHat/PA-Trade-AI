@@ -84,7 +84,7 @@ class Po3Forex(BaseStrategy):
         # Kill zone check — London/NY required for manipulation
         kz_name = str(ltf_df["kill_zone"].iloc[-1]) if "kill_zone" in ltf_df.columns else ""
         in_kz = bool(ltf_df["in_kill_zone"].iloc[-1]) if "in_kill_zone" in ltf_df.columns else False
-        if not in_kz or kz_name not in ("london", "new_york", "london_close"):
+        if not in_kz or kz_name.lower() not in ("london", "new_york", "london_close"):
             return self._no_setup("PO3 icin London/NY kill zone bekleniyor")
 
         # Manipulation: sweep of Asian range boundary, close back inside

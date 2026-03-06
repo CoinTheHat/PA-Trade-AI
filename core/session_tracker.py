@@ -125,9 +125,9 @@ def get_opening_prices(
     prev = resampled.shift(1)
 
     # Map back to original timeframe
-    prev_open = prev["open"].reindex(df.index, method="ffill")
-    prev_high = prev["high"].reindex(df.index, method="ffill")
-    prev_low = prev["low"].reindex(df.index, method="ffill")
+    prev_open = prev["open"].reindex(df.index).ffill()
+    prev_high = prev["high"].reindex(df.index).ffill()
+    prev_low = prev["low"].reindex(df.index).ffill()
 
     df[f"prev_{interval}_open"] = prev_open
     df[f"prev_{interval}_high"] = prev_high

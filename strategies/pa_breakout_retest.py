@@ -142,6 +142,8 @@ class PaBreakoutRetest(BaseStrategy):
             closest_sl = min(recent_sls, key=lambda p: abs(p[1] - ph_price))
             sl_bar, sl_price = closest_sl
             dist_bear = abs(ph_price - sl_price)
+            if not (0 <= ph_bar < len(ltf_df)):
+                return self._no_setup("ph_bar out of bounds")
             ph_bar_low = float(ltf_df["low"].iloc[ph_bar])
 
             if dist_bear < tolerance and ph_bar_low < sl_price:
@@ -170,6 +172,8 @@ class PaBreakoutRetest(BaseStrategy):
             closest_sh = min(recent_shs, key=lambda p: abs(p[1] - pl_price))
             sh_bar, sh_price = closest_sh
             dist_bull = abs(pl_price - sh_price)
+            if not (0 <= pl_bar < len(ltf_df)):
+                return self._no_setup("pl_bar out of bounds")
             pl_bar_high = float(ltf_df["high"].iloc[pl_bar])
 
             if dist_bull < tolerance and pl_bar_high > sh_price:

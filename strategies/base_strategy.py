@@ -246,13 +246,13 @@ class BaseStrategy(ABC):
         for df in (ltf_df, mtf_df):
             if df is None:
                 continue
-            if direction == 1 and "equal_highs" in df.columns:
+            if direction == 1 and "equal_highs" in df.columns and "eq_level" in df.columns:
                 mask = df["equal_highs"] & df["eq_level"].notna()
                 for lvl in df.loc[mask, "eq_level"].unique():
                     lvl_f = float(lvl)
                     if lvl_f > entry_price:
                         raw_targets.append((lvl_f, 10))
-            elif direction == -1 and "equal_lows" in df.columns:
+            elif direction == -1 and "equal_lows" in df.columns and "eq_level" in df.columns:
                 mask = df["equal_lows"] & df["eq_level"].notna()
                 for lvl in df.loc[mask, "eq_level"].unique():
                     lvl_f = float(lvl)
@@ -261,7 +261,7 @@ class BaseStrategy(ABC):
 
         # ── 2. Unswept Liquidity Pools (score=8) ──
         for df in (ltf_df, mtf_df):
-            if df is None or "liquidity_pool" not in df.columns:
+            if df is None or "liquidity_pool" not in df.columns or "liquidity_swept" not in df.columns:
                 continue
             if direction == 1:
                 # Buyside liquidity above (pool=1, not swept)
@@ -291,8 +291,8 @@ class BaseStrategy(ABC):
                         if (direction == 1 and mid > entry_price) or \
                            (direction == -1 and mid < entry_price):
                             raw_targets.append((float(mid), 6))
-            except Exception:
-                pass
+            except Exception as e:
+                _log.debug("OB target detection failed: %s", e)
             try:
                 fvgs = fvg_detector.get_active_fvgs(df, lookback=40)
                 for fvg in fvgs:
@@ -301,8 +301,8 @@ class BaseStrategy(ABC):
                         if (direction == 1 and mid > entry_price) or \
                            (direction == -1 and mid < entry_price):
                             raw_targets.append((float(mid), 6))
-            except Exception:
-                pass
+            except Exception as e:
+                _log.debug("FVG target detection failed: %s", e)
 
         # ── 4. S/R Channels (score=5) ──
         for df in (mtf_df, ltf_df):
@@ -315,8 +315,8 @@ class BaseStrategy(ABC):
                     if (direction == 1 and center > entry_price) or \
                        (direction == -1 and center < entry_price):
                         raw_targets.append((float(center), 5))
-            except Exception:
-                pass
+            except Exception as e:
+                _log.debug("S/R target detection failed: %s", e)
 
         # ── 5. Previous Session Extremes (score=4) ──
         ref_df = mtf_df if mtf_df is not None else ltf_df

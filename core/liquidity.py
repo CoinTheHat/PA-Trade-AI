@@ -102,12 +102,16 @@ def detect_liquidity_sweep(df: pd.DataFrame) -> pd.DataFrame:
     # Collect active liquidity levels
     active_levels = []  # (index, direction, level)
 
+    pool_vals = df["liquidity_pool"].values
+    level_vals = df["liquidity_level"].values
+    high_vals = df["high"].values
+    low_vals = df["low"].values
+    close_vals = df["close"].values
+
     for i in range(len(df)):
         # Register new liquidity pools
-        if df["liquidity_pool"].iloc[i] != 0:
-            active_levels.append(
-                (i, df["liquidity_pool"].iloc[i], df["liquidity_level"].iloc[i])
-            )
+        if pool_vals[i] != 0:
+            active_levels.append((i, int(pool_vals[i]), float(level_vals[i])))
 
         # Check for sweeps
         remaining = []
@@ -123,26 +127,26 @@ def detect_liquidity_sweep(df: pd.DataFrame) -> pd.DataFrame:
 
             if direction == 1:  # Buyside liquidity (resistance)
                 # Sweep: wick goes above but close stays below
-                if df["high"].iloc[i] > level and df["close"].iloc[i] <= level:
+                if high_vals[i] > level and close_vals[i] <= level:
                     sweep[i] = 1
                     sweep_price[i] = level
-                    wick_beyond = df["high"].iloc[i] - level
+                    wick_beyond = high_vals[i] - level
                     sweep_wick_pct[i] = (wick_beyond / level) * 100 if level > 0 else 0.0
                     continue
                 # Level broken with body close → no longer valid
-                if df["close"].iloc[i] > level:
+                if close_vals[i] > level:
                     continue
 
             elif direction == -1:  # Sellside liquidity (support)
                 # Sweep: wick goes below but close stays above
-                if df["low"].iloc[i] < level and df["close"].iloc[i] >= level:
+                if low_vals[i] < level and close_vals[i] >= level:
                     sweep[i] = -1
                     sweep_price[i] = level
-                    wick_beyond = level - df["low"].iloc[i]
+                    wick_beyond = level - low_vals[i]
                     sweep_wick_pct[i] = (wick_beyond / level) * 100 if level > 0 else 0.0
                     continue
                 # Level broken with body close
-                if df["close"].iloc[i] < level:
+                if close_vals[i] < level:
                     continue
 
             remaining.append((idx, direction, level))

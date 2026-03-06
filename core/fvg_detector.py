@@ -196,6 +196,9 @@ def get_active_fvgs(df: pd.DataFrame, lookback: int = 100) -> list[dict]:
     Returns list of dicts sorted by proximity to current price (closest first):
         {index, direction, top, bottom, midpoint, gap_pct, age, mitigation_pct}
     """
+    if len(df) == 0:
+        return []
+
     if "fvg_mitigation_pct" not in df.columns:
         check_fvg_mitigation(df)
 

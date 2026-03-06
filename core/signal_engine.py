@@ -83,7 +83,7 @@ def run_core_analysis(
         try:
             fn()
         except Exception as _e:
-            _log.debug("SMC detector '%s' failed: %s", name, _e)
+            _log.warning("SMC detector '%s' failed: %s", name, _e)
 
     session_tracker.detect_kill_zones(df)
     session_tracker.get_session_levels(df)

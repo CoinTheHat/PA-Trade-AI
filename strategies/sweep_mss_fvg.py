@@ -163,10 +163,10 @@ class SweepMssFvg(BaseStrategy):
         # Price should be near or in the FVG zone for entry
         if htf_trend == 1:
             # For LONG: price should be near FVG from above (pulling back)
-            in_zone = current_price <= fvg_top and current_price >= fvg_bot * 0.995
+            in_zone = current_price <= fvg_top * 1.005 and current_price >= fvg_bot * 0.995
         else:
             # For SHORT: price should be near FVG from below
-            in_zone = current_price >= fvg_bot and current_price <= fvg_top * 1.005
+            in_zone = current_price >= fvg_bot * 0.995 and current_price <= fvg_top * 1.005
 
         # Also allow if price is close to the zone
         dist_pct = abs(fvg_mid - current_price) / current_price * 100

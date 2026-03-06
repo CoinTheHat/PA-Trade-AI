@@ -154,6 +154,7 @@ def validate_trade(
     daily_pnl_pct: float,
     current_drawdown_pct: float,
     risk_config: dict,
+    leverage: int = 1,
 ) -> TradeValidation:
     """Validate a trade against risk management rules.
 
@@ -208,7 +209,7 @@ def validate_trade(
     # Calculate position size
     risk_pct = risk_config.get("risk_per_trade_pct", 1.0)
     pos_size = calculate_position_size(
-        account_balance, risk_pct, entry_price, stop_loss
+        account_balance, risk_pct, entry_price, stop_loss, leverage
     )
     risk_amount = account_balance * (risk_pct / 100)
 

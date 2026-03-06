@@ -895,6 +895,7 @@ class MarketScanner:
                         daily_pnl_pct=account_state.get("daily_pnl_pct", 0),
                         current_drawdown_pct=account_state.get("drawdown_pct", 0),
                         risk_config=self.risk_config or {},
+                        leverage=(self.risk_config or {}).get("default_leverage", 1),
                     )
                     if not tv.is_valid:
                         logger.info("[PA] %s: risk gate rejected — %s", pair, tv.rejection_reasons)
@@ -2048,14 +2049,15 @@ class MarketScanner:
             signal = self._setup_to_signal(setup, current_price=price)
             await self._handle_signal(signal)
 
-            self._signal_cooldowns[setup.pair] = now
-            self._last_signal_levels[setup.pair] = {
-                "strategy": setup.strategy_name,
-                "direction": setup.direction,
-                "entry": price,
-                "sl": setup.stop_loss,
-                "time": now,
-            }
+            async with self._setup_lock:
+                self._signal_cooldowns[setup.pair] = now
+                self._last_signal_levels[setup.pair] = {
+                    "strategy": setup.strategy_name,
+                    "direction": setup.direction,
+                    "entry": price,
+                    "sl": setup.stop_loss,
+                    "time": now,
+                }
 
     async def _signal_outcome_loop(self) -> None:
         """Periodically check active signals for TP/SL outcomes."""
