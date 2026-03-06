@@ -7,7 +7,6 @@ Runs alongside the bot on Railway's port (default 8080).
 import os
 import json
 import time
-import asyncio
 from datetime import datetime, timezone
 
 from aiohttp import web
@@ -29,13 +28,9 @@ class DashboardServer:
         self.port = port
         self.app = web.Application(middlewares=[self._cors_middleware])
         self._setup_routes()
-        # Price cache: {pair: price} — avoid fetching more than once per 60s
-        self._price_cache: dict[str, float] = {}
-        self._price_cache_time: float = 0
 
     @web.middleware
     async def _cors_middleware(self, request: web.Request, handler):
-        """Add basic CORS headers to all responses."""
         if request.method == "OPTIONS":
             response = web.Response(status=204)
         else:
@@ -58,54 +53,6 @@ class DashboardServer:
         site = web.TCPSite(runner, "0.0.0.0", self.port)
         await site.start()
         logger.info("Dashboard server started on port %d", self.port)
-
-    async def _fetch_prices(self, pairs: list[str]) -> dict[str, float]:
-        """Fetch current prices for pairs. Uses 60s cache to avoid spam."""
-        now = time.time()
-        if now - self._price_cache_time < 60 and self._price_cache:
-            return dict(self._price_cache)
-
-        # Fresh fetch
-        prices: dict[str, float] = {}
-
-        crypto_pairs = [p for p in pairs if "/" in p]
-
-        if crypto_pairs and self.signal_tracker.exchange:
-            try:
-                tickers = await asyncio.wait_for(
-                    self.signal_tracker.exchange.exchange.fetch_tickers(crypto_pairs),
-                    timeout=10,
-                )
-                for p, t in tickers.items():
-                    last = t.get("last")
-                    if last:
-                        prices[p] = last
-            except Exception as e:
-                logger.warning("Dashboard fetch_tickers failed: %s", e)
-
-        # Individual fallback for pairs that failed
-        for p in pairs:
-            if p in prices:
-                continue
-            try:
-                ex = self.signal_tracker.exchange
-                if ex:
-                    ticker = await asyncio.wait_for(
-                        ex.exchange.fetch_ticker(p),
-                        timeout=5,
-                    )
-                    last = ticker.get("last")
-                    if last:
-                        prices[p] = last
-            except Exception:
-                pass
-
-        if prices:
-            self._price_cache = prices
-            self._price_cache_time = now
-            logger.info("Dashboard prices updated: %d pairs", len(prices))
-
-        return prices
 
     async def _index(self, request: web.Request) -> web.Response:
         """Serve the dashboard HTML page."""
@@ -131,21 +78,33 @@ class DashboardServer:
         signals = await self.signal_tracker.get_signals(status=status, limit=limit, offset=offset)
         total = await self.signal_tracker.get_signal_count(status=status)
 
-        # Attach current market prices
+        # Attach real-time current market price for active trades
         if signals:
-            active_pairs = list({
-                s["pair"] for s in signals
-                if s.get("status") in ("active", "tp1_hit", "breakeven")
-            })
+            crypto_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven") and "/" in s["pair"]})
 
-            current_prices = await self._fetch_prices(active_pairs) if active_pairs else {}
+            current_prices = {}
+
+            if crypto_pairs and self.signal_tracker.exchange:
+                try:
+                    tickers = await self.signal_tracker.exchange.exchange.fetch_tickers(crypto_pairs)
+                    current_prices.update({p: t.get("last") for p, t in tickers.items()})
+                except Exception as e:
+                    logger.warning("Failed to fetch tickers for dashboard: %s", e)
 
             for s in signals:
                 if s["status"] in ("active", "tp1_hit", "breakeven"):
                     price = current_prices.get(s["pair"])
+                    if price is None:
+                        # Fallback: individual fetch
+                        try:
+                            ex = self.signal_tracker.exchange
+                            if ex:
+                                ticker = await ex.exchange.fetch_ticker(s["pair"])
+                                price = ticker.get("last")
+                        except Exception:
+                            pass
+
                     s["current_price"] = price or s.get("exit_price") or s.get("entry_price")
-                    if not price:
-                        s["price_stale"] = True
                 else:
                     s["current_price"] = s.get("exit_price")
 
@@ -166,10 +125,12 @@ class DashboardServer:
         pairs_count = 0
         if self.scanner:
             scan_count = getattr(self.scanner, "_scan_count", 0)
-            pairs_count = len(self.scanner.pairs_config.get("crypto", [])) if hasattr(self.scanner, "pairs_config") else 0
+            if hasattr(self.scanner, "pairs_config"):
+                pairs_count = len(self.scanner.pairs_config.get("crypto", []))
+            elif hasattr(self.scanner, "config"):
+                pairs_count = len(self.scanner.config.get("pairs", {}).get("crypto", []))
 
         db_ok = self.db.is_connected if self.db else False
-        price_age = int(time.time() - self._price_cache_time) if self._price_cache_time else -1
 
         return web.json_response({
             "running": True,
@@ -177,7 +138,5 @@ class DashboardServer:
             "scan_count": scan_count,
             "pairs": pairs_count,
             "db_connected": db_ok,
-            "price_cache": len(self._price_cache),
-            "price_age_s": price_age,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         })
