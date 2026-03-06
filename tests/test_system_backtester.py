@@ -76,27 +76,7 @@ class _FakeSignalGen:
             metadata={
                 "entry_type": "market",
                 "market_state": "YUKARI",
-                "ai_candidate_judge": {"decision": "select", "selected_candidate_id": 0},
-                "ai_trade_plan": {
-                    "decision": "plan",
-                    "applied": True,
-                    "selected": {
-                        "entry_option_id": "entry_market",
-                        "sl_option_id": "sl_structural",
-                        "tp_plan_option_id": "tp_rr_balanced",
-                    },
-                    "profile_plan": {
-                        "retest_quality": "wick_reject",
-                        "breakout_acceptance": "strict_close_outside",
-                        "tp_style": "balanced",
-                    },
-                },
                 "time_stop_bars": 12,
-            },
-            ai_analysis={
-                "trade_decision": "enter",
-                "ai_score": 74,
-                "final_score": 76,
             },
         )
 
@@ -160,8 +140,6 @@ def test_system_backtester_runs_without_touching_live_path(tmp_path, sample_conf
     assert result.expectancy_per_trade != 0 or result.total_trades >= 1
     assert result.avg_mfe_r >= 0
     assert result.avg_mae_r >= 0
-    assert any(t.ai_plan_applied for t in result.trades)
-
     report = generate_text_report(result)
     assert "Expectancy:" in report
     assert "Avg MAE:" in report

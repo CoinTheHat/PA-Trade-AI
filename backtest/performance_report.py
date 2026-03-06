@@ -49,18 +49,6 @@ def generate_text_report(result: BacktestResult) -> str:
             "=" * 60,
         ])
 
-        ai_planned = [t for t in result.trades if t.ai_plan_applied]
-        if ai_planned:
-            ai_wins = sum(1 for t in ai_planned if t.pnl > 0)
-            ai_win_rate = (ai_wins / len(ai_planned) * 100) if ai_planned else 0.0
-            ai_avg_pnl = sum(t.pnl for t in ai_planned) / len(ai_planned)
-            lines.extend([
-                f"  AI Planned Trades: {len(ai_planned)}",
-                f"  AI Plan Win Rate:  {ai_win_rate:.1f}%",
-                f"  AI Plan Avg PnL:   {ai_avg_pnl:+.2f} USDT",
-                "=" * 60,
-            ])
-
     return "\n".join(lines)
 
 

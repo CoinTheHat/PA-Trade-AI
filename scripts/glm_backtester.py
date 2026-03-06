@@ -18,7 +18,6 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.fvg_detector import get_active_fvgs, detect_fvg
 from core.order_block import get_active_obs, detect_order_blocks
 from core.sr_channels import get_sr_channels
-from ai.market_commentator import AI_ANALYSIS_TEMPLATE
 
 console = Console()
 

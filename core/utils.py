@@ -184,11 +184,6 @@ def _generate_config_from_env(path: str) -> dict | None:
 
         return {
             "mode": "signal_only",
-            "decision_mode": "ai_only",
-            "active_concepts": [
-                "sweep_fvg", "po3_crypto", "fvg_continuation",
-                "fakey_reversal", "breakout_retest", "oi_divergence", "unicorn",
-            ],
             "strategy_mode": "hybrid",
             "strategy_allowlist": [
                 "pa_fakey", "pa_pullback_confirmation", "pa_breakout_retest",
@@ -225,14 +220,7 @@ def _generate_config_from_env(path: str) -> dict | None:
             },
             "ai": {
                 "enabled": bool(ai_key),
-                "ai_first_enabled": True,
-                "candidate_judge_enabled": True,
-                "trade_planner_enabled": True,
-                "post_signal_scoring_enabled": True,
-                "post_signal_veto_enabled": True,
                 "commentary_enabled": True,
-                "scoring_enabled": True,
-                "pre_threshold": 40,
                 "provider": os.environ.get("AI_PROVIDER", "grok"),
                 "api_key": ai_key,
                 "model": os.environ.get("AI_MODEL", "grok-4-1-fast-non-reasoning"),

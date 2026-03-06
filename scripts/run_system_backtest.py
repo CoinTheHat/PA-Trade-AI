@@ -47,11 +47,6 @@ def _resolve_ai_mode(base_ai: dict, mode: str) -> dict:
         ai["enabled"] = False
         return ai
     ai["enabled"] = True
-    ai["ai_first_enabled"] = mode == "full"
-    ai["candidate_judge_enabled"] = True
-    ai["trade_planner_enabled"] = mode in ("judge_planner", "full")
-    ai["post_signal_scoring_enabled"] = True
-    ai["post_signal_veto_enabled"] = True
     ai["commentary_enabled"] = False
     return ai
 

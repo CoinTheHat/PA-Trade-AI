@@ -377,7 +377,7 @@ class MarketScanner:
                 target = target[part]
             target[path_parts[-1]] = val
 
-        logger.info("Configs loaded — decision_mode=%s", self.config.get("decision_mode", "ai_only"))
+        logger.info("Configs loaded — decision_mode=%s", self.config.get("decision_mode", "pa_engine"))
 
     async def _init_exchange(self) -> None:
         """Initialize exchange connections (crypto + forex)."""
@@ -855,7 +855,7 @@ class MarketScanner:
                 config["oi_history"] = None
 
         # ── PA Engine (deterministic rules) ─────────────────────────────
-        decision_mode = self.config.get("decision_mode", "ai_only")
+        decision_mode = self.config.get("decision_mode", "pa_engine")
         logger.info("[%s] decision_mode=%s", pair, decision_mode)
         if decision_mode == "pa_engine":
             from core.signal_engine import run_core_analysis, Signal
@@ -949,377 +949,17 @@ class MarketScanner:
 
             return None
 
-        # AI-First: try AI analysis first (optional role; can be disabled while keeping AI judge/veto)
-        ai_cfg = self.config.get("ai", {})
-        ai_first_enabled = ai_cfg.get("ai_first_enabled", True)
-        llm = None
-        market_data = None
-        if ai_cfg.get("enabled", False) and ai_first_enabled:
-            try:
-                from core.signal_engine import run_core_analysis, Signal
-                from ai.llm_provider import get_provider
-                from ai.market_commentator import package_market_data, generate_ai_analysis
-                from core import fvg_detector, order_block, market_structure
-                from core.level_scorer import score_level
-                from datetime import datetime, timezone
-
-                # Run core analysis on each TF
-                for tf_key, tf_df in df_dict.items():
-                    run_core_analysis(tf_df)
-
-                ltf_df = df_dict[ltf]
-                mtf_df = df_dict[mtf]
-                htf_df = df_dict[htf]
-                current_price = float(ltf_df["close"].iloc[-1])
-
-                # Extract S/R levels (simplified version of analyze_pair's extraction)
-                supports_raw = []
-                resistances_raw = []
-                for search_tf, search_df in [(mtf, mtf_df), (ltf, ltf_df)]:
-                    try:
-                        obs = order_block.get_active_obs(search_df, lookback=150)
-                        for ob in obs[:3]:
-                            lv = {"price": ob["bottom"] if ob["direction"] == 1 else ob["top"], "label": f"OB ({search_tf})"}
-                            (supports_raw if ob["direction"] == 1 else resistances_raw).append(lv)
-                    except Exception:
-                        pass
-                    try:
-                        swings = market_structure.get_swing_levels(search_df, lookback=50)
-                        for sh in swings.get("swing_highs", [])[:3]:
-                            level = float(sh[1]) if isinstance(sh, (list, tuple)) else float(sh)
-                            if level > 0:
-                                resistances_raw.append({"price": level, "label": f"Swing ({search_tf})"})
-                        for sl_lv in swings.get("swing_lows", [])[:3]:
-                            level = float(sl_lv[1]) if isinstance(sl_lv, (list, tuple)) else float(sl_lv)
-                            if level > 0:
-                                supports_raw.append({"price": level, "label": f"Swing ({search_tf})"})
-                    except Exception:
-                        pass
-
-                # Re-classify by price
-                all_levels = supports_raw + resistances_raw
-                supports = [lv for lv in all_levels if lv["price"] < current_price]
-                resistances = [lv for lv in all_levels if lv["price"] >= current_price]
-
-                # Liquidity
-                sellside_liq = None
-                buyside_liq = None
-                if "liquidity_level" in mtf_df.columns and "liquidity_pool" in mtf_df.columns:
-                    liq_mask = mtf_df["liquidity_pool"] != 0
-                    if liq_mask.any():
-                        sell_rows = mtf_df.loc[liq_mask & (mtf_df["liquidity_pool"] == -1)]
-                        buy_rows = mtf_df.loc[liq_mask & (mtf_df["liquidity_pool"] == 1)]
-                        if len(sell_rows) > 0:
-                            sellside_liq = float(sell_rows["liquidity_level"].iloc[-1])
-                        if len(buy_rows) > 0:
-                            buyside_liq = float(buy_rows["liquidity_level"].iloc[-1])
-
-                # Kill zone
-                kz = ""
-                if "kill_zone" in ltf_df.columns:
-                    kz_val = ltf_df["kill_zone"].iloc[-1]
-                    if kz_val and str(kz_val) not in ("0", "nan", "None", ""):
-                        kz = str(kz_val)
-                # Momentum
-                try:
-                    pct = (float(ltf_df["close"].iloc[-1]) - float(ltf_df["close"].iloc[-6])) / float(ltf_df["close"].iloc[-6]) * 100
-                    momentum = "Güçlü" if abs(pct) > 0.5 else "Zayıf"
-                except Exception:
-                    momentum = "N/A"
-                    
-                # RSI Calculation
-                try:
-                    import pandas_ta as ta
-                    rsis = ta.rsi(ltf_df["close"], length=14)
-                    if rsis is not None and not rsis.empty:
-                        last_rsi = float(rsis.iloc[-1])
-                        rsi_note = "Aşırı Alım (Overbought)" if last_rsi > 70 else "Aşırı Satım (Oversold)" if last_rsi < 30 else "Nötr"
-                        ltf_df["rsi_info"] = f"{last_rsi:.1f} ({rsi_note})"
-                except Exception as e:
-                    logger.debug(f"RSI calculation failed for {pair}: {e}")
-
-                # BTC 4H for correlation context (crypto only, use cached if available)
-                btc_df = None
-                pair_norm = pair.replace("/", "").upper()
-                if config.get("market_type") == "crypto" and pair_norm not in ("BTCUSDT", "BTCUSD"):
-                    if cached_btc_df is not None:
-                        btc_df = cached_btc_df
-                    else:
-                        try:
-                            btc_raw = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
-                            if btc_raw is not None and not btc_raw.empty:
-                                run_core_analysis(btc_raw, swing_length=5)
-                                btc_df = btc_raw
-                        except Exception as _btc_exc:
-                            logger.debug("BTC 4H fetch failed for correlation: %s", _btc_exc)
-
-                llm = get_provider(ai_cfg)
-                market_data = package_market_data(
-                    pair=pair,
-                    df_dict=df_dict,
-                    config=config,
-                    supports=supports,
-                    resistances=resistances,
-                    sellside_liq=sellside_liq,
-                    buyside_liq=buyside_liq,
-                    kill_zone=kz,
-                    momentum=momentum,
-                    previous_ai_note=self.ai_memory.get(pair, ""),
-                    btc_df=btc_df,
-                )
-
-                ai_result = await generate_ai_analysis(llm, pair, market_data, config=config)
-
-                if ai_result:
-                    # Process AI Stateful Memory (Ajan Not Defteri)
-                    new_note = str(ai_result.get("save_note_for_next_scan", "")).strip()
-                    if new_note:
-                        if self.ai_memory.get(pair) != new_note:
-                            self.ai_memory[pair] = new_note
-                            self._save_ai_memory()
-                            logger.info("[AI MEMORY] %s: Saved contingency note -> %s", pair, new_note)
-                    elif pair in self.ai_memory:
-                        # AI cleared the note (e.g. condition met or invalidated)
-                        del self.ai_memory[pair]
-                        self._save_ai_memory()
-                        logger.info("[AI MEMORY] %s: Cleared old note.", pair)
-
-                if ai_result and ai_result.get("confidence", 0) >= self.config.get("confidence_threshold", 70):
-                    # Apply hard filters on AI-first signals (same as rule-based)
-                    ai_entry = ai_result["entry_price"]
-                    ai_sl = ai_result["stop_loss"]
-                    ai_rr = ai_result["risk_reward"]
-
-                    # FOMO / Breakout Top Filter (Programmatic Defense)
-                    # If this is a breakout, ensure a pullback occurred before entering
-                    if len(ltf_df) >= 2:
-                        last_c = float(ltf_df['close'].iloc[-1])
-                        last_o = float(ltf_df['open'].iloc[-1])
-                        last_h = float(ltf_df['high'].iloc[-1])
-                        last_l = float(ltf_df['low'].iloc[-1])
-                        
-                        body_pct = abs(last_c - last_o) / last_o * 100
-                        candle_range = last_h - last_l
-                        
-                        if ai_result["direction"] == "long":
-                            # Strict FOMO Block: If the last candle was a huge pump (>0.35%)
-                            # AND the entry price in the top 15% of that huge candle's range
-                            # it means the AI is hallucinating a pullback that never happened.
-                            if (last_c > last_o) and (body_pct > 0.30) and candle_range > 0:
-                                top_15_pct_threshold = last_h - (candle_range * 0.15)
-                                if ai_entry >= top_15_pct_threshold:
-                                    logger.info("[AI] %s: FOMO detected. Entry at %s is at the peak (top 15%%) of a massive %.2f%% momentum candle. Missing real pullback. Rejected.", pair, ai_entry, body_pct)
-                                    return None
-                        else:  # short
-                            # Strict FOMO Block
-                            if (last_c < last_o) and (body_pct > 0.30) and candle_range > 0:
-                                bottom_15_pct_threshold = last_l + (candle_range * 0.15)
-                                if ai_entry <= bottom_15_pct_threshold:
-                                    logger.info("[AI] %s: FOMO detected. Entry at %s is at the bottom (bottom 15%%) of a massive %.2f%% momentum candle. Missing real pullback. Rejected.", pair, ai_entry, body_pct)
-                                    return None
-
-                    # R:R filter (Calculate explicit TP1 R:R to prevent absurdly close targets)
-                    try:
-                        tps = ai_result.get("take_profit", [])
-                        if tps and len(tps) > 0:
-                            tp1 = float(tps[0])
-                            risk = abs(ai_entry - ai_sl)
-                            reward1 = abs(tp1 - ai_entry)
-                            if risk > 0:
-                                tp1_rr = reward1 / risk
-                                min_tp1_rr = 0.80  # TP1 must be at least 0.8 RR distance
-                                if tp1_rr < min_tp1_rr:
-                                    logger.info(
-                                        "[AI] %s: TP1 is too close. TP1 R:R %.2f < min %.2f — rejected. (AI Overall RR: %.2f)",
-                                        pair, tp1_rr, min_tp1_rr, ai_rr
-                                    )
-                                    return None
-                        
-                        # Fallback overall RR filter
-                        min_rr = self.risk_config.get("min_rr", self.risk_config.get("min_risk_reward", 2.0)) if self.risk_config else 2.0
-                        if ai_rr < min_rr:
-                            logger.info(
-                                "[AI] %s: R:R %.2f < min %.1f — rejected",
-                                pair, ai_rr, min_rr,
-                            )
-                            return None
-                    except Exception as e:
-                        logger.warning(f"Error calculating explicit RR for {pair}: {e}")
-                        return None
-
-                    # Minimum stop distance filter (slippage protection)
-                    stop_dist_pct = abs(ai_entry - ai_sl) / ai_entry * 100
-                    min_stop_pct = 0.1 if market_type == "forex" else 0.5
-                    if stop_dist_pct < min_stop_pct:
-                        logger.info(
-                            "[AI] %s: stop distance %.3f%% < min %.1f%% — rejected (slippage risk)",
-                            pair, stop_dist_pct, min_stop_pct,
-                        )
-                        return None
-
-                    # Risk gate: validate_trade (max open trades, daily loss, drawdown)
-                    if account_state and not force_entry:
-                        from core.risk_manager import validate_trade as _vt
-                        ai_tp0 = float(ai_result["take_profit"][0]) if ai_result.get("take_profit") else ai_entry
-                        tv = _vt(
-                            entry_price=ai_entry,
-                            stop_loss=ai_sl,
-                            take_profit=ai_tp0,
-                            account_balance=account_state.get("balance", 0),
-                            open_trades=account_state.get("open_trades", 0),
-                            daily_pnl_pct=account_state.get("daily_pnl_pct", 0),
-                            current_drawdown_pct=account_state.get("drawdown_pct", 0),
-                            risk_config=self.risk_config or {},
-                        )
-                        if not tv.is_valid:
-                            logger.info("[AI] %s: risk gate rejected — %s", pair, tv.rejection_reasons)
-                            return None
-
-                    signal = Signal(
-                        pair=pair,
-                        direction=ai_result["direction"],
-                        entry_price=ai_entry,
-                        stop_loss=ai_sl,
-                        take_profit=ai_result["take_profit"],
-                        risk_reward=ai_rr,
-                        confidence_score=ai_result["confidence"],
-                        confidence_breakdown={"ai_first": True},
-                        strategy_name=f"AI ({ai_result.get('best_concept', ai_result.get('strategy_type', 'analysis'))})",
-                        trigger_reason=ai_result["trigger_reason"],
-                        timeframe=ltf,
-                        timestamp=datetime.now(timezone.utc),
-                        limit_entry_price=ai_result.get("limit_entry_price"),
-                        limit_stop_loss=ai_result.get("limit_stop_loss"),
-                        limit_take_profit=ai_result.get("limit_take_profit"),
-                        limit_reason=ai_result.get("limit_reason"),
-                        metadata={
-                            "ai_first": True,
-                            "risk_assessment": ai_result["risk_assessment"],
-                            "concept_scores": ai_result.get("concept_scores", {}),
-                            "best_concept": ai_result.get("best_concept", ""),
-                            "best_concept_score": ai_result.get("best_concept_score", 0),
-                        },
-                        ai_analysis={
-                            "analysis": ai_result["analysis"],
-                            "risk_assessment": ai_result["risk_assessment"],
-                            "key_levels": ai_result["key_levels"],
-                            "red_flags": ai_result["red_flags"],
-                            "recommendation": ai_result["trigger_reason"],
-                        },
-                    )
-                    return self._post_filters(signal, df_dict, config)
-            except Exception as e:
-                logger.error("AI-first scan failed for %s: %s", pair, e)
-
-                # Retry once if explicitly enabled (default: off to save ~17s per failure)
-                if ai_cfg.get("retry_on_failure", False):
-                    try:
-                        await asyncio.sleep(2)
-                        
-                        if llm and market_data:
-                            logger.info("AI retry for %s...", pair)
-                            ai_result = await generate_ai_analysis(llm, pair, market_data, config=config)
-                        else:
-                            logger.warning("AI retry skipped for %s: LLM or market_data missing.", pair)
-                            ai_result = None
-                            
-                        if ai_result and ai_result["confidence"] >= self.config.get("confidence_threshold", 70):
-                            ai_entry = ai_result["entry_price"]
-                            ai_sl = ai_result["stop_loss"]
-                            ai_rr = ai_result["risk_reward"]
-
-                            # FOMO / Breakout Top Filter (same as main path)
-                            _retry_rejected = False
-                            if len(ltf_df) >= 2:
-                                last_c = float(ltf_df['close'].iloc[-1])
-                                last_o = float(ltf_df['open'].iloc[-1])
-                                last_h = float(ltf_df['high'].iloc[-1])
-                                last_l = float(ltf_df['low'].iloc[-1])
-                                body_pct = abs(last_c - last_o) / last_o * 100
-                                candle_range = last_h - last_l
-                                if ai_result["direction"] == "long":
-                                    if (last_c > last_o) and (body_pct > 0.30) and candle_range > 0:
-                                        top_15 = last_h - (candle_range * 0.15)
-                                        if ai_entry >= top_15:
-                                            logger.info("[AI retry] %s: FOMO detected — rejected.", pair)
-                                            _retry_rejected = True
-                                else:
-                                    if (last_c < last_o) and (body_pct > 0.30) and candle_range > 0:
-                                        bot_15 = last_l + (candle_range * 0.15)
-                                        if ai_entry <= bot_15:
-                                            logger.info("[AI retry] %s: FOMO detected — rejected.", pair)
-                                            _retry_rejected = True
-
-                            # TP1 R:R filter (same as main path)
-                            if not _retry_rejected:
-                                tps = ai_result.get("take_profit", [])
-                                if tps and len(tps) > 0:
-                                    tp1 = float(tps[0])
-                                    risk = abs(ai_entry - ai_sl)
-                                    reward1 = abs(tp1 - ai_entry)
-                                    if risk > 0 and reward1 / risk < 0.80:
-                                        logger.info("[AI retry] %s: TP1 too close (%.2fR) — rejected.", pair, reward1 / risk)
-                                        _retry_rejected = True
-
-                            min_rr = self.risk_config.get("min_rr", self.risk_config.get("min_risk_reward", 2.0)) if self.risk_config else 2.0
-                            if not _retry_rejected and ai_rr >= min_rr:
-                                stop_dist_pct = abs(ai_entry - ai_sl) / ai_entry * 100
-                                min_stop_pct = 0.1 if market_type == "forex" else 0.5
-                                if stop_dist_pct >= min_stop_pct:
-                                    signal = Signal(
-                                        pair=pair,
-                                        direction=ai_result["direction"],
-                                        entry_price=ai_entry,
-                                        stop_loss=ai_sl,
-                                        take_profit=ai_result["take_profit"],
-                                        risk_reward=ai_rr,
-                                        confidence_score=ai_result["confidence"],
-                                        confidence_breakdown={"ai_first": True},
-                                        strategy_name=f"AI ({ai_result.get('best_concept', ai_result.get('strategy_type', 'retry'))})",
-                                        trigger_reason=ai_result["trigger_reason"],
-                                        timeframe=ltf,
-                                        timestamp=datetime.now(timezone.utc),
-                                        limit_entry_price=ai_result.get("limit_entry_price"),
-                                        limit_stop_loss=ai_result.get("limit_stop_loss"),
-                                        limit_take_profit=ai_result.get("limit_take_profit"),
-                                        limit_reason=ai_result.get("limit_reason"),
-                                        metadata={"ai_first": True, "ai_retry": True, "risk_assessment": ai_result["risk_assessment"]},
-                                        ai_analysis={
-                                            "analysis": ai_result["analysis"],
-                                            "risk_assessment": ai_result["risk_assessment"],
-                                            "key_levels": ai_result["key_levels"],
-                                            "red_flags": ai_result["red_flags"],
-                                            "recommendation": ai_result["trigger_reason"],
-                                        },
-                                    )
-                                    return self._post_filters(signal, df_dict, config)
-                    except Exception as retry_err:
-                        logger.error("AI retry also failed for %s: %s", pair, retry_err)
-
-        # AI-first devre dışıysa bir kere uyar
-        if not (ai_cfg.get("enabled", False) and ai_first_enabled):
-            if not getattr(self, "_ai_skip_warned", False):
-                logger.warning(
-                    "AI-first DEVRE DISI (enabled=%s, ai_first=%s)",
-                    ai_cfg.get("enabled"), ai_first_enabled,
-                )
-                self._ai_skip_warned = True
-
-        # Fallback: strategy-based signal generation (only if decision_mode != ai_only)
-        decision_mode = self.config.get("decision_mode", "ai_only")
-        if decision_mode != "ai_only":
-            signal = await generate_signal(
-                df_dict=df_dict,
-                strategy=self.strategy,
-                config=config,
-                risk_config=self.risk_config,
-                account_state=account_state,
-                force_entry=force_entry,
-                ai_config=self.config.get("ai"),
-            )
-            return self._post_filters(signal, df_dict, config)
-
-        return None
+        # Strategy-based signal generation (rule-based PA Engine)
+        signal = await generate_signal(
+            df_dict=df_dict,
+            strategy=self.strategy,
+            config=config,
+            risk_config=self.risk_config,
+            account_state=account_state,
+            force_entry=force_entry,
+            ai_config=self.config.get("ai"),
+        )
+        return self._post_filters(signal, df_dict, config)
 
     async def analyze_pair(self, pair: str) -> dict:
         """Analyze a pair — dual-setup Algola-style output with chart.
@@ -1583,7 +1223,7 @@ class MarketScanner:
         setups = []  # dual-setup list for /analyze
 
         # ── PA Engine branch: deterministic dual-setup analysis ────────
-        decision_mode = self.config.get("decision_mode", "ai_only")
+        decision_mode = self.config.get("decision_mode", "pa_engine")
         if decision_mode == "pa_engine":
             try:
                 from core.signal_engine import run_core_analysis as _pa_rca, Signal
@@ -1674,133 +1314,6 @@ class MarketScanner:
             except Exception as e:
                 logger.error("PA Engine analyze failed for %s: %s", pair, e)
 
-        # ── AI-First Analysis (skipped if PA Engine already found setups) ──
-        try:
-            ai_cfg = self.config.get("ai", {})
-            if not has_setup and ai_cfg.get("enabled", False) and ai_cfg.get("ai_first_enabled", True):
-                from ai.llm_provider import get_provider
-                from ai.market_commentator import package_market_data, generate_ai_analysis
-
-                # Fetch BTC 4H for correlation context
-                btc_df_analyze = None
-                pair_norm_az = pair.replace("/", "").upper()
-                if pair_norm_az not in ("BTCUSDT", "BTCUSD") and self.exchange:
-                    try:
-                        from core.signal_engine import run_core_analysis as _rca
-                        btc_raw_az = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
-                        if btc_raw_az is not None and not btc_raw_az.empty:
-                            _rca(btc_raw_az, swing_length=5)
-                            btc_df_analyze = btc_raw_az
-                    except Exception as _btc_az_exc:
-                        logger.debug("BTC 4H fetch failed for /analyze correlation: %s", _btc_az_exc)
-
-                # Extract BTC trend for messaging
-                btc_trend_int_az = 0
-                if btc_df_analyze is not None and "trend" in btc_df_analyze.columns:
-                    btc_trend_int_az = int(btc_df_analyze["trend"].iloc[-1])
-
-                llm = get_provider(ai_cfg)
-                market_data = package_market_data(
-                    pair=pair,
-                    df_dict=df_dict,
-                    config=analyze_config,
-                    supports=supports,
-                    resistances=resistances,
-                    sellside_liq=sellside_liq,
-                    buyside_liq=buyside_liq,
-                    kill_zone=kz_name_raw,
-                    momentum=momentum,
-                    btc_df=btc_df_analyze,
-                )
-
-                ai_results = await generate_ai_analysis(llm, pair, market_data, mode="analyze_dual", config=config)
-
-                if ai_results and isinstance(ai_results, list):
-                    from core.signal_engine import Signal, _compute_limit_entry
-                    from datetime import datetime, timezone
-
-                    for idx, ai_result in enumerate(ai_results[:2]):
-                        if not ai_result or ai_result.get("entry_price", 0) <= 0:
-                            continue
-
-                        sig = Signal(
-                            pair=pair,
-                            direction=ai_result["direction"],
-                            entry_price=ai_result["entry_price"],
-                            stop_loss=ai_result["stop_loss"],
-                            take_profit=ai_result["take_profit"],
-                            risk_reward=ai_result["risk_reward"],
-                            confidence_score=ai_result["confidence"],
-                            confidence_breakdown={"ai_first": True, "setup_index": idx + 1},
-                            strategy_name=f"AI ({ai_result['strategy_type']})",
-                            trigger_reason=ai_result["trigger_reason"],
-                            timeframe=ltf,
-                            timestamp=datetime.now(timezone.utc),
-                            limit_entry_price=ai_result.get("limit_entry_price"),
-                            limit_stop_loss=ai_result.get("limit_stop_loss"),
-                            limit_take_profit=ai_result.get("limit_take_profit"),
-                            limit_reason=ai_result.get("limit_reason"),
-                            metadata={
-                                "ai_first": True,
-                                "setup_index": idx + 1,
-                                "risk_assessment": ai_result["risk_assessment"],
-                                "best_concept": ai_result.get("best_concept", ""),
-                                "btc_trend": btc_trend_int_az,
-                                "pair_trend": htf_trend_int,
-                                "bias_alignment": sum(
-                                    1 for t in [htf_trend_int, mtf_trend_int, ltf_trend_int, btc_trend_int_az]
-                                    if t == (1 if ai_result["direction"] == "long" else -1)
-                                ),
-                            },
-                            ai_analysis={
-                                "analysis": ai_result["analysis"],
-                                "risk_assessment": ai_result["risk_assessment"],
-                                "key_levels": ai_result["key_levels"],
-                                "red_flags": ai_result["red_flags"],
-                                "recommendation": ai_result["trigger_reason"],
-                            },
-                        )
-
-                        # Compute limit entry alternative
-                        try:
-                            _compute_limit_entry(sig, df_dict)
-                        except Exception:
-                            pass
-
-                        if not sig.limit_entry_price:
-                            _risk = abs(sig.entry_price - sig.stop_loss)
-                            if sig.direction == "short":
-                                _fb = round(sig.entry_price + _risk * 0.5, 8)
-                            else:
-                                _fb = round(sig.entry_price - _risk * 0.5, 8)
-                            sig.limit_entry_price = _fb
-                            sig.limit_stop_loss = sig.stop_loss
-                            sig.limit_take_profit = sig.take_profit[:]
-                            sig.limit_reason = "Giriş-SL ortası (yapısal seviye bulunamadı)"
-
-                        setups.append({
-                            "signal": sig,
-                            "confidence": ai_result["confidence"],
-                            "concept_name": ai_result.get("best_concept", ""),
-                            "concept_score": ai_result.get("best_concept_score", 0),
-                            "analysis": ai_result.get("analysis", ""),
-                            "risk_assessment": ai_result.get("risk_assessment", ""),
-                            "red_flags": ai_result.get("red_flags", []),
-                            "trigger_conditions": ai_result.get("trigger_conditions", []),
-                        })
-
-                    if setups:
-                        has_setup = True
-                        signal = setups[0]["signal"]
-                        score = setups[0]["confidence"]
-                        ai_commentary = setups[0]["analysis"]
-                        red_flags = setups[0].get("red_flags", [])
-                        if red_flags:
-                            flags_text = ", ".join(str(f) for f in red_flags[:3])
-                            ai_score_display = f"\n  \u26a0\ufe0f {flags_text}"
-        except Exception as e:
-            logger.error("AI-first analysis failed for %s: %s", pair, e)
-
         # Fallback: run strategies if AI failed or disabled
         if not has_setup:
             try:
@@ -1846,129 +1359,6 @@ class MarketScanner:
                     score = breakdown.total
             except Exception as e:
                 logger.error("Fallback strategy scan failed for %s: %s", pair, e)
-
-        # Post-analysis AI commentary + scoring (runs AFTER technical analysis)
-        if not ai_commentary:
-            try:
-                _ai_cfg = self.config.get("ai", {})
-                if _ai_cfg.get("enabled", False):
-                    from ai.llm_provider import get_provider as _get_ai_provider
-                    from ai.market_commentator import package_market_data as _pkg_data
-
-                    _llm = _get_ai_provider(_ai_cfg)
-
-                    if has_setup and signal:
-                        # Setup var ama AI yorumu yok — AI skorla
-                        from ai.market_commentator import analyze_and_score as _ai_score
-                        from core.signal_engine import _build_ai_signal_data
-
-                        _sig_data = _build_ai_signal_data(signal, df_dict, analyze_config)
-                        _ai_result = await _ai_score(_llm, pair, _sig_data, score)
-                        if _ai_result:
-                            ai_commentary = _ai_result.analysis
-                            score = _ai_result.final_score
-                            signal.confidence_score = _ai_result.final_score
-                            signal.ai_analysis = {
-                                "ai_score": _ai_result.ai_score,
-                                "rule_based_score": _ai_result.rule_based_score,
-                                "final_score": _ai_result.final_score,
-                                "trade_decision": _ai_result.trade_decision,
-                                "analysis": _ai_result.analysis,
-                                "entry_quality": _ai_result.entry_quality,
-                                "risk_assessment": _ai_result.risk_assessment,
-                                "key_levels": _ai_result.key_levels,
-                                "red_flags": _ai_result.red_flags,
-                                "recommendation": _ai_result.recommendation,
-                            }
-                            if _ai_result.red_flags:
-                                flags = ", ".join(str(f) for f in _ai_result.red_flags[:3])
-                                ai_score_display = f"\n  \u26a0\ufe0f {flags}"
-                    else:
-                        # Setup yok — AI genel piyasa analizi yapsın
-                        from ai.market_commentator import generate_ai_analysis as _gen_ai
-
-                        _mdata = _pkg_data(
-                            pair=pair,
-                            df_dict=df_dict,
-                            config=analyze_config,
-                            supports=supports,
-                            resistances=resistances,
-                            sellside_liq=sellside_liq,
-                            buyside_liq=buyside_liq,
-                            kill_zone=kz_name_raw,
-                            momentum=momentum,
-                        )
-                        _ai_res = await _gen_ai(_llm, pair, _mdata, mode="analyze", config=analyze_config)
-                        if _ai_res:
-                            ai_commentary = _ai_res.get("analysis", "")
-                            ai_confidence = _ai_res.get("confidence", 50)
-                            score = ai_confidence
-                            red_flags = _ai_res.get("red_flags", [])
-                            if red_flags:
-                                flags = ", ".join(str(f) for f in red_flags[:3])
-                                ai_score_display = f"\n  \u26a0\ufe0f {flags}"
-
-                            # AI entry/SL/TP varsa Signal oluştur → her zaman tam format
-                            if _ai_res.get("entry_price") and _ai_res.get("stop_loss"):
-                                from core.signal_engine import Signal, _compute_limit_entry
-                                from datetime import datetime, timezone
-
-                                signal = Signal(
-                                    pair=pair,
-                                    direction=_ai_res["direction"],
-                                    entry_price=_ai_res["entry_price"],
-                                    stop_loss=_ai_res["stop_loss"],
-                                    take_profit=_ai_res.get("take_profit", []),
-                                    risk_reward=_ai_res.get("risk_reward", 0),
-                                    confidence_score=ai_confidence,
-                                    confidence_breakdown={"ai_analyze": True},
-                                    strategy_name=f"AI ({_ai_res.get('strategy_type', 'analyze')})",
-                                    trigger_reason=_ai_res.get("trigger_reason", "AI analiz"),
-                                    timeframe=ltf,
-                                    timestamp=datetime.now(timezone.utc),
-                                    metadata={"ai_analyze": True},
-                                    ai_analysis={
-                                        "analysis": _ai_res.get("analysis", ""),
-                                        "risk_assessment": _ai_res.get("risk_assessment", ""),
-                                        "key_levels": _ai_res.get("key_levels", []),
-                                        "red_flags": red_flags,
-                                        "recommendation": _ai_res.get("trigger_reason", ""),
-                                    },
-                                )
-
-                                # Yapısal limit giriş hesapla (OB, FVG, swing)
-                                try:
-                                    _compute_limit_entry(signal, df_dict)
-                                except Exception:
-                                    pass
-
-                                # Yapı bulunamadıysa fallback
-                                if not signal.limit_entry_price:
-                                    _risk = abs(signal.entry_price - signal.stop_loss)
-                                    if signal.direction == "short":
-                                        _fb = round(signal.entry_price + _risk * 0.5, 8)
-                                    else:
-                                        _fb = round(signal.entry_price - _risk * 0.5, 8)
-                                    signal.limit_entry_price = _fb
-                                    signal.limit_stop_loss = signal.stop_loss
-                                    signal.limit_take_profit = signal.take_profit[:]
-                                    signal.limit_reason = "Giri\u015f-SL ortas\u0131 (yap\u0131sal seviye bulunamad\u0131)"
-
-                                has_setup = True
-
-                                # Populate setups so detailed format is used
-                                setups.append({
-                                    "signal": signal,
-                                    "confidence": ai_confidence,
-                                    "concept_name": _ai_res.get("strategy_type", "analyze"),
-                                    "concept_score": 0,
-                                    "analysis": ai_commentary,
-                                    "risk_assessment": _ai_res.get("risk_assessment", ""),
-                                    "red_flags": red_flags,
-                                    "trigger_conditions": [_ai_res.get("trigger_reason", "")] if _ai_res.get("trigger_reason") else [],
-                                })
-            except Exception as e:
-                logger.error("Post-analysis AI failed for %s: %s", pair, e)
 
         # Score emoji
         if score >= 85:
@@ -3176,7 +2566,7 @@ class MarketScanner:
 
         # 4d. AI Health Check — AI yoksa uyar
         ai_cfg = self.config.get("ai", {})
-        if ai_cfg.get("enabled") and ai_cfg.get("ai_first_enabled", True):
+        if ai_cfg.get("enabled"):
             try:
                 from ai.llm_provider import get_provider
                 _test_llm = get_provider(ai_cfg)
@@ -3197,14 +2587,7 @@ class MarketScanner:
                 if self.telegram:
                     await self.telegram.send_message(f"⚠️ {msg}")
         else:
-            decision_mode = self.config.get("decision_mode", "ai_only")
-            if decision_mode == "ai_only":
-                msg = "AI DEVRE DISI ama decision_mode=ai_only — HICBIR sinyal uretilmeyecek!"
-                logger.error(msg)
-                if self.telegram:
-                    await self.telegram.send_message(f"⚠️ {msg}")
-            else:
-                logger.warning("AI devre disi — sadece rule-based stratejiler calisacak")
+            logger.warning("AI devre disi — sadece rule-based stratejiler calisacak")
 
         self._running = True
 

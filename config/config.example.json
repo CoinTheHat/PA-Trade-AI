@@ -33,11 +33,6 @@
   },
   "ai": {
     "enabled": true,
-    "ai_first_enabled": false,
-    "candidate_judge_enabled": true,
-    "trade_planner_enabled": true,
-    "post_signal_scoring_enabled": true,
-    "post_signal_veto_enabled": true,
     "commentary_enabled": true,
     "provider": "grok",
     "api_key": "YOUR_GROK_API_KEY",

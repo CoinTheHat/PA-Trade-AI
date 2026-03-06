@@ -45,10 +45,6 @@ class BacktestTrade:
     mae_r: float = 0.0
     mfe_r: float = 0.0
     mfe_capture_pct: float = 0.0
-    ai_plan_applied: bool = False
-    ai_candidate_judge: Optional[dict] = None
-    ai_trade_plan: Optional[dict] = None
-    ai_analysis: Optional[dict] = None
 
 
 @dataclass
@@ -194,10 +190,6 @@ class Backtester:
                         mae_r=current_trade.get("mae_r", 0.0),
                         mfe_r=current_trade.get("mfe_r", 0.0),
                         mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
-                        ai_plan_applied=bool(current_trade.get("ai_trade_plan", {}).get("applied", False)),
-                        ai_candidate_judge=current_trade.get("ai_candidate_judge"),
-                        ai_trade_plan=current_trade.get("ai_trade_plan"),
-                        ai_analysis=current_trade.get("ai_analysis"),
                     )
                     trades.append(trade)
                     self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", strategy.name), pair=pair)
@@ -257,9 +249,6 @@ class Backtester:
                         "confidence": 0,
                         "breakeven_moved": False,
                         "strategy_name": strategy.name,
-                        "ai_candidate_judge": entry_setup.metadata.get("ai_candidate_judge"),
-                        "ai_trade_plan": entry_setup.metadata.get("ai_trade_plan"),
-                        "ai_analysis": entry_setup.metadata.get("ai_analysis"),
                         "max_favorable_abs": 0.0,
                         "max_adverse_abs": 0.0,
                     }
@@ -297,10 +286,6 @@ class Backtester:
                 mae_r=current_trade.get("mae_r", 0.0),
                 mfe_r=current_trade.get("mfe_r", 0.0),
                 mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
-                ai_plan_applied=bool(current_trade.get("ai_trade_plan", {}).get("applied", False)),
-                ai_candidate_judge=current_trade.get("ai_candidate_judge"),
-                ai_trade_plan=current_trade.get("ai_trade_plan"),
-                ai_analysis=current_trade.get("ai_analysis"),
             )
             trades.append(trade)
             self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", strategy.name), pair=pair)
@@ -376,10 +361,6 @@ class Backtester:
             "mfe_r": trade.mfe_r,
             "mae_r": trade.mae_r,
             "mfe_capture_pct": trade.mfe_capture_pct,
-            "ai_plan_applied": trade.ai_plan_applied,
-            "ai_candidate_judge": trade.ai_candidate_judge,
-            "ai_trade_plan": trade.ai_trade_plan,
-            "ai_analysis": trade.ai_analysis,
         }
         try:
             os.makedirs("logs", exist_ok=True)
