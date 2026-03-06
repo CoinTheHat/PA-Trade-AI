@@ -216,14 +216,16 @@ def get_last_bos(df: pd.DataFrame) -> dict | None:
     """
     if "bos" not in df.columns:
         return None
-    mask = df["bos"] != 0
+    bos_vals = df["bos"].values
+    mask = bos_vals != 0
     if not mask.any():
         return None
-    idx = df.index[mask][-1]
-    pos = df.index.get_loc(idx)
+    pos = int(np.where(mask)[0][-1])
+    bos_level_val = float(df["bos_level"].values[pos])
+    level = bos_level_val if not np.isnan(bos_level_val) else float(df["close"].values[pos])
     return {
-        "direction": int(df.loc[idx, "bos"]),
-        "level": float(df.loc[idx, "bos_level"]) if not np.isnan(df.loc[idx, "bos_level"]) else float(df.loc[idx, "close"]),
+        "direction": int(bos_vals[pos]),
+        "level": level,
         "index": pos,
     }
 
@@ -235,14 +237,16 @@ def get_last_choch(df: pd.DataFrame) -> dict | None:
     """
     if "choch" not in df.columns:
         return None
-    mask = df["choch"] != 0
+    choch_vals = df["choch"].values
+    mask = choch_vals != 0
     if not mask.any():
         return None
-    idx = df.index[mask][-1]
-    pos = df.index.get_loc(idx)
+    pos = int(np.where(mask)[0][-1])
+    choch_level_val = float(df["choch_level"].values[pos])
+    level = choch_level_val if not np.isnan(choch_level_val) else float(df["close"].values[pos])
     return {
-        "direction": int(df.loc[idx, "choch"]),
-        "level": float(df.loc[idx, "choch_level"]) if not np.isnan(df.loc[idx, "choch_level"]) else float(df.loc[idx, "close"]),
+        "direction": int(choch_vals[pos]),
+        "level": level,
         "index": pos,
     }
 

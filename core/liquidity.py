@@ -185,16 +185,18 @@ def detect_equal_highs_lows(
     equal_lows = np.zeros(len(df), dtype=bool)
     eq_level = np.full(len(df), np.nan)
 
-    # Collect swing highs and swing lows
-    sh_indices = df.index[df["swing_high"]].tolist()
-    sl_indices = df.index[df["swing_low"]].tolist()
+    # Collect swing highs and swing lows (positional indices to avoid duplicate index issues)
+    sh_vals = df["swing_high"].values
+    sl_vals = df["swing_low"].values
+    high_vals = df["high"].values
+    low_vals = df["low"].values
 
-    sh_prices = [(i, df.loc[i, "high"]) for i in sh_indices]
-    sl_prices = [(i, df.loc[i, "low"]) for i in sl_indices]
+    sh_prices = [(i, float(high_vals[i])) for i in range(len(df)) if sh_vals[i]]
+    sl_prices = [(i, float(low_vals[i])) for i in range(len(df)) if sl_vals[i]]
 
     # Group swing highs by proximity
-    _mark_equal_levels(df, sh_prices, equal_highs, eq_level, tolerance_pct, is_high=True)
-    _mark_equal_levels(df, sl_prices, equal_lows, eq_level, tolerance_pct, is_high=False)
+    _mark_equal_levels(sh_prices, equal_highs, eq_level, tolerance_pct)
+    _mark_equal_levels(sl_prices, equal_lows, eq_level, tolerance_pct)
 
     df["equal_highs"] = equal_highs
     df["equal_lows"] = equal_lows
@@ -209,19 +211,17 @@ def detect_equal_highs_lows(
 
 
 def _mark_equal_levels(
-    df: pd.DataFrame,
     points: list[tuple],
     out_array: np.ndarray,
     level_array: np.ndarray,
     tolerance_pct: float,
-    is_high: bool,
 ) -> None:
     """Group swing points by proximity and mark equal levels."""
     if len(points) < 2:
         return
 
     for i in range(len(points)):
-        idx_i = points[i][0]
+        pos_idx = points[i][0]  # already positional int index
         price_i = points[i][1]
         cluster = [i]
 
@@ -234,8 +234,6 @@ def _mark_equal_levels(
                 cluster.append(j)
 
         if len(cluster) >= 2:
-            # Get positional index for array assignment
-            pos_idx = df.index.get_loc(idx_i)
             out_array[pos_idx] = True
             avg_price = np.mean([points[k][1] for k in cluster])
             level_array[pos_idx] = avg_price
