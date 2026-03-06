@@ -22,16 +22,18 @@ DEFAULT_FILTER = {
     "always_include": ["BTC/USDT", "ETH/USDT", "SOL/USDT"],
 }
 
-# Bases that are NOT crypto — forex, stocks, commodities.
+# Bases that are NOT crypto — stocks, commodities, indices.
 # These get categorised as "stocks" market_type so BTC correlation is skipped.
 NON_CRYPTO_BASES = {
-    # Stocks / equities tokenized
-    "TSLA", "MSTR", "NVDA", "PLTR", "AAPL", "AMZN", "GOOG", "META",
-    "COIN", "GME", "AMC",
-    # Forex
-    "EUR", "GBP", "JPY", "AUD", "CAD", "CHF", "NZD",
+    # Stocks / equities
+    "TSLA", "MSTR", "NVDA", "PLTR", "AAPL", "AMZN", "GOOGL", "META",
+    "COIN", "GME", "MSFT", "HOOD", "RDDT", "AVGO", "ARM", "ASML",
+    "IBM", "INTC", "MU", "CSCO", "ORCL", "BABA", "JD", "FUTU",
+    "LLY", "UNH", "PEP", "MCD", "COST", "WMT", "MA", "GE", "F",
+    # ETFs / Indices
+    "SPX", "QQQ", "SPY",
     # Commodities & precious metals
-    "XAU", "XAUT", "PAXG", "XAG",
+    "XAU", "XAUT", "PAXG", "XAG", "XPD", "XPT",
 }
 
 
