@@ -421,7 +421,7 @@
             <td style="color:var(--text2);font-size:12px">${s.timeframe || '-'}</td>
             <td>${dirBadge(s.direction)}</td>
             <td>${fmtPrice(s.entry_price)}</td>
-            <td>${fmtPrice(s.current_price)}</td>
+            <td>${fmtPrice(s.current_price)}${s.price_stale ? ' <span style="color:var(--red);font-size:10px" title="Fiyat stale">!</span>' : ''}</td>
             <td>${fmtPrice(s.stop_loss)}</td>
             <td>${fmtPrice(tps[0])}</td>
             <td>${fmtPrice(tps[1])}</td>
@@ -479,7 +479,7 @@
         }
 
         refresh();
-        setInterval(refresh, 10000);
+        setInterval(refresh, 30000);
     </script>
 </body>
 

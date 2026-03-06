@@ -1413,8 +1413,8 @@ class PAEngine:
         if ltf_df is not None:
             from core.candle_patterns import has_displacement
             if has_displacement(ltf_df, dir_int, lookback=5):
-                score += 5
-                breakdown["displacement"] = 5
+                score += 3
+                breakdown["displacement"] = 3
 
         # ── Premium / Discount (swing range based, not RSI) ──
         pd_val = ctx.get("premium_discount", 0)
@@ -1437,8 +1437,8 @@ class PAEngine:
         # ── HTF zone weight bonus ──
         tf_bonus = self._TF_WEIGHT.get(match.primary_zone.timeframe, 0)
         if tf_bonus >= 3:
-            score += 5
-            breakdown["htf_zone"] = 5
+            score += 3
+            breakdown["htf_zone"] = 3
         elif tf_bonus >= 2:
             score += 2
             breakdown["htf_zone"] = 2
