@@ -4,18 +4,16 @@ Failure Swing detector module.
 ALFA CRYPTO Failure Swing konsepti:
 - Fiyat yeni tepe/dip yapamaz (önceki swing'i kıramaz)
 - Ardından MSB (Market Structure Break) oluşur
-- Failure Swing noktası ile MSB seviyesi arasında Mitigation Block oluşur
-- Entry: MSB sonrası pullback'te veya Mitigation Block testinde
+- İki zone oluşur: OB (failure swing noktası) ve MB (failed leg mumları)
+- Trend güçlüyse fiyat OB'ye ulaşamaz, MB'den döner
 
-Bullish Failure Swing:
-1. Downtrend'te fiyat yeni bir lower low yapamaz (higher low oluşur)
-2. Sonra yukarı BOS/CHoCH ile trend değişir
-3. Higher low bölgesi Mitigation Block olur → long entry
+Bullish Failure Swing: LL → LH → HL (failure swing) → MSB yukarı
+  OB = HL noktasındaki mumlar (demand) → ana entry
+  MB = LL'den LH'ye rally mumları (failed leg) → güçlü trend entry
 
-Bearish Failure Swing:
-1. Uptrend'te fiyat yeni bir higher high yapamaz (lower high oluşur)
-2. Sonra aşağı BOS/CHoCH ile trend değişir
-3. Lower high bölgesi Mitigation Block olur → short entry
+Bearish Failure Swing: HH → HL → LH (failure swing) → MSB aşağı
+  OB = LH noktasındaki mumlar (supply) → ana entry
+  MB = HH'den HL'ye drop mumları (failed leg) → güçlü trend entry
 """
 
 import numpy as np
@@ -31,13 +29,18 @@ def detect_failure_swings(
     df: pd.DataFrame,
     lookback: int = 80,
 ) -> list[dict]:
-    """Detect Failure Swing zones.
+    """Detect Failure Swing zones with OB + MB dual-zone.
 
     Scans for swing points where price failed to make a new extreme,
     followed by a structure break (BOS/CHoCH) confirming the reversal.
 
     Returns list of Failure Swing zone dicts:
-        {direction, top, bottom, fs_level, msb_level, msb_type, age, strength}
+        {direction, top, bottom (OB zone), mb_top, mb_bottom (MB zone),
+         fs_level, prev_swing, intermediate_swing, msb_level, msb_type,
+         age, strength}
+
+    OB = failure swing noktası (primary entry)
+    MB = failed leg mumları (alternative entry when trend is strong)
     """
     validate_ohlcv(df)
 
@@ -65,16 +68,26 @@ def detect_failure_swings(
 
     zones = []
 
-    # ── Bearish Failure Swing: Lower High then bearish MSB ──
-    # Need at least 2 swing highs to compare
+    high = df["high"].values
+    low = df["low"].values
+
+    # ── Bearish Failure Swing: HH → HL → LH (failure swing) → MSB down ──
+    # OB = LH noktası (supply), MB = HH→HL drop mumları (failed leg)
     if len(highs) >= 2:
         for i in range(1, len(highs)):
-            prev_idx, prev_price = highs[i - 1]
-            curr_idx, curr_price = highs[i]
+            prev_idx, prev_price = highs[i - 1]  # HH
+            curr_idx, curr_price = highs[i]       # LH (failure swing)
 
             # Lower high: current swing high < previous swing high
             if curr_price >= prev_price:
                 continue
+
+            # Find intermediate swing low (HL) between HH and LH
+            intermediate = None
+            for sl_idx, sl_price in lows:
+                if prev_idx < sl_idx < curr_idx:
+                    if intermediate is None or sl_price < intermediate[1]:
+                        intermediate = (sl_idx, sl_price)
 
             # Look for bearish BOS/CHoCH AFTER the failure swing
             msb_found = False
@@ -86,13 +99,13 @@ def detect_failure_swings(
                 if int(bos_vals[j]) == -1:
                     msb_found = True
                     msb_type = "bos"
-                    msb_level = float(bos_level_vals[j]) if not np.isnan(bos_level_vals[j]) else float(df["low"].values[j])
+                    msb_level = float(bos_level_vals[j]) if not np.isnan(bos_level_vals[j]) else float(low[j])
                     msb_idx = j
                     break
                 if int(choch_vals[j]) == -1:
                     msb_found = True
                     msb_type = "choch"
-                    msb_level = float(choch_level_vals[j]) if not np.isnan(choch_level_vals[j]) else float(df["low"].values[j])
+                    msb_level = float(choch_level_vals[j]) if not np.isnan(choch_level_vals[j]) else float(low[j])
                     msb_idx = j
                     break
 
@@ -101,44 +114,65 @@ def detect_failure_swings(
 
             age = n - 1 - msb_idx
 
-            # Skip old signals
             if age > lookback:
                 continue
 
-            # Mitigation Block: zone between failure swing high and MSB level
-            zone_top = curr_price
-            zone_bottom = msb_level
-            if zone_top <= zone_bottom:
-                zone_top, zone_bottom = zone_bottom, zone_top
+            # OB zone: candles at failure swing point (LH) = supply
+            ob_start = max(0, curr_idx - 1)
+            ob_end = min(n - 1, curr_idx + 1)
+            ob_top = float(np.max(high[ob_start:ob_end + 1]))
+            ob_bottom = float(np.min(low[ob_start:ob_end + 1]))
 
-            # Price must be approaching the zone for retest (not already broken below)
-            if current_price < zone_bottom - atr * 0.5:
-                continue
-            # Price shouldn't be far above the zone
-            if current_price > zone_top + atr * 1.5:
+            # MB zone: candles of the failed leg (near HL, drop candles)
+            mb_top = 0.0
+            mb_bottom = 0.0
+            int_swing_price = 0.0
+            if intermediate:
+                int_idx = intermediate[0]
+                int_swing_price = intermediate[1]
+                mb_start = max(0, int_idx - 1)
+                mb_end = min(n - 1, int_idx + 1)
+                mb_top = float(np.max(high[mb_start:mb_end + 1]))
+                mb_bottom = float(np.min(low[mb_start:mb_end + 1]))
+
+            # Price proximity: near OB or MB
+            near_ob = ob_bottom - atr * 0.5 <= current_price <= ob_top + atr * 1.5
+            near_mb = mb_top > 0 and mb_bottom - atr * 0.5 <= current_price <= mb_top + atr * 1.0
+            if not near_ob and not near_mb:
                 continue
 
             zones.append({
-                "direction": -1,  # bearish — sell the retest of failure swing
-                "top": zone_top,
-                "bottom": zone_bottom,
-                "fs_level": curr_price,  # failure swing level (lower high)
-                "prev_swing": prev_price,  # the swing it failed to break
+                "direction": -1,
+                "top": ob_top,
+                "bottom": ob_bottom,
+                "mb_top": mb_top,
+                "mb_bottom": mb_bottom,
+                "fs_level": curr_price,
+                "prev_swing": prev_price,
+                "intermediate_swing": int_swing_price,
                 "msb_level": msb_level,
                 "msb_type": msb_type,
                 "age": age,
-                "strength": abs(prev_price - curr_price) / atr,  # how much it failed by
+                "strength": abs(prev_price - curr_price) / atr,
             })
 
-    # ── Bullish Failure Swing: Higher Low then bullish MSB ──
+    # ── Bullish Failure Swing: LL → LH → HL (failure swing) → MSB up ──
+    # OB = HL noktası (demand), MB = LL→LH rally mumları (failed leg)
     if len(lows) >= 2:
         for i in range(1, len(lows)):
-            prev_idx, prev_price = lows[i - 1]
-            curr_idx, curr_price = lows[i]
+            prev_idx, prev_price = lows[i - 1]  # LL
+            curr_idx, curr_price = lows[i]       # HL (failure swing)
 
             # Higher low: current swing low > previous swing low
             if curr_price <= prev_price:
                 continue
+
+            # Find intermediate swing high (LH) between LL and HL
+            intermediate = None
+            for sh_idx, sh_price in highs:
+                if prev_idx < sh_idx < curr_idx:
+                    if intermediate is None or sh_price > intermediate[1]:
+                        intermediate = (sh_idx, sh_price)
 
             # Look for bullish BOS/CHoCH AFTER the failure swing
             msb_found = False
@@ -150,13 +184,13 @@ def detect_failure_swings(
                 if int(bos_vals[j]) == 1:
                     msb_found = True
                     msb_type = "bos"
-                    msb_level = float(bos_level_vals[j]) if not np.isnan(bos_level_vals[j]) else float(df["high"].values[j])
+                    msb_level = float(bos_level_vals[j]) if not np.isnan(bos_level_vals[j]) else float(high[j])
                     msb_idx = j
                     break
                 if int(choch_vals[j]) == 1:
                     msb_found = True
                     msb_type = "choch"
-                    msb_level = float(choch_level_vals[j]) if not np.isnan(choch_level_vals[j]) else float(df["high"].values[j])
+                    msb_level = float(choch_level_vals[j]) if not np.isnan(choch_level_vals[j]) else float(high[j])
                     msb_idx = j
                     break
 
@@ -168,25 +202,39 @@ def detect_failure_swings(
             if age > lookback:
                 continue
 
-            # Mitigation Block: zone between failure swing low and MSB level
-            zone_top = msb_level
-            zone_bottom = curr_price
-            if zone_top <= zone_bottom:
-                zone_top, zone_bottom = zone_bottom, zone_top
+            # OB zone: candles at failure swing point (HL) = demand
+            ob_start = max(0, curr_idx - 1)
+            ob_end = min(n - 1, curr_idx + 1)
+            ob_top = float(np.max(high[ob_start:ob_end + 1]))
+            ob_bottom = float(np.min(low[ob_start:ob_end + 1]))
 
-            # Price must be approaching the zone for retest (not already broken above)
-            if current_price > zone_top + atr * 0.5:
-                continue
-            # Price shouldn't be far below the zone
-            if current_price < zone_bottom - atr * 1.5:
+            # MB zone: candles of the failed leg (near LH, rally candles)
+            mb_top = 0.0
+            mb_bottom = 0.0
+            int_swing_price = 0.0
+            if intermediate:
+                int_idx = intermediate[0]
+                int_swing_price = intermediate[1]
+                mb_start = max(0, int_idx - 1)
+                mb_end = min(n - 1, int_idx + 1)
+                mb_top = float(np.max(high[mb_start:mb_end + 1]))
+                mb_bottom = float(np.min(low[mb_start:mb_end + 1]))
+
+            # Price proximity: near OB or MB
+            near_ob = ob_bottom - atr * 1.5 <= current_price <= ob_top + atr * 0.5
+            near_mb = mb_top > 0 and mb_bottom - atr * 1.0 <= current_price <= mb_top + atr * 0.5
+            if not near_ob and not near_mb:
                 continue
 
             zones.append({
-                "direction": 1,  # bullish — buy the retest of failure swing
-                "top": zone_top,
-                "bottom": zone_bottom,
-                "fs_level": curr_price,  # failure swing level (higher low)
-                "prev_swing": prev_price,  # the swing it failed to break
+                "direction": 1,
+                "top": ob_top,
+                "bottom": ob_bottom,
+                "mb_top": mb_top,
+                "mb_bottom": mb_bottom,
+                "fs_level": curr_price,
+                "prev_swing": prev_price,
+                "intermediate_swing": int_swing_price,
                 "msb_level": msb_level,
                 "msb_type": msb_type,
                 "age": age,

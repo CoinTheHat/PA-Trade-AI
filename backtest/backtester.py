@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from core.utils import get_logger
-from core.signal_engine import run_core_analysis, generate_signal
+from core.signal_engine import run_core_analysis
 from core.risk_manager import calculate_rr
 
 logger = get_logger(__name__)

@@ -229,7 +229,7 @@ class BaseStrategy(ABC):
             Sorted list of TP levels [tp1, tp2, ...]. At least 2 elements.
             Falls back to risk-multiple targets if no DOL found.
         """
-        from core import market_structure, order_block, fvg_detector
+        from core import market_structure, order_block, fvg_detector, sr_channels
 
         if risk <= 0 or atr <= 0:
             # Fallback: use percentage-based targets when ATR unavailable
@@ -304,7 +304,21 @@ class BaseStrategy(ABC):
             except Exception:
                 pass
 
-        # ── 4. Previous Session Extremes (score=4) ──
+        # ── 4. S/R Channels (score=5) ──
+        for df in (mtf_df, ltf_df):
+            if df is None:
+                continue
+            try:
+                sr_zones = sr_channels.get_sr_channels(df, max_channels=6)
+                for sr in sr_zones:
+                    center = sr["center"]
+                    if (direction == 1 and center > entry_price) or \
+                       (direction == -1 and center < entry_price):
+                        raw_targets.append((float(center), 5))
+            except Exception:
+                pass
+
+        # ── 5. Previous Session Extremes (score=4) ──
         ref_df = mtf_df if mtf_df is not None else ltf_df
         if ref_df is not None:
             for col_h, col_l in [

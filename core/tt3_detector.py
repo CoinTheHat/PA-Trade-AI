@@ -3,13 +3,11 @@ TT3 (Three Tap) detector module.
 
 ALFA CRYPTO Three Tap konsepti:
 1. Fiyat bir seviyeye uğrar ve tepki alır → likidite oluşur
-2. Aynı seviyeye 2. kez gelir, 1. hareket sonucu oluşan likiditeyi alır, döner
-3. 3. gelişte konsept aktif olur — entry alınır
+2. Aynı seviyeye 2. kez gelir, 1. hareketin likiditesini ALIR, döner
+3. 3. gelişte 2. hareketin likiditesini ALMADAN döner → ENTRY
 
-Mantık:
-- Swing high/low seviyelerini cluster'la (yakın seviyeler = aynı seviye)
-- 3+ kez dokunulan seviyeleri bul
-- Son dokunuş "aktif" ise (fiyat şu an o bölgede) zone döndür
+SL = 2. tap'ın extremity'si (en derin nokta)
+TP = Range ortalaması → karşı sınır (veya DOL)
 """
 
 import numpy as np
@@ -21,63 +19,21 @@ from strategies.base_strategy import calc_atr
 logger = get_logger(__name__)
 
 
-def _cluster_levels(levels: list[tuple[int, float]], tolerance: float) -> list[dict]:
-    """Cluster nearby price levels into groups.
-
-    Args:
-        levels: list of (bar_index, price)
-        tolerance: max distance to be in the same cluster
-
-    Returns list of clusters: {price, touches: [(idx, price)], count}
-    """
-    if not levels:
-        return []
-
-    # Sort by price for clustering
-    sorted_levels = sorted(levels, key=lambda x: x[1])
-    clusters: list[dict] = []
-
-    current_cluster = {"prices": [sorted_levels[0][1]], "touches": [sorted_levels[0]]}
-
-    for i in range(1, len(sorted_levels)):
-        idx, price = sorted_levels[i]
-        cluster_avg = sum(current_cluster["prices"]) / len(current_cluster["prices"])
-
-        if abs(price - cluster_avg) <= tolerance:
-            current_cluster["prices"].append(price)
-            current_cluster["touches"].append((idx, price))
-        else:
-            # Finalize current cluster
-            clusters.append({
-                "price": sum(current_cluster["prices"]) / len(current_cluster["prices"]),
-                "touches": sorted(current_cluster["touches"], key=lambda x: x[0]),
-                "count": len(current_cluster["touches"]),
-            })
-            current_cluster = {"prices": [price], "touches": [(idx, price)]}
-
-    # Finalize last cluster
-    clusters.append({
-        "price": sum(current_cluster["prices"]) / len(current_cluster["prices"]),
-        "touches": sorted(current_cluster["touches"], key=lambda x: x[0]),
-        "count": len(current_cluster["touches"]),
-    })
-
-    return clusters
-
-
 def detect_tt3_zones(
     df: pd.DataFrame,
     lookback: int = 80,
-    min_taps: int = 3,
-    cluster_atr_mult: float = 0.3,
+    cluster_atr_mult: float = 0.5,
 ) -> list[dict]:
-    """Detect Three Tap zones.
+    """Detect Three Tap zones with Alfa Crypto liquidity rules.
 
-    Finds price levels that have been tapped 3+ times (swing highs or swing lows).
-    The zone is active if the most recent tap is recent enough for entry.
+    Scans swing highs/lows for the 3-tap pattern:
+    - Tap 1: touch level, react
+    - Tap 2: sweep tap 1 liquidity (go beyond tap 1), react
+    - Tap 3: touch level WITHOUT sweeping tap 2 → active zone
 
     Returns list of TT3 zone dicts:
-        {direction, top, bottom, level, tap_count, taps, age, strength}
+        {direction, top, bottom, level, tap_count, taps,
+         tap2_extreme, age, strength, side}
     """
     validate_ohlcv(df)
 
@@ -92,7 +48,7 @@ def detect_tt3_zones(
 
     tolerance = atr * cluster_atr_mult
     swings = get_swing_levels(df, lookback=lookback)
-    highs = swings.get("swing_highs", [])
+    highs = swings.get("swing_highs", [])  # [(idx, price), ...]
     lows = swings.get("swing_lows", [])
 
     current_price = float(df["close"].iloc[-1])
@@ -100,80 +56,171 @@ def detect_tt3_zones(
 
     zones = []
 
-    # Cluster swing highs — 3+ taps at resistance = bearish TT3
-    high_clusters = _cluster_levels(highs, tolerance)
-    for cluster in high_clusters:
-        if cluster["count"] < min_taps:
-            continue
-
-        level = cluster["price"]
-        last_tap_idx = cluster["touches"][-1][0]
-        age = n - 1 - last_tap_idx
-
-        # Zone must be recent enough
-        if age > lookback:
-            continue
-
-        # Price must be approaching the level (within 1.5 ATR)
-        if current_price < level - atr * 1.5:
-            continue
-        # Price shouldn't have broken far above (invalidated)
-        if current_price > level + atr * 0.5:
-            continue
-
-        zone_half = tolerance * 0.5
-        zones.append({
-            "direction": -1,  # bearish — resistance being tapped
-            "top": level + zone_half,
-            "bottom": level - zone_half,
-            "level": level,
-            "tap_count": cluster["count"],
-            "taps": cluster["touches"],
-            "age": age,
-            "strength": float(cluster["count"]),
-            "side": "buyside_taps",
-        })
-
-    # Cluster swing lows — 3+ taps at support = bullish TT3
-    low_clusters = _cluster_levels(lows, tolerance)
-    for cluster in low_clusters:
-        if cluster["count"] < min_taps:
-            continue
-
-        level = cluster["price"]
-        last_tap_idx = cluster["touches"][-1][0]
-        age = n - 1 - last_tap_idx
+    # ── Bullish TT3: 3 taps at support (swing lows) ──
+    # Tap 2 must sweep tap 1 (lower low), tap 3 must NOT sweep tap 2
+    low_groups = _find_tt3_patterns(lows, tolerance, side="low")
+    for grp in low_groups:
+        tap3_idx = grp["tap3"][0]
+        age = n - 1 - tap3_idx
 
         if age > lookback:
             continue
 
-        # Price must be approaching the level (within 1.5 ATR)
+        level = grp["level"]
+        # Price must be approaching (within 1.5 ATR)
         if current_price > level + atr * 1.5:
             continue
-        # Price shouldn't have broken far below (invalidated)
-        if current_price < level - atr * 0.5:
+        # Price shouldn't have broken far below tap2 (invalidated)
+        if current_price < grp["tap2_extreme"] - atr * 0.3:
             continue
 
-        zone_half = tolerance * 0.5
+        zone_half = tolerance * 0.4
         zones.append({
-            "direction": 1,  # bullish — support being tapped
+            "direction": 1,
             "top": level + zone_half,
             "bottom": level - zone_half,
             "level": level,
-            "tap_count": cluster["count"],
-            "taps": cluster["touches"],
+            "tap_count": 3,
+            "taps": [grp["tap1"], grp["tap2"], grp["tap3"]],
+            "tap2_extreme": grp["tap2_extreme"],
             "age": age,
-            "strength": float(cluster["count"]),
+            "strength": 3.0,
             "side": "sellside_taps",
         })
 
-    # Sort by recency
-    zones.sort(key=lambda x: x["age"])
+    # ── Bearish TT3: 3 taps at resistance (swing highs) ──
+    # Tap 2 must sweep tap 1 (higher high), tap 3 must NOT sweep tap 2
+    high_groups = _find_tt3_patterns(highs, tolerance, side="high")
+    for grp in high_groups:
+        tap3_idx = grp["tap3"][0]
+        age = n - 1 - tap3_idx
 
+        if age > lookback:
+            continue
+
+        level = grp["level"]
+        # Price must be approaching
+        if current_price < level - atr * 1.5:
+            continue
+        # Price shouldn't have broken far above tap2 (invalidated)
+        if current_price > grp["tap2_extreme"] + atr * 0.3:
+            continue
+
+        zone_half = tolerance * 0.4
+        zones.append({
+            "direction": -1,
+            "top": level + zone_half,
+            "bottom": level - zone_half,
+            "level": level,
+            "tap_count": 3,
+            "taps": [grp["tap1"], grp["tap2"], grp["tap3"]],
+            "tap2_extreme": grp["tap2_extreme"],
+            "age": age,
+            "strength": 3.0,
+            "side": "buyside_taps",
+        })
+
+    zones.sort(key=lambda x: x["age"])
     logger.debug("TT3 zones detected: %d (lookback=%d)", len(zones), lookback)
     return zones[:6]
 
 
+def _find_tt3_patterns(
+    swings: list[tuple[int, float]],
+    tolerance: float,
+    side: str,
+) -> list[dict]:
+    """Find valid 3-tap patterns with liquidity sweep rules.
+
+    For lows (bullish):
+        tap2 < tap1 (sweeps liquidity), tap3 > tap2 (doesn't sweep)
+    For highs (bearish):
+        tap2 > tap1 (sweeps liquidity), tap3 < tap2 (doesn't sweep)
+
+    Returns list of {tap1, tap2, tap3, tap2_extreme, level}
+    """
+    if len(swings) < 3:
+        return []
+
+    # Sort by time
+    sorted_swings = sorted(swings, key=lambda x: x[0])
+    patterns = []
+
+    for i in range(len(sorted_swings) - 2):
+        tap1_idx, tap1_price = sorted_swings[i]
+
+        for j in range(i + 1, len(sorted_swings) - 1):
+            tap2_idx, tap2_price = sorted_swings[j]
+
+            # Tap 1 and tap 2 must be near the same level
+            if abs(tap1_price - tap2_price) > tolerance * 1.5:
+                continue
+
+            if side == "low":
+                # Tap 2 must sweep tap 1: tap2 < tap1 (lower low)
+                if tap2_price >= tap1_price:
+                    continue
+            else:
+                # Tap 2 must sweep tap 1: tap2 > tap1 (higher high)
+                if tap2_price <= tap1_price:
+                    continue
+
+            for k in range(j + 1, len(sorted_swings)):
+                tap3_idx, tap3_price = sorted_swings[k]
+
+                # Tap 3 must be near the same level as tap 1/2
+                avg_level = (tap1_price + tap2_price) / 2
+                if abs(tap3_price - avg_level) > tolerance * 1.5:
+                    continue
+
+                if side == "low":
+                    # Tap 3 must NOT sweep tap 2: tap3 > tap2
+                    if tap3_price <= tap2_price:
+                        continue
+                    tap2_extreme = tap2_price  # lowest point (SL)
+                else:
+                    # Tap 3 must NOT sweep tap 2: tap3 < tap2
+                    if tap3_price >= tap2_price:
+                        continue
+                    tap2_extreme = tap2_price  # highest point (SL)
+
+                level = (tap1_price + tap2_price + tap3_price) / 3
+
+                patterns.append({
+                    "tap1": (tap1_idx, tap1_price),
+                    "tap2": (tap2_idx, tap2_price),
+                    "tap3": (tap3_idx, tap3_price),
+                    "tap2_extreme": tap2_extreme,
+                    "level": level,
+                })
+                break  # found valid tap3, don't look further
+            break  # found valid tap2, don't look further
+
+    # Deduplicate by proximity
+    return _deduplicate_tt3(patterns, tolerance)
+
+
+def _deduplicate_tt3(patterns: list[dict], tolerance: float) -> list[dict]:
+    """Remove overlapping TT3 patterns, keep most recent."""
+    if not patterns:
+        return patterns
+
+    # Sort by recency (tap3 index, most recent first)
+    patterns.sort(key=lambda x: -x["tap3"][0])
+    result = []
+
+    for p in patterns:
+        duplicate = False
+        for r in result:
+            if abs(p["level"] - r["level"]) <= tolerance:
+                duplicate = True
+                break
+        if not duplicate:
+            result.append(p)
+
+    return result
+
+
 def get_active_tt3s(df: pd.DataFrame, lookback: int = 80) -> list[dict]:
-    """PA Engine-compatible wrapper: returns zones with top/bottom/strength/age."""
+    """PA Engine-compatible wrapper."""
     return detect_tt3_zones(df, lookback=lookback)

@@ -90,7 +90,7 @@ def detect_ranges(
             total_touches = top_touches + bottom_touches
             if total_touches < min_touches:
                 continue
-            if top_touches < 1 or bottom_touches < 1:
+            if top_touches < 2 or bottom_touches < 2:
                 continue
 
             midpoint = (range_top + range_low) / 2

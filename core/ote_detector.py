@@ -178,10 +178,13 @@ def get_active_otes(df: pd.DataFrame, lookback: int = 80) -> list[dict]:
 
 
 def _calc_fib_levels(swing_high: float, swing_low: float, direction: int) -> dict:
-    """Calculate Fibonacci retracement and extension levels.
+    """Calculate Fibonacci retracement and extension levels (Sihirli Fibo).
 
     Retracement (pullback levels):
-        0.5, 0.618, 0.705, 0.786
+        0.5, 0.618, 0.65, 0.705, 0.786
+
+    Golden Zone (entry): 0.5 – 0.65
+    Stop Zone: 0.705 – 0.786  (SL placed beyond 0.786)
 
     Extensions (target levels):
         -0.236, -0.618, -1.0
@@ -192,10 +195,15 @@ def _calc_fib_levels(swing_high: float, swing_low: float, direction: int) -> dic
         # Bullish: retracement from high towards low
         fib_50 = swing_high - rng * 0.5
         fib_618 = swing_high - rng * 0.618
+        fib_65 = swing_high - rng * 0.65
         fib_705 = swing_high - rng * 0.705
         fib_786 = swing_high - rng * 0.786
-        golden_top = fib_618
-        golden_bottom = fib_786
+        # Entry zone: 0.5 – 0.65
+        golden_top = fib_50
+        golden_bottom = fib_65
+        # Stop zone: 0.705 – 0.786 (SL just below 0.786)
+        stop_top = fib_705
+        stop_bottom = fib_786
         # Extensions above swing high
         ext_236 = swing_high + rng * 0.236
         ext_618 = swing_high + rng * 0.618
@@ -204,10 +212,15 @@ def _calc_fib_levels(swing_high: float, swing_low: float, direction: int) -> dic
         # Bearish: retracement from low towards high
         fib_50 = swing_low + rng * 0.5
         fib_618 = swing_low + rng * 0.618
+        fib_65 = swing_low + rng * 0.65
         fib_705 = swing_low + rng * 0.705
         fib_786 = swing_low + rng * 0.786
-        golden_top = fib_786
-        golden_bottom = fib_618
+        # Entry zone: 0.5 – 0.65
+        golden_top = fib_65
+        golden_bottom = fib_50
+        # Stop zone: 0.705 – 0.786 (SL just above 0.786)
+        stop_top = fib_786
+        stop_bottom = fib_705
         # Extensions below swing low
         ext_236 = swing_low - rng * 0.236
         ext_618 = swing_low - rng * 0.618
@@ -216,10 +229,13 @@ def _calc_fib_levels(swing_high: float, swing_low: float, direction: int) -> dic
     return {
         "fib_50": fib_50,
         "fib_618": fib_618,
+        "fib_65": fib_65,
         "fib_705": fib_705,
         "fib_786": fib_786,
         "golden_top": golden_top,
         "golden_bottom": golden_bottom,
+        "stop_top": stop_top,
+        "stop_bottom": stop_bottom,
         "ext_236": ext_236,
         "ext_618": ext_618,
         "ext_100": ext_100,

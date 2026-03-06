@@ -16,7 +16,7 @@ from typing import Awaitable, Callable, Optional
 import pandas as pd
 
 from backtest.backtester import Backtester, BacktestTrade, BacktestResult
-from core.signal_engine import Signal, generate_signal
+from core.signal_engine import Signal
 from core.risk_manager import calculate_rr
 from core.utils import get_logger
 

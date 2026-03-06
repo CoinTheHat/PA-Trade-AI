@@ -96,41 +96,51 @@ def detect_order_blocks(
             swing_high_breached = True
             already_pending = any(p['is_bullish'] and abs(p['level'] - last_swing_high) < 1e-8 for p in pending_obs)
             if not already_pending:
-                for j in range(1, 150): # Lookback limit
-                    idx = i - j
-                    if idx <= last_swing_high_bar or idx < 0:
-                        break
-                    if close[idx] < open_[idx]: # Bearish candle before breach
-                        pending_obs.append({
-                            'level': last_swing_high,
-                            'ob_bar': idx,
-                            'top': high[idx],
-                            'bot': low[idx],
-                            'vol': vol[idx],
-                            'is_bullish': True,
-                            'breach_bar': i
-                        })
-                        break
+                # Find reversal point (lowest low between swing high and breach)
+                seg_start = last_swing_high_bar + 1
+                if seg_start < i:
+                    seg_low_vals = low[seg_start:i]
+                    reversal_idx = seg_start + int(np.argmin(seg_low_vals))
+
+                    # OB = last RED candle at/near the reversal (before impulsive rally)
+                    search_from = min(reversal_idx + 2, i - 1)
+                    for idx in range(search_from, max(seg_start - 1, -1), -1):
+                        if close[idx] < open_[idx]:  # Bearish candle
+                            pending_obs.append({
+                                'level': last_swing_high,
+                                'ob_bar': idx,
+                                'top': high[idx],
+                                'bot': low[idx],
+                                'vol': vol[idx],
+                                'is_bullish': True,
+                                'breach_bar': i
+                            })
+                            break
                         
         if low_breached:
             swing_low_breached = True
             already_pending = any(not p['is_bullish'] and abs(p['level'] - last_swing_low) < 1e-8 for p in pending_obs)
             if not already_pending:
-                for j in range(1, 150):
-                    idx = i - j
-                    if idx <= last_swing_low_bar or idx < 0:
-                        break
-                    if close[idx] > open_[idx]: # Bullish candle before breach
-                        pending_obs.append({
-                            'level': last_swing_low,
-                            'ob_bar': idx,
-                            'top': high[idx],
-                            'bot': low[idx],
-                            'vol': vol[idx],
-                            'is_bullish': False,
-                            'breach_bar': i
-                        })
-                        break
+                # Find reversal point (highest high between swing low and breach)
+                seg_start = last_swing_low_bar + 1
+                if seg_start < i:
+                    seg_high_vals = high[seg_start:i]
+                    reversal_idx = seg_start + int(np.argmax(seg_high_vals))
+
+                    # OB = last GREEN candle at/near the reversal (before impulsive drop)
+                    search_from = min(reversal_idx + 2, i - 1)
+                    for idx in range(search_from, max(seg_start - 1, -1), -1):
+                        if close[idx] > open_[idx]:  # Bullish candle
+                            pending_obs.append({
+                                'level': last_swing_low,
+                                'ob_bar': idx,
+                                'top': high[idx],
+                                'bot': low[idx],
+                                'vol': vol[idx],
+                                'is_bullish': False,
+                                'breach_bar': i
+                            })
+                            break
                         
         # Must CONFIRM with Market Structure Break (Close beyond pivot)
         bullish_msb = not np.isnan(last_swing_high) and close[i] > last_swing_high and close[i-1] <= last_swing_high
@@ -385,14 +395,26 @@ def detect_breaker_blocks(
                 d_bar = zz_points[d_idx][0]
 
                 if e_price < c_price and d_bar > c_bar:
-                    # Search from D backward to C for first GREEN candle
-                    for j in range(d_bar, c_bar - 1, -1):
-                        if j < 0 or j >= n:
-                            continue
-                        if close[j] > open_[j]:  # Green candle
-                            breaker[i] = 1  # Bullish breaker
-                            breaker_top[i] = high[j]
-                            breaker_bottom[i] = low[j]
+                    # Impulsiveness check: MSB must be a strong single move
+                    mss_range = abs(close[i] - close[i - 1]) if i > 0 else 0
+                    avg_range = np.mean(np.abs(close[max(0, i-14):i] - open_[max(0, i-14):i]))
+                    if avg_range > 0 and mss_range < avg_range * 1.0:
+                        mss_dir = 1
+                        continue  # weak break, not impulsive enough
+
+                    # Breaker = D→E dusus bacaginda, ilk KIRMIZI mumdan
+                    # hemen onceki YESIL mum (dususu baslatan hareketin
+                    # ilk kirmizi mumundan onceki ters mum)
+                    e_bar = zz_points[e_idx][0]
+                    for j in range(d_bar, min(e_bar + 1, n)):
+                        if close[j] < open_[j]:  # First red candle
+                            # Breaker = green candle just before this
+                            for k in range(j - 1, max(d_bar - 2, -1), -1):
+                                if 0 <= k < n and close[k] >= open_[k]:
+                                    breaker[i] = 1
+                                    breaker_top[i] = high[k]
+                                    breaker_bottom[i] = low[k]
+                                    break
                             break
 
             mss_dir = 1
@@ -423,14 +445,26 @@ def detect_breaker_blocks(
                 d_bar = zz_points[d_idx][0]
 
                 if e_price > c_price and d_bar > c_bar:
-                    # Search from D backward to C for first RED candle
-                    for j in range(d_bar, c_bar - 1, -1):
-                        if j < 0 or j >= n:
-                            continue
-                        if close[j] < open_[j]:  # Red candle
-                            breaker[i] = -1  # Bearish breaker
-                            breaker_top[i] = high[j]
-                            breaker_bottom[i] = low[j]
+                    # Impulsiveness check: MSB must be a strong single move
+                    mss_range = abs(close[i] - close[i - 1]) if i > 0 else 0
+                    avg_range = np.mean(np.abs(close[max(0, i-14):i] - open_[max(0, i-14):i]))
+                    if avg_range > 0 and mss_range < avg_range * 1.0:
+                        mss_dir = -1
+                        continue  # weak break, not impulsive enough
+
+                    # Breaker = D→E yukselis bacaginda, ilk YESIL mumdan
+                    # hemen onceki KIRMIZI mum (yukselisi baslatan hareketin
+                    # ilk yesil mumundan onceki ters mum)
+                    e_bar = zz_points[e_idx][0]
+                    for j in range(d_bar, min(e_bar + 1, n)):
+                        if close[j] > open_[j]:  # First green candle
+                            # Breaker = red candle just before this
+                            for k in range(j - 1, max(d_bar - 2, -1), -1):
+                                if 0 <= k < n and close[k] <= open_[k]:
+                                    breaker[i] = -1
+                                    breaker_top[i] = high[k]
+                                    breaker_bottom[i] = low[k]
+                                    break
                             break
 
             mss_dir = -1

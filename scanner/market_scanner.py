@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.utils import get_logger, load_json_config
-from core.signal_engine import generate_signal, load_strategy, Signal
+from core.signal_engine import load_strategy, Signal
 from exchange.base_exchange import BaseExchange
 from execution.order_manager import OrderManager
 from execution.position_manager import PositionManager
@@ -925,17 +925,8 @@ class MarketScanner:
 
             return None
 
-        # Strategy-based signal generation (rule-based PA Engine)
-        signal = await generate_signal(
-            df_dict=df_dict,
-            strategy=self.strategy,
-            config=config,
-            risk_config=self.risk_config,
-            account_state=account_state,
-            force_entry=force_entry,
-            ai_config=self.config.get("ai"),
-        )
-        return self._post_filters(signal, df_dict, config)
+        # Legacy strategy pipeline removed — PA Engine is sole decision maker
+        return None
 
     async def analyze_pair(self, pair: str) -> dict:
         """Analyze a pair — dual-setup Algola-style output with chart.

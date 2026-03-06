@@ -77,6 +77,7 @@ CLR_CURRENT = "#888888"
 CLR_RANGE = "#607D8B"
 CLR_FTR = "#E91E63"  # Pink — distinct from OB(orange), FVG(blue)
 CLR_BREAKER = "#00BCD4"  # Cyan — distinct from OB, FVG, FTR
+CLR_SR = "#78909C"  # Blue-grey — S/R channel zones
 
 # Max levels to draw (prevent clutter)
 MAX_LEVELS = 4
@@ -184,6 +185,7 @@ def generate_chart(
         price_max = float(df["High"].max())
         price_range = price_max - price_min
         current_price = analysis_data.get("current_price", float(df["Close"].iloc[-1]))
+        chart_tf = analysis_data.get("timeframe", "1H").lower()
 
         # Track drawn levels to avoid overlap
         drawn_levels = []
@@ -241,7 +243,18 @@ def generate_chart(
             bottom = ob.get("bottom", 0)
             top = ob.get("top", 0)
             if bottom > 0 and top > 0 and _in_view(bottom, top, price_min, price_max):
-                ax.axhspan(bottom, top, alpha=0.15, color=CLR_OB, zorder=1)
+                x_start = _zone_x_start(ob, n_bars, chart_tf)
+                width = n_bars - x_start
+                rect = mpatches.FancyBboxPatch(
+                    (x_start, bottom), width, top - bottom,
+                    boxstyle="square,pad=0", alpha=0.15, color=CLR_OB, zorder=1,
+                )
+                ax.add_patch(rect)
+                # Left edge marker — shows where OB started
+                ax.plot(
+                    [x_start, x_start], [bottom, top],
+                    color=CLR_OB, linewidth=2.5, alpha=0.8, zorder=2,
+                )
                 mid = (bottom + top) / 2
                 _ob_tf = ob.get("tf", "").upper()
                 _ob_dir = "Bull" if ob.get("direction", 0) == 1 else "Bear"
@@ -251,13 +264,51 @@ def generate_chart(
                     color=CLR_OB, fontsize=10, va="center", alpha=0.9, fontweight="bold",
                 )
 
+        # ── 4. FVG zones ────────────────────────────────────────────
+        fvgs = analysis_data.get("fvgs", [])
+        for fvg in fvgs[:MAX_LEVELS]:
+            bottom = fvg.get("bottom", 0)
+            top = fvg.get("top", 0)
+            if bottom > 0 and top > 0 and _in_view(bottom, top, price_min, price_max):
+                x_start = _zone_x_start(fvg, n_bars, chart_tf)
+                width = n_bars - x_start
+                rect = mpatches.FancyBboxPatch(
+                    (x_start, bottom), width, top - bottom,
+                    boxstyle="square,pad=0", alpha=0.12, color=CLR_FVG, zorder=1,
+                )
+                ax.add_patch(rect)
+                # Left edge marker
+                ax.plot(
+                    [x_start, x_start], [bottom, top],
+                    color=CLR_FVG, linewidth=2.0, alpha=0.7, zorder=2,
+                )
+                mid = (bottom + top) / 2
+                _fvg_tf = fvg.get("tf", "").upper()
+                _fvg_dir = "Bull" if fvg.get("direction", 0) == 1 else "Bear"
+                ax.text(
+                    n_bars + 0.5, mid,
+                    f" FVG {_fvg_tf} {_fvg_dir}",
+                    color=CLR_FVG, fontsize=10, va="center", alpha=0.9, fontweight="bold",
+                )
+
         # ── 4b. FTR zones ────────────────────────────────────────────
         ftrs = analysis_data.get("ftrs", [])
         for ftr in ftrs[:MAX_LEVELS]:
             bottom = ftr.get("bottom", 0)
             top = ftr.get("top", 0)
             if bottom > 0 and top > 0 and _in_view(bottom, top, price_min, price_max):
-                ax.axhspan(bottom, top, alpha=0.15, color=CLR_FTR, zorder=1)
+                x_start = _zone_x_start(ftr, n_bars, chart_tf)
+                width = n_bars - x_start
+                rect = mpatches.FancyBboxPatch(
+                    (x_start, bottom), width, top - bottom,
+                    boxstyle="square,pad=0", alpha=0.15, color=CLR_FTR, zorder=1,
+                )
+                ax.add_patch(rect)
+                # Left edge marker
+                ax.plot(
+                    [x_start, x_start], [bottom, top],
+                    color=CLR_FTR, linewidth=2.0, alpha=0.7, zorder=2,
+                )
                 mid = (bottom + top) / 2
                 _ftr_tf = ftr.get("tf", "").upper()
                 _ftr_dir = "Bull" if ftr.get("direction", 0) == 1 else "Bear"
@@ -265,6 +316,30 @@ def generate_chart(
                     n_bars + 0.5, mid,
                     f" FTR {_ftr_tf} {_ftr_dir}",
                     color=CLR_FTR, fontsize=10, va="center", alpha=0.9, fontweight="bold",
+                )
+
+        # ── 4c. S/R Channel zones ─────────────────────────────────────
+        sr_channels_data = analysis_data.get("sr_channels", [])
+        for sr in sr_channels_data[:MAX_LEVELS]:
+            bottom = sr.get("bottom", 0)
+            top = sr.get("top", 0)
+            if bottom > 0 and top > 0 and _in_view(bottom, top, price_min, price_max):
+                # Full-width zone (S/R channels don't have a specific bar start)
+                rect = mpatches.FancyBboxPatch(
+                    (0, bottom), n_bars, top - bottom,
+                    boxstyle="square,pad=0", alpha=0.08, color=CLR_SR, zorder=1,
+                )
+                ax.add_patch(rect)
+                # Top and bottom lines
+                ax.axhline(y=top, color=CLR_SR, linestyle=":", linewidth=0.8, alpha=0.4, zorder=1)
+                ax.axhline(y=bottom, color=CLR_SR, linestyle=":", linewidth=0.8, alpha=0.4, zorder=1)
+                mid = (bottom + top) / 2
+                _sr_tf = sr.get("tf", "").upper()
+                _sr_str = sr.get("strength", 0)
+                ax.text(
+                    n_bars + 0.5, mid,
+                    f" S/R {_sr_tf} ({_sr_str})",
+                    color=CLR_SR, fontsize=9, va="center", alpha=0.9,
                 )
 
         # ── 5 & 6. Support & Resistance levels ──────────────────────
@@ -505,6 +580,10 @@ def generate_chart(
         legend_patches = []
         if obs:
             legend_patches.append(mpatches.Patch(color=CLR_OB, alpha=0.3, label="OB"))
+        if fvgs:
+            legend_patches.append(mpatches.Patch(color=CLR_FVG, alpha=0.3, label="FVG"))
+        if sr_channels_data:
+            legend_patches.append(mpatches.Patch(color=CLR_SR, alpha=0.3, label="S/R"))
         if supports:
             legend_patches.append(mpatches.Patch(color=CLR_SUPPORT, alpha=0.7, label="Destek"))
         if resistances:
@@ -564,6 +643,40 @@ def generate_chart(
 
 
 # ── Helper functions ──────────────────────────────────────────────────────
+
+
+_TF_MINUTES = {
+    "1m": 1, "5m": 5, "15m": 15, "30m": 30,
+    "1h": 60, "4h": 240, "1d": 1440, "1w": 10080,
+}
+
+
+def _zone_x_start(zone: dict, chart_df_len: int, chart_tf: str = "1h") -> int:
+    """Calculate x-axis start position for a zone rectangle.
+
+    The zone's 'bar_index' is relative to its source DataFrame (bar_count long).
+    The chart shows the last `chart_df_len` bars of the chart_tf.
+    When zone TF differs from chart TF, we scale by the ratio.
+
+    Returns x position (0-based), clamped to 0 if zone formed before visible range.
+    """
+    bar_index = zone.get("bar_index")
+    bar_count = zone.get("bar_count")
+    if bar_index is None or bar_count is None:
+        return 0  # fallback: full width
+    # How many bars from the END of the source df was this zone formed?
+    bars_from_end = bar_count - 1 - bar_index
+
+    # Scale if zone TF differs from chart TF
+    zone_tf = zone.get("tf", chart_tf).lower()
+    zone_mins = _TF_MINUTES.get(zone_tf, 60)
+    chart_mins = _TF_MINUTES.get(chart_tf.lower(), 60)
+    if chart_mins > 0 and zone_mins != chart_mins:
+        bars_from_end = int(bars_from_end * zone_mins / chart_mins)
+
+    # Convert to chart x position
+    x = chart_df_len - 1 - bars_from_end
+    return max(0, x)
 
 
 def _in_view(bottom: float, top: float, price_min: float, price_max: float) -> bool:
@@ -641,6 +754,7 @@ def extract_analysis_data(
         "obs": [],
         "ftrs": [],
         "breakers": [],
+        "sr_channels": [],
         "supports": [],
         "resistances": [],
         "sellside_liq": None,
@@ -660,6 +774,8 @@ def extract_analysis_data(
                     "top": fvg["top"],
                     "direction": fvg["direction"],
                     "tf": search_tf,
+                    "bar_index": fvg.get("index"),
+                    "bar_count": len(search_df),
                 })
         except Exception as e:
             logger.debug("FVG collection failed for %s: %s", search_tf, e)
@@ -676,6 +792,8 @@ def extract_analysis_data(
                     "direction": ob["direction"],
                     "strength": ob.get("strength", 0),
                     "tf": search_tf,
+                    "bar_index": ob.get("index"),
+                    "bar_count": len(search_df),
                 })
         except Exception as e:
             logger.debug("OB collection failed for %s: %s", search_tf, e)
@@ -692,6 +810,8 @@ def extract_analysis_data(
                     "top": ftr["top"],
                     "direction": ftr["direction"],
                     "tf": search_tf,
+                    "bar_index": ftr.get("index"),
+                    "bar_count": len(search_df),
                 })
         except Exception as e:
             logger.debug("FTR collection failed for %s: %s", search_tf, e)
@@ -801,10 +921,19 @@ def extract_analysis_data(
     # ── S/R Channels (LonesomeTheBlue pivot clustering) ──────────
     try:
         from core.sr_channels import get_sr_channels
-        for sr_tf, sr_df in [(htf, htf_df), (mtf, mtf_df), (ltf, ltf_df)]:
+        for sr_tf, sr_df in [(htf, htf_df), (mtf, mtf_df)]:
             channels = get_sr_channels(sr_df, prd=10, channel_w_pct=5.0, loopback=290, min_strength=1, max_channels=3)
             for ch in channels:
-                entry = {
+                sr_entry = {
+                    "price": ch["center"],
+                    "bottom": ch["bottom"],
+                    "top": ch["top"],
+                    "strength": int(ch["strength"]),
+                    "tf": sr_tf,
+                }
+                data["sr_channels"].append(sr_entry)
+                # Also add to S/R lines for scoring
+                level_entry = {
                     "price": ch["center"],
                     "bottom": ch["bottom"],
                     "top": ch["top"],
@@ -812,9 +941,10 @@ def extract_analysis_data(
                     "label": f"SR Channel ({sr_tf})",
                 }
                 if ch["center"] < current_price:
-                    data["supports"].append(entry)
+                    data["supports"].append(level_entry)
                 else:
-                    data["resistances"].append(entry)
+                    data["resistances"].append(level_entry)
+        data["sr_channels"] = data["sr_channels"][:MAX_LEVELS]
     except Exception as e:
         logger.debug("SR channel collection failed: %s", e)
 

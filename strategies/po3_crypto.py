@@ -235,32 +235,23 @@ class Po3Crypto(BaseStrategy):
 
         manipulation["poi_tapped"] = poi_conf
 
-        # Displacement check — strong momentum candle after manipulation
-        from core.signal_engine import has_displacement
-        if not has_displacement(ltf_df, direction, lookback=8):
-            return self._no_setup("Manipulation var ama displacement yok")
+        # Recovery check — price must be back INSIDE the box (Alfa Crypto PO3 rule)
+        # Sapma sonrası fiyat range içine geri girmeli
+        if direction == 1:
+            # Bullish: price must have recovered above box_low
+            if current_price < box_low:
+                return self._no_setup("Sapma sonrasi fiyat henuz range icine donmedi")
+        else:
+            # Bearish: price must have recovered below box_high
+            if current_price > box_high:
+                return self._no_setup("Sapma sonrasi fiyat henuz range icine donmedi")
 
-        # Distribution confirmation: LTF BOS/CHoCH
-        has_distribution = False
-        conf_type = ""
+        # Optional confirmations (bonus, not required for setup validity)
+        conf_type = "recovery"
         for col in ("choch", "bos"):
             if col in ltf_df.columns and (ltf_df[col].iloc[-6:] == direction).any():
-                has_distribution = True
                 conf_type = col
                 break
-
-        if not has_distribution:
-            return self._no_setup("Distribution confirmation yok (BOS/CHoCH bekleniyor)")
-
-        # FVG refinement
-        best_fvg = None
-        try:
-            fvgs = fvg_detector.get_active_fvgs(ltf_df, lookback=cfg["fvg_lookback"])
-            aligned = [f for f in fvgs if f["direction"] == direction]
-            if aligned:
-                best_fvg = aligned[0]
-        except Exception:
-            pass
 
         return {
             "setup_valid": True,
@@ -272,39 +263,52 @@ class Po3Crypto(BaseStrategy):
             "range_pct": range_pct,
             "manipulation": manipulation,
             "distribution_confirm": conf_type,
-            "best_fvg": best_fvg,
         }
 
     def get_entry(self, df_dict: dict[str, pd.DataFrame], analysis: dict) -> Optional[EntrySetup]:
+        """PO3 entry: sapma sonrası fiyat range içine dönünce giriş, range diğer tarafı hedef."""
         if not analysis or not analysis.get("setup_valid"):
             return None
 
         direction = int(analysis["setup_direction"])
         ltf_df = self._get_tf_by_role(df_dict, "ltf")
-        mtf_df = self._get_tf_by_role(df_dict, "mtf")
         if ltf_df is None:
             return None
-        if mtf_df is None:
-            mtf_df = ltf_df
         current_price = float(ltf_df["close"].iloc[-1])
-
-        fvg = analysis.get("best_fvg")
-        if fvg:
-            entry_price = float(fvg["midpoint"])
-            entry_type = "limit"
-        else:
-            entry_price = current_price
-            entry_type = "market"
-
         atr = calc_atr(ltf_df)
-        ref_level = float(analysis["manipulation"]["sweep_price"])
-        result = self.calc_structural_sl_tp(direction, entry_price, ref_level, ltf_df, mtf_df, atr)
-        if result is None:
-            return None
-        stop_loss, tp1, tp2 = result
+
+        box_high = float(analysis["box_high"])
+        box_low = float(analysis["box_low"])
+        range_width = box_high - box_low
+        sweep_price = float(analysis["manipulation"]["sweep_price"])
+
+        # Entry: current price (market) — already confirmed inside box by analyze()
+        entry_price = current_price
+        entry_type = "market"
+
+        # SL: below/above manipulation sweep extreme + ATR buffer
+        # TP1: opposite side of the range
+        # TP2: beyond opposite side (1.5x range extension)
+        if direction == 1:
+            # Long: sapma aşağı oldu → fiyat range'e döndü
+            # SL: box_low altı (range'den tekrar çıkarsa setup bozuldu)
+            # TP: box_high (range diğer ucu) ve ötesi
+            stop_loss = box_low - atr * 0.2
+            tp1 = box_high
+            tp2 = box_high + range_width * 0.5  # expansion
+        else:
+            # Short: sapma yukarı oldu → fiyat range'e döndü
+            # SL: box_high üstü (range'den tekrar çıkarsa setup bozuldu)
+            # TP: box_low (range diğer ucu) ve ötesi
+            stop_loss = box_high + atr * 0.2
+            tp1 = box_low
+            tp2 = box_low - range_width * 0.5  # expansion
 
         from core.risk_manager import calculate_rr
         cfg = self.get_config()
+        risk = abs(entry_price - stop_loss)
+        if risk <= 0:
+            return None
         rr_tp1 = calculate_rr(entry_price, stop_loss, tp1)
         rr_final = calculate_rr(entry_price, stop_loss, tp2)
         if rr_tp1 < cfg["min_rr_tp1"] or rr_final < cfg["min_rr"]:
@@ -317,13 +321,12 @@ class Po3Crypto(BaseStrategy):
             entry_type=entry_type,
             stop_loss=round(stop_loss, 8),
             take_profit=[round(tp1, 8), round(tp2, 8)],
-            trigger_reason=f"PO3 Crypto ({analysis['manipulation']['side']} into {analysis['manipulation']['poi_tapped']} + {analysis['distribution_confirm']})",
+            trigger_reason=f"PO3 Crypto ({analysis['manipulation']['side']} into {analysis['manipulation']['poi_tapped']} → box recovery)",
             metadata={
                 "strategy": "po3_crypto",
                 "base_confidence": BASE_CONFIDENCE,
                 "range_pct": round(float(analysis.get("range_pct", 0.0)), 2),
                 "distribution_confirm": analysis.get("distribution_confirm", ""),
-                "fvg_refined_entry": bool(fvg),
                 "rr_tp1": round(rr_tp1, 2),
                 "rr_final": round(rr_final, 2),
             },
