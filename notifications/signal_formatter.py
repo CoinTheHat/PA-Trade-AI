@@ -178,7 +178,8 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
 
     entry_p = _fmt_price(signal.entry_price)
     sl_p = _fmt_price(signal.stop_loss)
-    rr = _calc_rr(signal.entry_price, signal.stop_loss, signal.take_profit[-1]) if signal.take_profit else 0
+    tp_for_rr = signal.take_profit[min(1, len(signal.take_profit) - 1)] if signal.take_profit else 0
+    rr = _calc_rr(signal.entry_price, signal.stop_loss, tp_for_rr) if signal.take_profit else 0
 
     # SL percentage
     sl_pct = abs(signal.entry_price - signal.stop_loss) / signal.entry_price * 100
