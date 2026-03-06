@@ -1189,6 +1189,7 @@ class MarketScanner:
         ai_commentary = ""
         ai_score_display = ""
         setups = []  # dual-setup list for /analyze
+        limit_zones = []  # pending limit entry zones
 
         # ── PA Engine branch: deterministic dual-setup analysis ────────
         decision_mode = self.config.get("decision_mode", "pa_engine")
@@ -1278,6 +1279,9 @@ class MarketScanner:
                     signal = setups[0]["signal"]
                     score = setups[0]["confidence"]
                     ai_commentary = setups[0].get("analysis", "")
+
+                # Always capture limit zones for /analyze display
+                limit_zones = pa_result.limit_zones
 
             except Exception as e:
                 logger.error("PA Engine analyze failed for %s: %s", pair, e)
@@ -1565,6 +1569,22 @@ class MarketScanner:
                 f"\u26a0\ufe0f <i>Bu bir yap\u0131sal analiz sonucudur. PA motorunun kesin sinyal "
                 f"ko\u015fullar\u0131 kar\u015f\u0131lanm\u0131\u015ft\u0131r. \u0130\u015flem kararlar\u0131n\u0131z\u0131 kendi sorumlulu\u011funuzda verin.</i>",
             ])
+
+            # Append limit zones if any
+            if limit_zones:
+                lines.append("")
+                lines.append(f"\u2501" * 16)
+                lines.append(f"\U0001f4cd <b>Limit Giri\u015f B\u00f6lgeleri:</b>")
+                for lz in limit_zones[:4]:
+                    _lz_dir = "\U0001f7e2 LONG" if lz.direction == "long" else "\U0001f534 SHORT"
+                    lines.append(
+                        f"\u2022 {lz.label} | {_lz_dir} | "
+                        f"Giri\u015f: {_fmt_price(lz.entry_price)} | "
+                        f"SL: {_fmt_price(lz.stop_loss)} | "
+                        f"R:R: {lz.risk_reward:.1f} | "
+                        f"Skor: {lz.score} | "
+                        f"Uzakl\u0131k: %{lz.distance_pct:.1f}"
+                    )
         elif has_setup and signal:
             # ── FALLBACK: single setup from scan_pair ──
             dir_emoji = "\U0001f7e2" if signal.direction == "long" else "\U0001f534"
@@ -1637,6 +1657,22 @@ class MarketScanner:
                 f"\u23f3 <b>AI \u00d6nerisi: BEKLE</b> \u2014 Uygun pozisyon bulunamad\u0131.",
                 f"\u26a0\ufe0f <i>Fiyat \u00f6nemli bir seviyeye geldi\u011finde sinyal verilecek.</i>",
             ]
+
+            # Show limit zones even when no immediate setup
+            if limit_zones:
+                lines.append("")
+                lines.append(f"\u2501" * 16)
+                lines.append(f"\U0001f4cd <b>Limit Giri\u015f B\u00f6lgeleri:</b>")
+                for lz in limit_zones[:4]:
+                    _lz_dir = "\U0001f7e2 LONG" if lz.direction == "long" else "\U0001f534 SHORT"
+                    lines.append(
+                        f"\u2022 {lz.label} | {_lz_dir} | "
+                        f"Giri\u015f: {_fmt_price(lz.entry_price)} | "
+                        f"SL: {_fmt_price(lz.stop_loss)} | "
+                        f"R:R: {lz.risk_reward:.1f} | "
+                        f"Skor: {lz.score} | "
+                        f"Uzakl\u0131k: %{lz.distance_pct:.1f}"
+                    )
 
         lines = [l for l in lines if l is not None]
         analysis_text = "\n".join(lines)

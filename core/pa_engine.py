@@ -99,10 +99,26 @@ class ConceptMatch:
 
 
 @dataclass
+class LimitZone:
+    """A zone where a limit order could be placed (price hasn't arrived yet)."""
+    zone_type: str        # "ob", "fvg", "ftr", "breaker", "qml", "ote"
+    direction: str        # "long" / "short"
+    entry_price: float    # zone edge for limit entry
+    stop_loss: float
+    take_profit: list[float]
+    risk_reward: float
+    timeframe: str
+    score: int            # 0-100 quality score
+    distance_pct: float   # % distance from current price
+    label: str            # display label
+
+
+@dataclass
 class PAEngineResult:
     matches: list[ConceptMatch] = field(default_factory=list)
     best_match: Optional[ConceptMatch] = None
     market_context: dict = field(default_factory=dict)
+    limit_zones: list[LimitZone] = field(default_factory=list)
 
 
 # ── Concept base scores ─────────────────────────────────────────────
@@ -223,11 +239,155 @@ class PAEngine:
             ]
         valid.sort(key=lambda m: -m.total_score)
 
+        # Collect pending limit zones in force (analyze) mode
+        limit_zones: list[LimitZone] = []
+        if force:
+            matched_zones = {id(m.primary_zone) for m in valid}
+            limit_zones = self._collect_limit_zones(
+                zones, matched_zones, context, current_price, atr, df_dict,
+            )
+
         return PAEngineResult(
             matches=valid,
             best_match=valid[0] if valid else None,
             market_context=context,
+            limit_zones=limit_zones,
         )
+
+    # ── Limit Zone Collection (for /analyze) ─────────────────────────
+
+    def _collect_limit_zones(
+        self,
+        zones: list[Zone],
+        matched_zone_ids: set,
+        context: dict,
+        current_price: float,
+        atr: float,
+        df_dict: dict,
+    ) -> list[LimitZone]:
+        """Find zones where limit orders could be placed.
+
+        Only returns zones that:
+        - Price hasn't reached yet (not already matched)
+        - Are within 5% of current price
+        - Are in the trend direction or neutral
+        """
+        from strategies.base_strategy import BaseStrategy
+
+        htf_trend = context.get("htf_trend", 0)
+        results: list[LimitZone] = []
+
+        # TF weight for scoring
+        _TF_WEIGHT = {"1w": 5, "1d": 4, "4h": 3, "1h": 2, "15m": 1, "5m": 0}
+        # Zone type base quality
+        _ZONE_QUALITY = {
+            "ob": 8, "fvg": 6, "ftr": 7, "breaker": 7,
+            "qml": 8, "ote": 7, "sr": 5, "range": 4, "tt3": 6,
+        }
+
+        ltf_key = context.get("ltf", "15m")
+        mtf_key = context.get("mtf", "1h")
+        ltf_df = df_dict.get(ltf_key)
+        mtf_df = df_dict.get(mtf_key)
+
+        for z in zones:
+            if id(z) in matched_zone_ids:
+                continue
+
+            # Determine trade direction from zone
+            if z.direction == 1:
+                direction = "long"
+                entry = z.top  # buy at zone top
+                sl = z.bottom - atr * 0.3
+                if entry >= current_price:
+                    continue  # demand zone above price = no long
+                dist_pct = (current_price - entry) / current_price * 100
+            else:
+                direction = "short"
+                entry = z.bottom  # sell at zone bottom
+                sl = z.top + atr * 0.3
+                if entry <= current_price:
+                    continue  # supply zone below price = no short
+                dist_pct = (entry - current_price) / current_price * 100
+
+            # Within 5% of current price
+            if dist_pct > 5.0 or dist_pct < 0.1:
+                continue
+
+            # Trend alignment check (skip counter-trend in strong trends)
+            if htf_trend == 1 and direction == "short":
+                continue
+            if htf_trend == -1 and direction == "long":
+                continue
+
+            risk = abs(entry - sl)
+            if risk <= 0 or risk / entry > 0.05:
+                continue
+
+            # TP from DOL
+            dir_int = 1 if direction == "long" else -1
+            try:
+                tps = BaseStrategy.find_dol_targets(
+                    dir_int, entry, risk, ltf_df, mtf_df, atr,
+                )
+            except Exception:
+                tps = [entry + risk * 2 * dir_int, entry + risk * 3 * dir_int]
+
+            if not tps:
+                continue
+
+            rr = abs(tps[min(1, len(tps) - 1)] - entry) / risk if risk > 0 else 0
+            if rr < 1.5:
+                continue
+
+            # Score: zone quality + TF weight + confluence
+            base_q = _ZONE_QUALITY.get(z.zone_type, 5)
+            tf_w = _TF_WEIGHT.get(z.timeframe, 1)
+            # Confluence: count overlapping zones at this level
+            conf_count = sum(
+                1 for oz in zones
+                if oz is not z and oz.direction == z.direction
+                and not (oz.top < z.bottom or oz.bottom > z.top)
+            )
+            score = min(100, int(
+                base_q * 6            # 0-48
+                + tf_w * 4            # 0-20
+                + min(conf_count, 3) * 6  # 0-18
+                + min(rr, 5) * 3      # 0-15
+            ))
+
+            # Label
+            _type_labels = {
+                "ob": "Order Block", "fvg": "FVG", "ftr": "FTR",
+                "breaker": "Breaker", "qml": "QML", "ote": "OTE",
+                "sr": "S/R", "range": "Range", "tt3": "TT3",
+            }
+            label = f"{_type_labels.get(z.zone_type, z.zone_type)} {z.timeframe}"
+
+            results.append(LimitZone(
+                zone_type=z.zone_type,
+                direction=direction,
+                entry_price=round(entry, 8),
+                stop_loss=round(sl, 8),
+                take_profit=[round(t, 8) for t in tps[:2]],
+                risk_reward=round(rr, 2),
+                timeframe=z.timeframe,
+                score=score,
+                distance_pct=round(dist_pct, 2),
+                label=label,
+            ))
+
+        # Deduplicate zones too close together (within 0.5%)
+        deduped: list[LimitZone] = []
+        for lz in sorted(results, key=lambda x: -x.score):
+            if not any(
+                abs(lz.entry_price - d.entry_price) / lz.entry_price < 0.005
+                and lz.direction == d.direction
+                for d in deduped
+            ):
+                deduped.append(lz)
+
+        return deduped[:6]  # max 6 limit zones
 
     # ── Market Context ───────────────────────────────────────────────
 
