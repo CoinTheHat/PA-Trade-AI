@@ -64,6 +64,8 @@ class DashboardServer:
         # Attach real-time current market price for active trades
         if signals:
             crypto_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven") and "/" in s["pair"]})
+            logger.info("[DASH] signals=%d, active crypto_pairs=%s, exchange=%s",
+                        len(signals), crypto_pairs, bool(self.signal_tracker.exchange))
 
             current_prices = {}
 
@@ -71,8 +73,10 @@ class DashboardServer:
                 ex = self.signal_tracker.exchange
                 # Resolve symbols (e.g. BTC/USDT → BTC/USDT:USDT for swap)
                 resolved = {p: ex._resolve_symbol(p) for p in crypto_pairs}
+                logger.info("[DASH] resolved symbols: %s", resolved)
                 try:
                     tickers = await ex.exchange.fetch_tickers(list(resolved.values()))
+                    logger.info("[DASH] fetch_tickers OK, got %d tickers", len(tickers))
                     # Map back to original pair names
                     rev = {v: k for k, v in resolved.items()}
                     for sym, t in tickers.items():
@@ -80,15 +84,23 @@ class DashboardServer:
                         last = t.get("last")
                         if last:
                             current_prices[orig] = last
-                except Exception:
+                except Exception as e:
+                    logger.warning("[DASH] fetch_tickers FAILED: %s — falling back to individual", e)
                     # Batch failed — fetch individually using wrapper
                     for pair in crypto_pairs:
                         try:
                             t = await ex.get_ticker(pair)
                             if t.last:
                                 current_prices[pair] = t.last
-                        except Exception:
-                            pass
+                                logger.info("[DASH] individual ticker OK: %s = %s", pair, t.last)
+                        except Exception as e2:
+                            logger.warning("[DASH] individual ticker FAILED for %s: %s", pair, e2)
+            elif not crypto_pairs:
+                logger.info("[DASH] no active crypto pairs to fetch prices for")
+            elif not self.signal_tracker.exchange:
+                logger.warning("[DASH] signal_tracker.exchange is None — cannot fetch prices")
+
+            logger.info("[DASH] current_prices: %s", current_prices)
 
             for s in signals:
                 if s["status"] in ("active", "tp1_hit", "breakeven"):
