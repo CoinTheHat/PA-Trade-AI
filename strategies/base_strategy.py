@@ -368,7 +368,7 @@ class BaseStrategy(ABC):
 
         targets = [p for p, _ in qualified]
 
-        # Ensure at least 2 targets
+        # Ensure at least 2 targets, max 2
         if len(targets) == 0:
             if direction == 1:
                 targets = [entry_price + risk * 2.0, entry_price + risk * 3.0]
@@ -380,7 +380,7 @@ class BaseStrategy(ABC):
             else:
                 targets.append(min(targets[0] - risk, entry_price - risk * 3.0))
 
-        return targets
+        return targets[:2]
 
     @staticmethod
     def _get_tf_by_role(df_dict: dict, role: str) -> pd.DataFrame | None:

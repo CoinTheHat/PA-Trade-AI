@@ -509,7 +509,7 @@ def generate_chart(
 
             # TP lines with R:R labels
             risk_dist = abs(entry - sl) if entry > 0 and sl > 0 else 0
-            for i, tp in enumerate(tps[:3], 1):
+            for i, tp in enumerate(tps[:2], 1):
                 if tp > 0:
                     rr_val = abs(tp - entry) / risk_dist if risk_dist > 0 else 0
                     ax.axhline(
