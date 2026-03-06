@@ -63,6 +63,8 @@ class DashboardServer:
 
     async def _price_update_loop(self):
         """Background task: fetch all active pairs' prices every 60s."""
+        # Wait for exchange to be ready on startup
+        await asyncio.sleep(30)
         while True:
             try:
                 await self._refresh_prices()
@@ -72,17 +74,23 @@ class DashboardServer:
 
     async def _refresh_prices(self):
         """Fetch current prices for all active signal pairs."""
+        if not self.signal_tracker.db or not self.signal_tracker.db.is_connected:
+            return
+
+        # Fetch ALL signals (not just "active") so we get tp1_hit and breakeven too
         try:
-            signals = await self.signal_tracker.get_signals(status="active", limit=100, offset=0)
+            signals = await self.signal_tracker.get_signals(limit=100, offset=0)
         except Exception:
             return
 
-        active_pairs = {s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven")}
+        active_pairs = {s["pair"] for s in signals if s.get("status") in ("active", "tp1_hit", "breakeven")}
         if not active_pairs:
             return
 
         crypto_pairs = [p for p in active_pairs if p.endswith("/USDT") or p.endswith("/USDC")]
         forex_pairs = [p for p in active_pairs if p not in crypto_pairs]
+
+        fetched = 0
 
         if crypto_pairs and self.signal_tracker.exchange:
             try:
@@ -94,6 +102,7 @@ class DashboardServer:
                     price = t.get("last")
                     if price:
                         self._price_cache[p] = price
+                        fetched += 1
             except asyncio.TimeoutError:
                 logger.warning("Dashboard price refresh timed out (crypto)")
             except Exception as e:
@@ -109,13 +118,17 @@ class DashboardServer:
                     price = t.get("last")
                     if price:
                         self._price_cache[p] = price
+                        fetched += 1
             except asyncio.TimeoutError:
                 logger.warning("Dashboard price refresh timed out (forex)")
             except Exception as e:
                 logger.warning("Dashboard price refresh failed (forex): %s", e)
 
         self._price_cache_updated = time.time()
-        logger.debug("Dashboard prices refreshed: %d pairs", len(self._price_cache))
+        if fetched > 0:
+            logger.info("Dashboard prices refreshed: %d/%d pairs", fetched, len(active_pairs))
+        else:
+            logger.warning("Dashboard price refresh: 0 pairs updated (active: %s)", list(active_pairs))
 
     async def _index(self, request: web.Request) -> web.Response:
         """Serve the dashboard HTML page."""
@@ -173,11 +186,15 @@ class DashboardServer:
 
         db_ok = self.db.is_connected if self.db else False
 
+        price_age = int(time.time() - self._price_cache_updated) if self._price_cache_updated else -1
+
         return web.json_response({
             "running": True,
             "uptime": f"{hours}h {minutes}m {seconds}s",
             "scan_count": scan_count,
             "pairs": pairs_count,
             "db_connected": db_ok,
+            "price_cache_count": len(self._price_cache),
+            "price_cache_age_s": price_age,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         })
