@@ -77,7 +77,11 @@ class SignalTracker:
 
     async def check_outcomes(self) -> None:
         """Check all active signals against candle data for TP/SL hits."""
-        if not self.db or not self.db.is_connected or not self.exchange:
+        if not self.db or not self.db.is_connected:
+            logger.warning("Signal outcome check skipped: DB not connected")
+            return
+        if not self.exchange:
+            logger.warning("Signal outcome check skipped: no exchange")
             return
 
         try:
@@ -370,6 +374,7 @@ class SignalTracker:
     async def get_signals(self, status: Optional[str] = None, limit: int = 50, offset: int = 0) -> list[dict]:
         """Get tracked signals for dashboard API."""
         if not self.db or not self.db.is_connected:
+            logger.warning("get_signals: DB not connected, returning empty")
             return []
 
         try:
@@ -419,6 +424,7 @@ class SignalTracker:
     async def get_stats(self) -> dict:
         """Get overall signal performance statistics."""
         if not self.db or not self.db.is_connected:
+            logger.warning("get_stats: DB not connected, returning empty")
             return {"total": 0}
 
         try:

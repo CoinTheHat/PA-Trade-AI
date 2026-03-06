@@ -122,7 +122,7 @@ class DatabaseManager:
 
     @property
     def is_connected(self) -> bool:
-        return self._pool is not None
+        return self._pool is not None and not self._pool._closed
 
     async def connect(self) -> bool:
         """Connect to PostgreSQL and create pool."""
@@ -163,26 +163,35 @@ class DatabaseManager:
         except Exception as e:
             logger.error("Failed to create tables: %s", e)
 
+    async def _ensure_pool(self) -> None:
+        """Reconnect if the pool is closed or missing."""
+        if self._pool is not None and not self._pool._closed:
+            return
+        if not self.is_configured:
+            raise ConnectionError("DATABASE_URL not set")
+        logger.warning("DB pool lost — attempting reconnect...")
+        self._pool = None
+        ok = await self.connect()
+        if not ok:
+            raise ConnectionError("Database reconnect failed")
+        logger.info("DB reconnected successfully")
+
     async def execute(self, query: str, *args) -> str:
         """Execute a query (INSERT/UPDATE/DELETE)."""
-        if not self._pool:
-            raise ConnectionError("Database not connected")
+        await self._ensure_pool()
         return await self._pool.execute(query, *args)
 
     async def fetch(self, query: str, *args) -> list[asyncpg.Record]:
         """Fetch multiple rows."""
-        if not self._pool:
-            raise ConnectionError("Database not connected")
+        await self._ensure_pool()
         return await self._pool.fetch(query, *args)
 
     async def fetch_one(self, query: str, *args) -> Optional[asyncpg.Record]:
         """Fetch a single row."""
-        if not self._pool:
-            raise ConnectionError("Database not connected")
+        await self._ensure_pool()
         return await self._pool.fetchrow(query, *args)
 
     async def fetch_val(self, query: str, *args):
         """Fetch a single value."""
-        if not self._pool:
-            raise ConnectionError("Database not connected")
+        await self._ensure_pool()
         return await self._pool.fetchval(query, *args)

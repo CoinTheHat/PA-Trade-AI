@@ -137,10 +137,13 @@ class DashboardServer:
             scan_count = getattr(self.scanner, "_scan_count", 0)
             pairs_count = len(self.scanner.pairs_config.get("crypto", [])) if hasattr(self.scanner, "pairs_config") else 0
 
+        db_ok = self.db.is_connected if self.db else False
+
         return web.json_response({
             "running": True,
             "uptime": f"{hours}h {minutes}m {seconds}s",
             "scan_count": scan_count,
             "pairs": pairs_count,
+            "db_connected": db_ok,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         })
