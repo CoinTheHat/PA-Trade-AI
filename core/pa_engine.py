@@ -1393,7 +1393,7 @@ class PAEngine:
                 conf_count += 1
                 match.confluence_zones.append(z)
         if conf_count > 0:
-            bonus = min(conf_count * 5, 15)
+            bonus = min(conf_count * 4, 10)
             score += bonus
             breakdown["zone_confluence"] = bonus
 
