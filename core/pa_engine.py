@@ -1450,17 +1450,29 @@ class PAEngine:
             if direction == "long":
                 entry = r_low + atr * 0.1
                 sl = r_low - atr * 0.5
-                tp1 = midpoint
-                tp2 = r_top
             else:
                 entry = r_top - atr * 0.1
                 sl = r_top + atr * 0.5
-                tp1 = midpoint
-                tp2 = r_low
 
             risk = abs(entry - sl)
             if risk <= 0 or risk / entry > 0.08:
                 continue
+
+            # TP from DOL targets (capped at range boundary as max)
+            ltf_df_rb = df_dict.get(ctx["ltf"])
+            mtf_df_rb = df_dict.get(ctx["mtf"])
+            tps_rb = BaseStrategy.find_dol_targets(
+                dir_int, entry, risk, ltf_df_rb, mtf_df_rb, atr,
+            )
+            tp1 = tps_rb[0] if tps_rb else midpoint
+            tp2 = tps_rb[1] if len(tps_rb) > 1 else midpoint
+            # Cap TP within range (bounce targets shouldn't exceed range)
+            if direction == "long":
+                tp1 = min(tp1, r_top)
+                tp2 = min(tp2, r_top)
+            else:
+                tp1 = max(tp1, r_low)
+                tp2 = max(tp2, r_low)
             rr = abs(tp2 - entry) / risk
 
             conf_type = "fakeout" if fakeout else (confirm or "zone_touch")
