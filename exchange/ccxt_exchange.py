@@ -521,8 +521,9 @@ class CCXTExchange(BaseExchange):
         if self._rate_limiter:
             await self._rate_limiter.acquire()
 
+        resolved = self._resolve_symbol(symbol)
         try:
-            ticker = await self.exchange.fetch_ticker(symbol)
+            ticker = await self.exchange.fetch_ticker(resolved)
         except Exception as e:
             logger.error("Failed to fetch ticker %s: %s", symbol, e)
             raise

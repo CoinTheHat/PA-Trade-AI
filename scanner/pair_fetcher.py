@@ -146,7 +146,15 @@ class PairFetcher:
         removed = 0
         for pair in all_to_validate:
             try:
-                t = await self.exchange.exchange.fetch_ticker(pair)
+                # Resolve symbol for swap-only markets (e.g. XAU/USDT → XAU/USDT:USDT)
+                resolved = pair
+                if pair not in self.exchange.exchange.markets:
+                    quote = pair.split("/")[1] if "/" in pair else "USDT"
+                    swap_sym = f"{pair}:{quote}"
+                    if swap_sym in self.exchange.exchange.markets:
+                        resolved = swap_sym
+
+                t = await self.exchange.exchange.fetch_ticker(resolved)
                 if t and t.get("last"):
                     base = pair.split("/")[0]
                     if base in NON_CRYPTO_BASES:
