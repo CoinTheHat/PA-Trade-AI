@@ -172,14 +172,17 @@ def has_displacement(df: pd.DataFrame, direction: int, lookback: int = 5, atr_mu
     prev_close[0] = close[0]
     tr = np.maximum(high - low, np.maximum(np.abs(high - prev_close), np.abs(low - prev_close)))
     atr_vals = pd.Series(tr).rolling(14).mean().values
-    recent = df.iloc[-lookback:]
+    open_vals = df["open"].values
+    close_vals = df["close"].values
+    n = len(df)
 
-    for i in range(len(recent)):
-        row = recent.iloc[i]
-        o, c = float(row["open"]), float(row["close"])
+    for i in range(lookback):
+        idx_in_df = n - lookback + i
+        if idx_in_df < 0 or idx_in_df >= n:
+            continue
+        o, c = float(open_vals[idx_in_df]), float(close_vals[idx_in_df])
         body = abs(c - o)
-        idx_in_df = len(df) - lookback + i
-        atr = float(atr_vals.iloc[idx_in_df]) if idx_in_df < len(atr_vals) else 0
+        atr = float(atr_vals[idx_in_df]) if idx_in_df < len(atr_vals) else 0
         if atr <= 0:
             continue
 
