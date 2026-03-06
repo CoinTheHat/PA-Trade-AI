@@ -461,7 +461,7 @@
                 const d = await res.json();
                 const badge = document.getElementById('status-badge');
                 const dbTag = d.db_connected ? 'DB ✓' : 'DB ✗';
-                const priceTag = d.price_cache_age_s >= 0 ? `Fiyat: ${d.price_cache_age_s}s once` : 'Fiyat: bekleniyor';
+                const priceTag = d.price_age_s >= 0 ? `Fiyat: ${d.price_age_s}s` : 'Fiyat: -';
                 badge.textContent = `Bot: ${d.uptime} | ${d.scan_count} tarama | ${d.pairs} pair | ${dbTag} | ${priceTag}`;
                 badge.className = 'status-badge ' + (d.db_connected ? 'status-online' : 'status-offline');
                 _failCount = 0;
