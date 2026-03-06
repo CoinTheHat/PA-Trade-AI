@@ -68,18 +68,25 @@ class DashboardServer:
             current_prices = {}
 
             if crypto_pairs and self.signal_tracker.exchange:
-                # Try batch first, fall back to individual on failure
+                ex = self.signal_tracker.exchange
+                # Resolve symbols (e.g. BTC/USDT → BTC/USDT:USDT for swap)
+                resolved = {p: ex._resolve_symbol(p) for p in crypto_pairs}
                 try:
-                    tickers = await self.signal_tracker.exchange.exchange.fetch_tickers(crypto_pairs)
-                    current_prices.update({p: t.get("last") for p, t in tickers.items()})
+                    tickers = await ex.exchange.fetch_tickers(list(resolved.values()))
+                    # Map back to original pair names
+                    rev = {v: k for k, v in resolved.items()}
+                    for sym, t in tickers.items():
+                        orig = rev.get(sym, sym)
+                        last = t.get("last")
+                        if last:
+                            current_prices[orig] = last
                 except Exception:
-                    # Batch failed (e.g. one invalid symbol kills all) — fetch individually
+                    # Batch failed — fetch individually using wrapper
                     for pair in crypto_pairs:
                         try:
-                            ticker = await self.signal_tracker.exchange.exchange.fetch_ticker(pair)
-                            last = ticker.get("last")
-                            if last:
-                                current_prices[pair] = last
+                            t = await ex.get_ticker(pair)
+                            if t.last:
+                                current_prices[pair] = t.last
                         except Exception:
                             pass
 
