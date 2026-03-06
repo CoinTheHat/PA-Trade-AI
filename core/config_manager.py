@@ -270,6 +270,17 @@ class ConfigManager:
         if not tg.get("chat_id"):
             issues.append("Missing telegram.chat_id (bot won't send messages)")
 
+        # Reject placeholder / example values
+        _PLACEHOLDERS = ("YOUR_", "CHANGE_ME", "XXX", "PLACEHOLDER", "EXAMPLE")
+        tg_token = str(tg.get("bot_token", "")).upper()
+        if any(p in tg_token for p in _PLACEHOLDERS):
+            issues.append("telegram.bot_token contains a placeholder — set real token via TELEGRAM_BOT_TOKEN env var")
+        ai = config.get("ai", {})
+        for key_name, env_hint in [("api_key", "AI_API_KEY"), ("grok_api_key", "GROK_API_KEY")]:
+            val = str(ai.get(key_name, "")).upper()
+            if val and any(p in val for p in _PLACEHOLDERS):
+                issues.append(f"ai.{key_name} contains a placeholder — set via {env_hint} env var")
+
         # Check pairs
         pairs = self._configs.get("pairs", {})
         crypto = pairs.get("crypto", [])

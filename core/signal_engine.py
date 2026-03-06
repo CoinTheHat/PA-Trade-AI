@@ -931,6 +931,11 @@ def load_strategy(strategy_name: str):
         "liquidity_sweep_bos_fvg": ("strategies.sweep_mss_fvg", "SweepMssFvg"),
     }
 
+    # PA engine signals use "PA (concept_name)" format — map to pa_breakout_retest
+    # for exit logic (structural SL/TP based exits)
+    if strategy_name.startswith("PA ("):
+        strategy_name = "pa_breakout_retest"
+
     if strategy_name in strategy_map:
         module_path, class_name = strategy_map[strategy_name]
     else:

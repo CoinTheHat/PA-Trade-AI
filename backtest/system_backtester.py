@@ -68,7 +68,7 @@ def resample_ohlcv(df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
         "4h": "4h",
         "6h": "6h",
         "12h": "12h",
-        "1d": "1d",
+        "1d": "1D",
     }
     if timeframe not in rule_map:
         raise ValueError(f"Unsupported resample timeframe: {timeframe}")

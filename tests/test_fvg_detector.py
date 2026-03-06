@@ -20,7 +20,7 @@ class TestDetectFVG:
         assert unique_vals.issubset({-1, 0, 1})
 
     def test_fvg_detected_in_fvg_df(self, fvg_df):
-        fvg_detector.detect_fvg(fvg_df, min_gap_pct=0.0)
+        fvg_detector.detect_fvg(fvg_df, atr_threshold=0.0)
         # smc library FVG detection depends on internal logic;
         # verify column exists and has valid values
         assert "fvg" in fvg_df.columns
@@ -29,7 +29,7 @@ class TestDetectFVG:
         assert fvg_count >= 0
 
     def test_fvg_top_greater_than_bottom(self, fvg_df):
-        fvg_detector.detect_fvg(fvg_df, min_gap_pct=0.0)
+        fvg_detector.detect_fvg(fvg_df, atr_threshold=0.0)
         fvg_mask = fvg_df["fvg"] != 0
         if fvg_mask.any():
             fvg_rows = fvg_df[fvg_mask]
@@ -38,25 +38,25 @@ class TestDetectFVG:
 
 class TestFVGMitigation:
     def test_check_fvg_mitigation_adds_columns(self, fvg_df):
-        fvg_detector.detect_fvg(fvg_df, min_gap_pct=0.0)
+        fvg_detector.detect_fvg(fvg_df, atr_threshold=0.0)
         fvg_detector.check_fvg_mitigation(fvg_df)
         assert "fvg_mitigated" in fvg_df.columns
 
     def test_mitigation_is_boolean(self, fvg_df):
-        fvg_detector.detect_fvg(fvg_df, min_gap_pct=0.0)
+        fvg_detector.detect_fvg(fvg_df, atr_threshold=0.0)
         fvg_detector.check_fvg_mitigation(fvg_df)
         assert fvg_df["fvg_mitigated"].dtype == bool or fvg_df["fvg_mitigated"].isin([True, False, 0, 1]).all()
 
 
 class TestGetActiveFVGs:
     def test_returns_list(self, fvg_df):
-        fvg_detector.detect_fvg(fvg_df, min_gap_pct=0.0)
+        fvg_detector.detect_fvg(fvg_df, atr_threshold=0.0)
         fvg_detector.check_fvg_mitigation(fvg_df)
         result = fvg_detector.get_active_fvgs(fvg_df, lookback=50)
         assert isinstance(result, list)
 
     def test_active_fvgs_have_required_keys(self, fvg_df):
-        fvg_detector.detect_fvg(fvg_df, min_gap_pct=0.0)
+        fvg_detector.detect_fvg(fvg_df, atr_threshold=0.0)
         fvg_detector.check_fvg_mitigation(fvg_df)
         result = fvg_detector.get_active_fvgs(fvg_df, lookback=50)
         if result:
@@ -68,7 +68,7 @@ class TestGetActiveFVGs:
 
 class TestMultiTFFVG:
     def test_multi_tf_fvg_returns_list(self, uptrend_df):
-        fvg_detector.detect_fvg(uptrend_df, min_gap_pct=0.0)
+        fvg_detector.detect_fvg(uptrend_df, atr_threshold=0.0)
         fvg_detector.check_fvg_mitigation(uptrend_df)
         result = fvg_detector.multi_tf_fvg({"1h": uptrend_df})
         assert isinstance(result, list)

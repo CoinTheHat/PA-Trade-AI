@@ -149,16 +149,35 @@ class PAEngine:
         atr = calc_atr(ltf_df, 14)
 
         matches: list[ConceptMatch] = []
-        matchers = [
-            self._match_dragon_fruit,
-            self._match_ob_retest,
-            self._match_liq_sweep_reversal,
-            self._match_qml_pattern,
-            self._match_breaker_retest,
-            self._match_ftr_retest,
-            self._match_fvg_continuation,
-            self._match_po3_amd,
-        ]
+        # Concept ID → matcher; filtered by active_concepts config if set
+        _all_matchers = {
+            "dragon_fruit": self._match_dragon_fruit,
+            "ob_retest": self._match_ob_retest,
+            "liq_sweep_reversal": self._match_liq_sweep_reversal,
+            "qml_pattern": self._match_qml_pattern,
+            "breaker_retest": self._match_breaker_retest,
+            "ftr_retest": self._match_ftr_retest,
+            "fvg_continuation": self._match_fvg_continuation,
+            "po3_amd": self._match_po3_amd,
+        }
+        # Aliases: config-level concept IDs → PA engine IDs
+        _aliases = {
+            "sweep_fvg": "liq_sweep_reversal",
+            "po3_crypto": "po3_amd",
+            "breakout_retest": "breaker_retest",
+        }
+        active_concepts = self.config.get("active_concepts")
+        if active_concepts:
+            expanded = set(active_concepts)
+            for cid in list(expanded):
+                if cid in _aliases:
+                    expanded.add(_aliases[cid])
+            matchers = [fn for cid, fn in _all_matchers.items() if cid in expanded]
+            if not matchers:
+                logger.warning("No PA concepts match active_concepts — using all")
+                matchers = list(_all_matchers.values())
+        else:
+            matchers = list(_all_matchers.values())
         for fn in matchers:
             try:
                 results = fn(zones, df_dict, context, current_price, atr)
@@ -957,10 +976,10 @@ class PAEngine:
             score += 4
             breakdown["ltf_trend"] = 4
 
-        # ── BTC correlation — HARD FILTER for altcoins ──
+        # ── BTC correlation — HARD FILTER for crypto altcoins only ──
         btc_trend = ctx.get("btc_trend", 0)
         pair = ctx.get("pair", "")
-        if btc_trend != 0 and btc_trend == -dir_int:
+        if market_type == "crypto" and btc_trend != 0 and btc_trend == -dir_int:
             if pair != "BTC/USDT":
                 match.total_score = 0
                 match.metadata["score_breakdown"] = {"rejected": "btc_trend_conflict"}
@@ -1034,12 +1053,12 @@ class PAEngine:
         z = match.primary_zone
         zone_range = z.top - z.bottom
         if zone_range > 0 and match.entry_price > 0:
-            if z.direction == 1:  # demand zone — OTE is in lower portion
-                ote_top = z.bottom + zone_range * 0.79
-                ote_bot = z.bottom + zone_range * 0.21  # inverted: 62-79% from bottom
-            else:  # supply zone — OTE is in upper portion
-                ote_bot = z.top - zone_range * 0.79
-                ote_top = z.top - zone_range * 0.21
+            if z.direction == 1:  # demand zone — OTE is 62-79% fib retracement (lower portion)
+                ote_bot = z.bottom + zone_range * 0.21  # 100% - 79% = 21% from bottom
+                ote_top = z.bottom + zone_range * 0.38  # 100% - 62% = 38% from bottom
+            else:  # supply zone — OTE is 62-79% fib retracement (upper portion)
+                ote_bot = z.top - zone_range * 0.38     # 62% from top
+                ote_top = z.top - zone_range * 0.21     # 79% from top
             if ote_bot <= match.entry_price <= ote_top:
                 score += 2
                 breakdown["ote_entry"] = 2

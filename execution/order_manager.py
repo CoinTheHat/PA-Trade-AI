@@ -76,7 +76,7 @@ class OrderManager:
                 balance_info = await self.exchange.get_balance()
                 balance = balance_info["free"]
                 amount = calculate_position_size(
-                    balance=balance,
+                    account_balance=balance,
                     risk_pct=risk_pct,
                     entry_price=entry_price,
                     stop_loss=stop_loss,

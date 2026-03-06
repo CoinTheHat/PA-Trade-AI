@@ -858,15 +858,16 @@ class MarketScanner:
         if decision_mode == "pa_engine":
             from core.signal_engine import run_core_analysis, Signal
             from core.pa_engine import PAEngine
+            from core.risk_manager import validate_trade
             from datetime import datetime, timezone
 
             for tf_key, tf_df in df_dict.items():
                 run_core_analysis(tf_df)
 
-            # BTC 4H for correlation scoring
+            # BTC 4H for correlation scoring (crypto only)
             btc_df = None
             pair_norm = pair.replace("/", "").upper()
-            if pair_norm not in ("BTCUSDT", "BTCUSD"):
+            if config.get("market_type") == "crypto" and pair_norm not in ("BTCUSDT", "BTCUSD"):
                 if cached_btc_df is not None:
                     btc_df = cached_btc_df
                 else:
@@ -903,6 +904,31 @@ class MarketScanner:
                         "confluence_count": len(match.confluence_zones),
                     },
                 )
+
+                # Risk gate: validate_trade (max open trades, daily loss, drawdown)
+                if account_state and not force_entry:
+                    tp0 = signal.take_profit[0] if signal.take_profit else signal.entry_price
+                    tv = validate_trade(
+                        entry_price=signal.entry_price,
+                        stop_loss=signal.stop_loss,
+                        take_profit=tp0,
+                        account_balance=account_state.get("balance", 0),
+                        open_trades=account_state.get("open_trades", 0),
+                        daily_pnl_pct=account_state.get("daily_pnl_pct", 0),
+                        current_drawdown_pct=account_state.get("drawdown_pct", 0),
+                        risk_config=self.risk_config or {},
+                    )
+                    if not tv.is_valid:
+                        logger.info("[PA] %s: risk gate rejected — %s", pair, tv.rejection_reasons)
+                        return None
+
+                # Min stop distance filter (slippage protection)
+                if not force_entry:
+                    stop_dist_pct = abs(signal.entry_price - signal.stop_loss) / signal.entry_price * 100
+                    min_stop_pct = 0.1 if config.get("market_type") == "forex" else 0.5
+                    if stop_dist_pct < min_stop_pct:
+                        logger.info("[PA] %s: stop distance %.3f%% < min %.1f%% — rejected", pair, stop_dist_pct, min_stop_pct)
+                        return None
 
                 # Optional: AI Turkish commentary after signal generated
                 ai_cfg_pa = self.config.get("ai", {})
@@ -1010,10 +1036,10 @@ class MarketScanner:
                 except Exception as e:
                     logger.debug(f"RSI calculation failed for {pair}: {e}")
 
-                # BTC 4H for correlation context (use cached if available)
+                # BTC 4H for correlation context (crypto only, use cached if available)
                 btc_df = None
                 pair_norm = pair.replace("/", "").upper()
-                if pair_norm not in ("BTCUSDT", "BTCUSD"):
+                if config.get("market_type") == "crypto" and pair_norm not in ("BTCUSDT", "BTCUSD"):
                     if cached_btc_df is not None:
                         btc_df = cached_btc_df
                     else:
@@ -1128,6 +1154,24 @@ class MarketScanner:
                             pair, stop_dist_pct, min_stop_pct,
                         )
                         return None
+
+                    # Risk gate: validate_trade (max open trades, daily loss, drawdown)
+                    if account_state and not force_entry:
+                        from core.risk_manager import validate_trade as _vt
+                        ai_tp0 = float(ai_result["take_profit"][0]) if ai_result.get("take_profit") else ai_entry
+                        tv = _vt(
+                            entry_price=ai_entry,
+                            stop_loss=ai_sl,
+                            take_profit=ai_tp0,
+                            account_balance=account_state.get("balance", 0),
+                            open_trades=account_state.get("open_trades", 0),
+                            daily_pnl_pct=account_state.get("daily_pnl_pct", 0),
+                            current_drawdown_pct=account_state.get("drawdown_pct", 0),
+                            risk_config=self.risk_config or {},
+                        )
+                        if not tv.is_valid:
+                            logger.info("[AI] %s: risk gate rejected — %s", pair, tv.rejection_reasons)
+                            return None
 
                     signal = Signal(
                         pair=pair,
@@ -1550,7 +1594,7 @@ class MarketScanner:
                 # BTC 4H for correlation
                 btc_df_pa = None
                 pair_norm_pa = pair.replace("/", "").upper()
-                if pair_norm_pa not in ("BTCUSDT", "BTCUSD") and self.exchange:
+                if analyze_config.get("market_type") == "crypto" and pair_norm_pa not in ("BTCUSDT", "BTCUSD") and self.exchange:
                     try:
                         btc_raw_pa = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
                         if btc_raw_pa is not None and not btc_raw_pa.empty:
