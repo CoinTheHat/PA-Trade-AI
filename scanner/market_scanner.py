@@ -1217,6 +1217,7 @@ class MarketScanner:
                     df_dict, pair,
                     analyze_config.get("market_type", "crypto"),
                     btc_df=btc_df_pa,
+                    force=True,
                 )
 
                 # Take top 2 matches for dual-setup display

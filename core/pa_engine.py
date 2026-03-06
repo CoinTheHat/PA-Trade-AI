@@ -155,6 +155,7 @@ class PAEngine:
         pair: str,
         market_type: str = "crypto",
         btc_df: pd.DataFrame | None = None,
+        force: bool = False,
     ) -> PAEngineResult:
         """Main entry: scan all TFs for tradeable PA setups."""
         htf, mtf, ltf = _resolve_tfs(df_dict)
@@ -212,11 +213,14 @@ class PAEngine:
         for m in matches:
             self._score_match(m, context, zones, current_price, atr, market_type, df_dict)
 
-        # Filter
-        valid = [
-            m for m in matches
-            if m.risk_reward >= self.min_rr and m.total_score >= self.min_score
-        ]
+        # Filter (relaxed in force mode for /analyze)
+        if force:
+            valid = [m for m in matches if m.risk_reward >= 1.0]
+        else:
+            valid = [
+                m for m in matches
+                if m.risk_reward >= self.min_rr and m.total_score >= self.min_score
+            ]
         valid.sort(key=lambda m: -m.total_score)
 
         return PAEngineResult(
