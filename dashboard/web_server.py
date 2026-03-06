@@ -29,9 +29,9 @@ class DashboardServer:
         self.port = port
         self.app = web.Application(middlewares=[self._cors_middleware])
         self._setup_routes()
-        # Price cache: {pair: (price, timestamp)}
-        self._price_cache: dict[str, tuple[float, float]] = {}
-        self._PRICE_CACHE_TTL = 15  # seconds
+        # Price cache: {pair: price} — updated every 60s by background task
+        self._price_cache: dict[str, float] = {}
+        self._price_cache_updated: float = 0
 
     @web.middleware
     async def _cors_middleware(self, request: web.Request, handler):
@@ -58,6 +58,64 @@ class DashboardServer:
         site = web.TCPSite(runner, "0.0.0.0", self.port)
         await site.start()
         logger.info("Dashboard server started on port %d", self.port)
+        # Start background price updater
+        asyncio.create_task(self._price_update_loop())
+
+    async def _price_update_loop(self):
+        """Background task: fetch all active pairs' prices every 60s."""
+        while True:
+            try:
+                await self._refresh_prices()
+            except Exception as e:
+                logger.warning("Price update loop error: %s", e)
+            await asyncio.sleep(60)
+
+    async def _refresh_prices(self):
+        """Fetch current prices for all active signal pairs."""
+        try:
+            signals = await self.signal_tracker.get_signals(status="active", limit=100, offset=0)
+        except Exception:
+            return
+
+        active_pairs = {s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven")}
+        if not active_pairs:
+            return
+
+        crypto_pairs = [p for p in active_pairs if p.endswith("/USDT") or p.endswith("/USDC")]
+        forex_pairs = [p for p in active_pairs if p not in crypto_pairs]
+
+        if crypto_pairs and self.signal_tracker.exchange:
+            try:
+                tickers = await asyncio.wait_for(
+                    self.signal_tracker.exchange.exchange.fetch_tickers(crypto_pairs),
+                    timeout=10,
+                )
+                for p, t in tickers.items():
+                    price = t.get("last")
+                    if price:
+                        self._price_cache[p] = price
+            except asyncio.TimeoutError:
+                logger.warning("Dashboard price refresh timed out (crypto)")
+            except Exception as e:
+                logger.warning("Dashboard price refresh failed (crypto): %s", e)
+
+        if forex_pairs and self.signal_tracker.forex_exchange:
+            try:
+                tickers = await asyncio.wait_for(
+                    self.signal_tracker.forex_exchange.exchange.fetch_tickers(forex_pairs),
+                    timeout=10,
+                )
+                for p, t in tickers.items():
+                    price = t.get("last")
+                    if price:
+                        self._price_cache[p] = price
+            except asyncio.TimeoutError:
+                logger.warning("Dashboard price refresh timed out (forex)")
+            except Exception as e:
+                logger.warning("Dashboard price refresh failed (forex): %s", e)
+
+        self._price_cache_updated = time.time()
+        logger.debug("Dashboard prices refreshed: %d pairs", len(self._price_cache))
 
     async def _index(self, request: web.Request) -> web.Response:
         """Serve the dashboard HTML page."""
@@ -83,73 +141,11 @@ class DashboardServer:
         signals = await self.signal_tracker.get_signals(status=status, limit=limit, offset=offset)
         total = await self.signal_tracker.get_signal_count(status=status)
 
-        # Attach real-time current market price for active trades
+        # Attach current price from background cache (updated every 60s)
         if signals:
-            _active = [s for s in signals if s["status"] in ("active", "tp1_hit", "breakeven")]
-            crypto_pairs = list({s["pair"] for s in _active if s["pair"].endswith("/USDT") or s["pair"].endswith("/USDC")})
-            forex_pairs = list({s["pair"] for s in _active if not s["pair"].endswith("/USDT") and not s["pair"].endswith("/USDC")})
-
-            current_prices = {}
-            now = time.time()
-
-            # Check cache first, collect pairs that need fresh fetch
-            fetch_crypto = []
-            fetch_forex = []
-            for p in crypto_pairs:
-                cached = self._price_cache.get(p)
-                if cached and (now - cached[1]) < self._PRICE_CACHE_TTL:
-                    current_prices[p] = cached[0]
-                else:
-                    fetch_crypto.append(p)
-            for p in forex_pairs:
-                cached = self._price_cache.get(p)
-                if cached and (now - cached[1]) < self._PRICE_CACHE_TTL:
-                    current_prices[p] = cached[0]
-                else:
-                    fetch_forex.append(p)
-
-            # Fetch fresh prices with timeout protection
-            if fetch_crypto and self.signal_tracker.exchange:
-                try:
-                    tickers = await asyncio.wait_for(
-                        self.signal_tracker.exchange.exchange.fetch_tickers(fetch_crypto),
-                        timeout=8,
-                    )
-                    for p, t in tickers.items():
-                        price = t.get("last")
-                        if price:
-                            current_prices[p] = price
-                            self._price_cache[p] = (price, now)
-                except asyncio.TimeoutError:
-                    logger.warning("Dashboard crypto ticker fetch timed out")
-                except Exception as e:
-                    logger.warning("Dashboard crypto ticker fetch failed: %s", e)
-
-            if fetch_forex and self.signal_tracker.forex_exchange:
-                try:
-                    tickers = await asyncio.wait_for(
-                        self.signal_tracker.forex_exchange.exchange.fetch_tickers(fetch_forex),
-                        timeout=8,
-                    )
-                    for p, t in tickers.items():
-                        price = t.get("last")
-                        if price:
-                            current_prices[p] = price
-                            self._price_cache[p] = (price, now)
-                except asyncio.TimeoutError:
-                    logger.warning("Dashboard forex ticker fetch timed out")
-                except Exception as e:
-                    logger.warning("Dashboard forex ticker fetch failed: %s", e)
-
             for s in signals:
                 if s["status"] in ("active", "tp1_hit", "breakeven"):
-                    price = current_prices.get(s["pair"])
-                    if price is None:
-                        # Fallback: use cached price even if stale
-                        cached = self._price_cache.get(s["pair"])
-                        if cached:
-                            price = cached[0]
-                            s["price_stale"] = True
+                    price = self._price_cache.get(s["pair"])
                     s["current_price"] = price or s.get("exit_price") or s.get("entry_price")
                     if not price:
                         s["price_stale"] = True

@@ -27,16 +27,16 @@ class SignalStrength(Enum):
 @dataclass
 class ConfidenceBreakdown:
     base_score: float  # from strategy
-    kill_zone_bonus: float  # +10 if in kill zone
-    htf_confluence_bonus: float  # +5 if HTF FVG/OB confluence
-    multi_tf_alignment_bonus: float  # +12 max if 3/3 TF alignment
-    multi_tf_conflict_penalty: float  # -6 max if HTF vs LTF conflict
-    fvg_ob_overlap_bonus: float  # +10 if FVG+OB overlap
-    recent_sweep_bonus: float  # +5 if sweep in last 10 candles
-    high_volume_bonus: float  # +5 if high volume candle
-    funding_extreme_bonus: float  # +8 if funding z-score > 2σ (crypto only)
-    oi_divergence_bonus: float  # +7 if OI-price divergence (crypto only)
-    vpoc_confluence_bonus: float  # +6 if FVG + HVN overlap (crypto only)
+    kill_zone_bonus: float  # +8 if in kill zone (forex only)
+    htf_confluence_bonus: float  # +4 if HTF FVG/OB confluence
+    multi_tf_alignment_bonus: float  # +8 max if 3/3 TF alignment
+    multi_tf_conflict_penalty: float  # -4 max if HTF vs LTF conflict
+    fvg_ob_overlap_bonus: float  # +6 if FVG+OB overlap
+    recent_sweep_bonus: float  # +4 if sweep in last 10 candles
+    high_volume_bonus: float  # +3 if high volume candle
+    funding_extreme_bonus: float  # +5 if funding z-score > 2σ (crypto only)
+    oi_divergence_bonus: float  # +5 if OI-price divergence (crypto only)
+    vpoc_confluence_bonus: float  # +4 if FVG + HVN overlap (crypto only)
     total: int  # 0-100
     strength: SignalStrength
 
@@ -90,27 +90,27 @@ def get_score_breakdown(signal_data: dict) -> ConfidenceBreakdown:
     # Bonuses that the strategy already bakes into its base score
     skip = set(signal_data.get("skip_bonuses", []))
 
-    # --- Kill Zone bonus (+10) — Forex only ---
+    # --- Kill Zone bonus (+8) — Forex only ---
     kz_bonus = 0.0
     in_kz = signal_data.get("in_kill_zone", False)
     kz_name = signal_data.get("kill_zone_name", "")
     market_type = signal_data.get("market_type", "crypto")
     if in_kz and market_type == "forex":
         if kz_name in ("london", "new_york"):
-            kz_bonus = 10.0
+            kz_bonus = 8.0
         elif kz_name in ("london_close", "asian"):
-            kz_bonus = 5.0
+            kz_bonus = 4.0
         else:
-            kz_bonus = 3.0
+            kz_bonus = 2.0
 
-    # --- HTF Confluence bonus (+5) ---
+    # --- HTF Confluence bonus (+4) ---
     htf_conf_bonus = 0.0
     if signal_data.get("htf_ob_confluence", False) or signal_data.get("htf_fvg_confluence", False):
-        htf_conf_bonus = 5.0
+        htf_conf_bonus = 4.0
 
-    # --- Multi-TF Alignment (gradient scoring, max +12 / min -6) ---
+    # --- Multi-TF Alignment (gradient scoring, max +8 / min -4) ---
     # Each TF scored independently: aligned=full, ranging=30%, conflict=-50%
-    # Weights: HTF=6, MTF=4, LTF=2 (total max = 12)
+    # Weights: HTF=4, MTF=3, LTF=1 (total max = 8)
     htf_trend = signal_data.get("htf_trend", signal_data.get("trend", 0))
     mtf_trend = signal_data.get("mtf_trend", 0)
     ltf_trend = signal_data.get("ltf_trend", 0)
@@ -126,39 +126,39 @@ def get_score_breakdown(signal_data: dict) -> ConfidenceBreakdown:
 
     mtf_align_bonus = 0.0
     mtf_conflict_penalty = 0.0
-    tf_total = _tf_score(htf_trend, 6.0) + _tf_score(mtf_trend, 4.0) + _tf_score(ltf_trend, 2.0)
+    tf_total = _tf_score(htf_trend, 4.0) + _tf_score(mtf_trend, 3.0) + _tf_score(ltf_trend, 1.0)
     if tf_total >= 0:
         mtf_align_bonus = tf_total
     else:
         mtf_conflict_penalty = tf_total
 
-    # --- FVG + OB overlap (+10) ---
+    # --- FVG + OB overlap (+6) ---
     fvg_ob_bonus = 0.0
     if signal_data.get("fvg_ob_overlap", False) and "fvg_ob_overlap" not in skip:
-        fvg_ob_bonus = 10.0
+        fvg_ob_bonus = 6.0
 
-    # --- Recent sweep bonus (+5) ---
+    # --- Recent sweep bonus (+4) ---
     sweep_bonus = 0.0
     if signal_data.get("recent_sweep", signal_data.get("sweep_occurred", False)) and "recent_sweep" not in skip:
-        sweep_bonus = 5.0
+        sweep_bonus = 4.0
 
-    # --- High volume bonus (+5) ---
+    # --- High volume bonus (+3) ---
     vol_bonus = 0.0
     if signal_data.get("high_volume", False):
-        vol_bonus = 5.0
+        vol_bonus = 3.0
 
     # --- Crypto-specific bonuses ---
     funding_bonus = 0.0
     if signal_data.get("funding_extreme", False) and market_type == "crypto" and "funding_extreme" not in skip:
-        funding_bonus = 8.0
+        funding_bonus = 5.0
 
     oi_div_bonus = 0.0
     if signal_data.get("oi_divergence", False) and market_type == "crypto" and "oi_divergence" not in skip:
-        oi_div_bonus = 7.0
+        oi_div_bonus = 5.0
 
     vpoc_bonus = 0.0
     if signal_data.get("vpoc_confluence", False) and market_type == "crypto" and "vpoc_confluence" not in skip:
-        vpoc_bonus = 6.0
+        vpoc_bonus = 4.0
 
     total = int(
         base
