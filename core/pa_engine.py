@@ -1379,22 +1379,12 @@ class PAEngine:
             if risk <= 0 or risk / entry > 0.05:
                 continue
 
-            # ── TP: fib extensions -0.236, -0.618, -1.0 ─────────────
-            ext_236 = src.get("ext_236")
-            ext_618 = src.get("ext_618")
-            ext_100 = src.get("ext_100")
-            tps = []
-            if direction == "long":
-                for t in [ext_236, ext_618, ext_100]:
-                    if t and t > entry:
-                        tps.append(t)
-            else:
-                for t in [ext_236, ext_618, ext_100]:
-                    if t and t < entry:
-                        tps.append(t)
-
+            # ── TP: DOL targets (structural S/R, OB, FVG) ─────────────
+            dir_int = 1 if direction == "long" else -1
+            mtf_df = df_dict.get(ctx["mtf"])
+            tps = BaseStrategy.find_dol_targets(dir_int, entry, risk, ltf_df, mtf_df, atr)
             if not tps:
-                tps = [entry + risk * 3 if direction == "long" else entry - risk * 3]
+                tps = [entry + risk * 2.5 * dir_int, entry + risk * 4.0 * dir_int]
 
             rr = abs(tps[-1] - entry) / risk if risk > 0 else 0
             if rr < 2.0:

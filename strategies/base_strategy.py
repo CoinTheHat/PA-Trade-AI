@@ -356,8 +356,10 @@ class BaseStrategy(ABC):
             if not any(abs(price - dp) < proximity for dp, _ in deduped):
                 deduped.append((price, score))
 
-        # Filter by minimum distance
-        qualified = [(p, s) for p, s in deduped if abs(p - entry_price) >= min_dist]
+        # Filter by min/max distance (cap at 8 ATR to avoid unrealistic targets)
+        max_dist = atr * 8
+        qualified = [(p, s) for p, s in deduped
+                     if min_dist <= abs(p - entry_price) <= max_dist]
 
         # Sort by distance ascending (nearest first), score as tiebreaker
         # This ensures TP1 < TP2 for LONG, TP1 > TP2 for SHORT
