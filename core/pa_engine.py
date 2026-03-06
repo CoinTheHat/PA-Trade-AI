@@ -1421,12 +1421,20 @@ class PAEngine:
         range_zones = [z for z in zones if z.zone_type == "range"]
         ltf_df = df_dict.get(ctx["ltf"])
 
+        htf_trend = ctx.get("htf_trend", 0)
+
         for rz in range_zones:
             if not self._price_in_zone(price, rz, atr, 0.3):
                 continue
 
             direction = "long" if rz.direction == 1 else "short"
             dir_int = rz.direction
+
+            # Range bounce is NOT a reversal — skip counter-trend bounces
+            if htf_trend == -1 and direction == "long":
+                continue
+            if htf_trend == 1 and direction == "short":
+                continue
             src = rz.source_data
             r_top = src.get("range_top", rz.top)
             r_low = src.get("range_low", rz.bottom)
