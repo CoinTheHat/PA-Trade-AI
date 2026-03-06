@@ -231,7 +231,7 @@ class PAEngine:
 
         # Filter (relaxed in force mode for /analyze)
         if force:
-            valid = [m for m in matches if m.risk_reward >= 1.0]
+            valid = [m for m in matches if m.risk_reward >= 1.0 and m.total_score > 0]
         else:
             valid = [
                 m for m in matches
