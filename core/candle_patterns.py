@@ -165,13 +165,13 @@ def has_displacement(df: pd.DataFrame, direction: int, lookback: int = 5, atr_mu
     if df is None or len(df) < lookback + 14:
         return False
 
-    prev_close = df["close"].shift(1)
-    tr = pd.concat([
-        df["high"] - df["low"],
-        (df["high"] - prev_close).abs(),
-        (df["low"] - prev_close).abs(),
-    ], axis=1).max(axis=1)
-    atr_vals = tr.rolling(14).mean()
+    high = df["high"].values
+    low = df["low"].values
+    close = df["close"].values
+    prev_close = np.roll(close, 1)
+    prev_close[0] = close[0]
+    tr = np.maximum(high - low, np.maximum(np.abs(high - prev_close), np.abs(low - prev_close)))
+    atr_vals = pd.Series(tr).rolling(14).mean().values
     recent = df.iloc[-lookback:]
 
     for i in range(len(recent)):
