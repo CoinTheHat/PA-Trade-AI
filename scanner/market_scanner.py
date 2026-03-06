@@ -30,8 +30,8 @@ logger = get_logger(__name__)
 # before a new candle forms.
 SCAN_HIERARCHIES = [
     {"htf": "4h", "mtf": "1h", "ltf": "15m", "cooldown": 120},    # 2 min  — primary (intraday)
-    {"htf": "1d", "mtf": "4h", "ltf": "1h",  "cooldown": 3600},   # 1 hour — swing (was 15min)
-    {"htf": "1w", "mtf": "1d", "ltf": "4h",  "cooldown": 14400},  # 4 hours — position (was 1h)
+    {"htf": "1d", "mtf": "4h", "ltf": "1h",  "cooldown": 900},    # 15 min — swing
+    {"htf": "1w", "mtf": "1d", "ltf": "4h",  "cooldown": 3600},   # 1 hour — position
 ]
 
 # After sending a signal for a pair, don't send another for this many seconds.
