@@ -29,7 +29,7 @@
     ],
     "active_strategy": "sweep_mss_fvg",
     "scan_interval": 60,
-    "analysis_interval": 300,
+    "analysis_interval": 60,
     "setup_expiry_seconds": 900,
     "entry_zone_buffer_pct": 0.15,
     "entry_zone_buffer_pct_forex": 0.05,
