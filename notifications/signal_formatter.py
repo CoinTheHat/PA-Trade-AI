@@ -47,6 +47,10 @@ CONCEPT_DISPLAY = {
     "qml_pattern": "QML Pattern",
     "breaker_retest": "Breaker Retest",
     "ftr_retest": "FTR Retest",
+    "ote_retest": "OTE Retest",
+    "tt3": "TT3 (Triple Tap)",
+    "range_bounce": "Range Bounce",
+    "failure_swing": "Failure Swing",
     "po3_amd": "PO3 (AMD)",
     "fvg_continuation": "FVG Continuation",
 }
@@ -95,6 +99,10 @@ CONCEPT_TYPE_MAP = {
     "qml_pattern": "D\u00f6n\u00fc\u015f (QML)",
     "breaker_retest": "D\u00f6n\u00fc\u015f (Breaker)",
     "ftr_retest": "Devam (FTR)",
+    "ote_retest": "Devam (OTE)",
+    "tt3": "Dönüş (TT3)",
+    "range_bounce": "Range (Bounce)",
+    "failure_swing": "Dönüş (FS)",
     "po3_amd": "PO3 (AMD)",
 }
 
