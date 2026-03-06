@@ -14,6 +14,10 @@ Concepts implemented:
   6. FTR Retest
   7. PO3 (AMD) wrapper
   8. FVG Continuation
+
+NOTE: PA Engine scoring (_score_match) is independent of confidence_scorer.py.
+confidence_scorer.py handles the Strategy pipeline (strategies/*.py).
+Both systems use a default threshold of 70.
 """
 
 from __future__ import annotations

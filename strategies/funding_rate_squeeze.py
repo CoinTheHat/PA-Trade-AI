@@ -16,7 +16,7 @@ SHORT (positive funding squeeze):
 2. LTF CHoCH or BOS in bearish direction
 3. Entry via bearish FVG
 
-Base confidence: 65
+Base confidence: 70
 """
 
 from typing import Optional
@@ -31,7 +31,7 @@ from core.risk_manager import calculate_rr
 
 logger = get_logger(__name__)
 
-BASE_CONFIDENCE = 65
+BASE_CONFIDENCE = 70
 
 # z-score thresholds
 EXTREME_POSITIVE = 2.0
@@ -200,6 +200,7 @@ class FundingRateSqueeze(BaseStrategy):
             metadata={
                 "strategy": "funding_rate_squeeze",
                 "base_confidence": BASE_CONFIDENCE,
+                "skip_bonuses": ["funding_extreme"],
                 "funding_extreme": True,
                 "funding_z_score": z_score,
                 "funding_rate": analysis.get("current_fr_val"),

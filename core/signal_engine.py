@@ -46,6 +46,27 @@ ALL_STRATEGIES = PA_STRATEGIES + LEGACY_STRATEGIES
 # Strategy priority for tie-breaking (lower = higher priority)
 STRATEGY_PRIORITY = {name: idx for idx, name in enumerate(ALL_STRATEGIES)}
 
+# Strategy family grouping for multi-model dedup.
+# Strategies in the same family (e.g. sweep_mss_fvg + pa_fakey both trigger
+# on liquidity sweeps) count as ONE signal for the multi-model bonus.
+STRATEGY_FAMILY = {
+    "sweep_mss_fvg": "sweep_reversal",
+    "pa_fakey": "sweep_reversal",
+    "pa_qml": "reversal",
+    "pa_pullback_confirmation": "trend_continuation",
+    "pa_fvg_continuation": "trend_continuation",
+    "ob_fvg_confluence": "trend_continuation",
+    "trend_pullback": "trend_continuation",
+    "pa_breakout_retest": "breakout",
+    "silver_bullet": "time_scalp",
+    "unicorn_model": "breaker",
+    "po3_forex": "po3",
+    "po3_crypto": "po3",
+    "funding_rate_squeeze": "funding",
+    "oi_divergence": "oi",
+    "vpoc_fvg_confluence": "volume_profile",
+}
+
 
 def _get_active_strategy_names(config: dict | None = None) -> list[str]:
     """Resolve active strategy roster for the current scan.
@@ -341,16 +362,26 @@ async def generate_signal(
         )
         return None
 
-    # 3. Count multi-model confluence
-    long_count = sum(1 for s, _ in candidates if s.direction == "long")
-    short_count = sum(1 for s, _ in candidates if s.direction == "short")
+    # 3. Count multi-model confluence (with family dedup)
+    # Strategies in the same family count as ONE unique signal
+    def _unique_family_count(direction: str) -> int:
+        families = set()
+        for sig, _ in candidates:
+            if sig.direction == direction:
+                strat_name = sig.metadata.get("strategy", "")
+                family = STRATEGY_FAMILY.get(strat_name, strat_name)
+                families.add(family)
+        return len(families)
 
-    # Apply multi-model bonus to all candidates
+    long_families = _unique_family_count("long")
+    short_families = _unique_family_count("short")
+
+    # Apply multi-model bonus (+5) only when 2+ distinct families agree
     for signal, _ in candidates:
-        same_dir_count = long_count if signal.direction == "long" else short_count
-        if same_dir_count >= 2:
-            signal.confidence_score = min(100, signal.confidence_score + 10)
-            signal.metadata["multi_model_count"] = same_dir_count
+        family_count = long_families if signal.direction == "long" else short_families
+        if family_count >= 2:
+            signal.confidence_score = min(100, signal.confidence_score + 5)
+            signal.metadata["multi_model_count"] = family_count
 
     # 4. Pick best: highest confidence, then priority for ties
     candidates.sort(key=lambda x: (-x[0].confidence_score, x[1]))
@@ -515,6 +546,7 @@ def _run_single_strategy(
 
     score_data = {
         "base_score": base_confidence,
+        "skip_bonuses": entry_setup.metadata.get("skip_bonuses", []),
         "in_kill_zone": in_kz,
         "kill_zone_name": kz_name,
         "market_type": market_type,

@@ -3,7 +3,11 @@ Confidence Score Calculator — base score from strategy + bonus/penalty adjustm
 
 Base score comes from the strategy itself.
 Bonuses/penalties applied for confluence, kill zones, multi-TF alignment, etc.
-Final score = (rule_based * 0.5) + (ai_score * 0.5)
+Final score = base_score + bonuses - penalties, clamped 0-100. Purely rule-based.
+
+NOTE: This scorer is used by the Strategy pipeline (strategies/*.py -> signal_engine.py).
+The PA Engine (pa_engine.py) has its own _score_match() scoring system with different
+weights and bonuses. Both systems use threshold=70 by default.
 """
 
 from dataclasses import dataclass, field
@@ -25,9 +29,8 @@ class ConfidenceBreakdown:
     base_score: float  # from strategy
     kill_zone_bonus: float  # +10 if in kill zone
     htf_confluence_bonus: float  # +5 if HTF FVG/OB confluence
-    multi_tf_alignment_bonus: float  # +15 if 3/3 TF alignment
-    multi_tf_conflict_penalty: float  # -15 if HTF vs LTF conflict
-    multi_model_bonus: float  # +10 if multiple strategies agree
+    multi_tf_alignment_bonus: float  # +12 max if 3/3 TF alignment
+    multi_tf_conflict_penalty: float  # -6 max if HTF vs LTF conflict
     fvg_ob_overlap_bonus: float  # +10 if FVG+OB overlap
     recent_sweep_bonus: float  # +5 if sweep in last 10 candles
     high_volume_bonus: float  # +5 if high volume candle
@@ -44,7 +47,6 @@ class ConfidenceBreakdown:
             "htf_confluence_bonus": self.htf_confluence_bonus,
             "multi_tf_alignment_bonus": self.multi_tf_alignment_bonus,
             "multi_tf_conflict_penalty": self.multi_tf_conflict_penalty,
-            "multi_model_bonus": self.multi_model_bonus,
             "fvg_ob_overlap_bonus": self.fvg_ob_overlap_bonus,
             "recent_sweep_bonus": self.recent_sweep_bonus,
             "high_volume_bonus": self.high_volume_bonus,
@@ -75,7 +77,7 @@ def get_score_breakdown(signal_data: dict) -> ConfidenceBreakdown:
         mtf_trend (int): 1/-1/0
         ltf_trend (int): 1/-1/0
         signal_direction (int): 1/-1
-        multi_model_count (int): how many strategies give same direction signal
+        skip_bonuses (list[str]): bonuses to skip (already in strategy's base score)
         fvg_ob_overlap (bool): FVG and OB overlap at entry zone
         recent_sweep (bool): sweep in last 10 candles
         high_volume (bool): volume > 1.5x average
@@ -84,6 +86,9 @@ def get_score_breakdown(signal_data: dict) -> ConfidenceBreakdown:
     """
     # Base score from strategy
     base = float(signal_data.get("base_score", 50))
+
+    # Bonuses that the strategy already bakes into its base score
+    skip = set(signal_data.get("skip_bonuses", []))
 
     # --- Kill Zone bonus (+10) — Forex only ---
     kz_bonus = 0.0
@@ -103,9 +108,9 @@ def get_score_breakdown(signal_data: dict) -> ConfidenceBreakdown:
     if signal_data.get("htf_ob_confluence", False) or signal_data.get("htf_fvg_confluence", False):
         htf_conf_bonus = 5.0
 
-    # --- Multi-TF Alignment (gradient scoring, max +18 / min -9) ---
+    # --- Multi-TF Alignment (gradient scoring, max +12 / min -6) ---
     # Each TF scored independently: aligned=full, ranging=30%, conflict=-50%
-    # Weights: HTF=8, MTF=6, LTF=4 (total max = 18)
+    # Weights: HTF=6, MTF=4, LTF=2 (total max = 12)
     htf_trend = signal_data.get("htf_trend", signal_data.get("trend", 0))
     mtf_trend = signal_data.get("mtf_trend", 0)
     ltf_trend = signal_data.get("ltf_trend", 0)
@@ -121,25 +126,20 @@ def get_score_breakdown(signal_data: dict) -> ConfidenceBreakdown:
 
     mtf_align_bonus = 0.0
     mtf_conflict_penalty = 0.0
-    tf_total = _tf_score(htf_trend, 8.0) + _tf_score(mtf_trend, 6.0) + _tf_score(ltf_trend, 4.0)
+    tf_total = _tf_score(htf_trend, 6.0) + _tf_score(mtf_trend, 4.0) + _tf_score(ltf_trend, 2.0)
     if tf_total >= 0:
         mtf_align_bonus = tf_total
     else:
         mtf_conflict_penalty = tf_total
 
-    # --- Multi-model confluence (+10) ---
-    multi_model_bonus = 0.0
-    if signal_data.get("multi_model_count", 0) >= 2:
-        multi_model_bonus = 10.0
-
     # --- FVG + OB overlap (+10) ---
     fvg_ob_bonus = 0.0
-    if signal_data.get("fvg_ob_overlap", False):
+    if signal_data.get("fvg_ob_overlap", False) and "fvg_ob_overlap" not in skip:
         fvg_ob_bonus = 10.0
 
     # --- Recent sweep bonus (+5) ---
     sweep_bonus = 0.0
-    if signal_data.get("recent_sweep", signal_data.get("sweep_occurred", False)):
+    if signal_data.get("recent_sweep", signal_data.get("sweep_occurred", False)) and "recent_sweep" not in skip:
         sweep_bonus = 5.0
 
     # --- High volume bonus (+5) ---
@@ -149,15 +149,15 @@ def get_score_breakdown(signal_data: dict) -> ConfidenceBreakdown:
 
     # --- Crypto-specific bonuses ---
     funding_bonus = 0.0
-    if signal_data.get("funding_extreme", False) and market_type == "crypto":
+    if signal_data.get("funding_extreme", False) and market_type == "crypto" and "funding_extreme" not in skip:
         funding_bonus = 8.0
 
     oi_div_bonus = 0.0
-    if signal_data.get("oi_divergence", False) and market_type == "crypto":
+    if signal_data.get("oi_divergence", False) and market_type == "crypto" and "oi_divergence" not in skip:
         oi_div_bonus = 7.0
 
     vpoc_bonus = 0.0
-    if signal_data.get("vpoc_confluence", False) and market_type == "crypto":
+    if signal_data.get("vpoc_confluence", False) and market_type == "crypto" and "vpoc_confluence" not in skip:
         vpoc_bonus = 6.0
 
     total = int(
@@ -166,7 +166,6 @@ def get_score_breakdown(signal_data: dict) -> ConfidenceBreakdown:
         + htf_conf_bonus
         + mtf_align_bonus
         + mtf_conflict_penalty
-        + multi_model_bonus
         + fvg_ob_bonus
         + sweep_bonus
         + vol_bonus
@@ -184,7 +183,6 @@ def get_score_breakdown(signal_data: dict) -> ConfidenceBreakdown:
         htf_confluence_bonus=htf_conf_bonus,
         multi_tf_alignment_bonus=mtf_align_bonus,
         multi_tf_conflict_penalty=mtf_conflict_penalty,
-        multi_model_bonus=multi_model_bonus,
         fvg_ob_overlap_bonus=fvg_ob_bonus,
         recent_sweep_bonus=sweep_bonus,
         high_volume_bonus=vol_bonus,
@@ -197,10 +195,10 @@ def get_score_breakdown(signal_data: dict) -> ConfidenceBreakdown:
 
     logger.debug(
         "Confidence score: %d (%s) — base=%.0f kz=%.0f htf_conf=%.0f mtf_align=%.0f "
-        "mtf_conflict=%.0f multi_model=%.0f fvg_ob=%.0f sweep=%.0f vol=%.0f "
+        "mtf_conflict=%.0f fvg_ob=%.0f sweep=%.0f vol=%.0f "
         "funding=%.0f oi_div=%.0f vpoc=%.0f",
         total, strength.value, base, kz_bonus, htf_conf_bonus, mtf_align_bonus,
-        mtf_conflict_penalty, multi_model_bonus, fvg_ob_bonus, sweep_bonus, vol_bonus,
+        mtf_conflict_penalty, fvg_ob_bonus, sweep_bonus, vol_bonus,
         funding_bonus, oi_div_bonus, vpoc_bonus,
     )
 

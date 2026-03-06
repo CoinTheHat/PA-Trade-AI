@@ -232,6 +232,7 @@ class SweepMssFvg(BaseStrategy):
             metadata={
                 "strategy": "sweep_mss_fvg",
                 "base_confidence": BASE_CONFIDENCE,
+                "skip_bonuses": ["recent_sweep"],
                 "in_kill_zone": analysis.get("in_kill_zone", False),
                 "kill_zone_name": analysis.get("kill_zone_name", ""),
                 "htf_ob_confluence": analysis.get("htf_ob_confluence", False),

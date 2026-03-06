@@ -15,7 +15,7 @@ BULLISH DIVERGENCE (price LL, OI HL):
 3. LTF CHoCH/BOS bullish confirms
 4. Entry: bullish FVG
 
-Base confidence: 60
+Base confidence: 67
 """
 
 from typing import Optional
@@ -29,7 +29,7 @@ from core.risk_manager import calculate_rr
 
 logger = get_logger(__name__)
 
-BASE_CONFIDENCE = 60
+BASE_CONFIDENCE = 67
 
 
 class OiDivergence(BaseStrategy):
@@ -207,6 +207,7 @@ class OiDivergence(BaseStrategy):
             metadata={
                 "strategy": "oi_divergence",
                 "base_confidence": BASE_CONFIDENCE,
+                "skip_bonuses": ["oi_divergence"],
                 "oi_divergence": True,
                 "divergence_type": div_type,
             },

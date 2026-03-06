@@ -13,7 +13,7 @@ LONG:
 
 SHORT: inverse (price above VPOC, bearish trend, FVG + HVN in premium).
 
-Base confidence: 58
+Base confidence: 65
 """
 
 from typing import Optional
@@ -28,7 +28,7 @@ from core.volume_profile import compute_volume_profile
 
 logger = get_logger(__name__)
 
-BASE_CONFIDENCE = 58
+BASE_CONFIDENCE = 65
 
 
 class VpocFvgConfluence(BaseStrategy):
@@ -186,6 +186,7 @@ class VpocFvgConfluence(BaseStrategy):
             metadata={
                 "strategy": "vpoc_fvg_confluence",
                 "base_confidence": BASE_CONFIDENCE,
+                "skip_bonuses": ["vpoc_confluence"],
                 "vpoc_confluence": True,
                 "vpoc": vpoc,
                 "vah": vah,

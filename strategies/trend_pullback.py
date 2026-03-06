@@ -30,7 +30,7 @@ from core.risk_manager import calculate_rr
 
 logger = get_logger(__name__)
 
-BASE_CONFIDENCE = 45
+BASE_CONFIDENCE = 50
 
 
 class TrendPullback(BaseStrategy):
@@ -135,15 +135,12 @@ class TrendPullback(BaseStrategy):
             return 2.8
 
     def _calc_dynamic_confidence(self, analysis: dict) -> int:
-        """Dynamic confidence score instead of flat 45."""
-        conf = BASE_CONFIDENCE
+        """Dynamic confidence score instead of flat 50.
 
-        # Alignment bonus
-        aligned = analysis.get("aligned_count", 2)
-        if aligned >= 3:
-            conf += 10
-        elif aligned >= 2:
-            conf += 3
+        NOTE: TF alignment bonus is NOT applied here — the confidence_scorer
+        handles multi-TF alignment scoring to avoid double counting.
+        """
+        conf = BASE_CONFIDENCE
 
         # OB strength bonus
         zone = analysis.get("entry_zone", {})

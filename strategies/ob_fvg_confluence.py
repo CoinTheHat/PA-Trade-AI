@@ -27,7 +27,7 @@ from core.risk_manager import calculate_rr
 
 logger = get_logger(__name__)
 
-BASE_CONFIDENCE = 55
+BASE_CONFIDENCE = 70
 
 
 class ObFvgConfluence(BaseStrategy):
@@ -215,8 +215,6 @@ class ObFvgConfluence(BaseStrategy):
         dir_str = "long" if direction == 1 else "short"
         full_align = analysis.get("full_alignment", False)
         align_label = "3/3" if full_align else "2/3"
-        # 3/3 alignment gets +5 confidence bonus
-        conf = BASE_CONFIDENCE + (5 if full_align else 0)
         return EntrySetup(
             direction=dir_str,
             entry_price=round(entry_price, 8),
@@ -226,7 +224,8 @@ class ObFvgConfluence(BaseStrategy):
             trigger_reason=f"OB+FVG confluence ({align_label} TF aligned {dir_str})",
             metadata={
                 "strategy": "ob_fvg_confluence",
-                "base_confidence": conf,
+                "base_confidence": BASE_CONFIDENCE,
+                "skip_bonuses": ["fvg_ob_overlap"],
                 "ob_strength": ob["strength"],
                 "fvg_ob_overlap": True,
                 "in_kill_zone": analysis.get("in_kill_zone", False),

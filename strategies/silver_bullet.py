@@ -25,7 +25,7 @@ from core.risk_manager import calculate_rr
 
 logger = get_logger(__name__)
 
-BASE_CONFIDENCE = 60
+BASE_CONFIDENCE = 68
 
 # Silver Bullet time windows (UTC hours) — forex sessions only
 SB_WINDOWS = [
