@@ -142,6 +142,8 @@ def _find_tt3_patterns(
     if len(swings) < 3:
         return []
 
+    MIN_BARS_BETWEEN = 5  # minimum bars between taps
+
     # Sort by time
     sorted_swings = sorted(swings, key=lambda x: x[0])
     patterns = []
@@ -152,8 +154,12 @@ def _find_tt3_patterns(
         for j in range(i + 1, len(sorted_swings) - 1):
             tap2_idx, tap2_price = sorted_swings[j]
 
-            # Tap 1 and tap 2 must be near the same level
-            if abs(tap1_price - tap2_price) > tolerance * 1.5:
+            # Minimum time gap between tap1 and tap2
+            if tap2_idx - tap1_idx < MIN_BARS_BETWEEN:
+                continue
+
+            # Tap 1 and tap 2 must be near the same level (tight: 1.0x tolerance)
+            if abs(tap1_price - tap2_price) > tolerance:
                 continue
 
             if side == "low":
@@ -168,9 +174,13 @@ def _find_tt3_patterns(
             for k in range(j + 1, len(sorted_swings)):
                 tap3_idx, tap3_price = sorted_swings[k]
 
-                # Tap 3 must be near the same level as tap 1/2
+                # Minimum time gap between tap2 and tap3
+                if tap3_idx - tap2_idx < MIN_BARS_BETWEEN:
+                    continue
+
+                # Tap 3 must be near the same level as tap 1/2 (tight)
                 avg_level = (tap1_price + tap2_price) / 2
-                if abs(tap3_price - avg_level) > tolerance * 1.5:
+                if abs(tap3_price - avg_level) > tolerance:
                     continue
 
                 if side == "low":
