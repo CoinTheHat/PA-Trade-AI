@@ -624,7 +624,7 @@ class PAEngine:
             except Exception:
                 pass
 
-            # Range Zones — direction determined by price position within range
+            # Range Zones — only at range boundaries (top/bottom 10% band)
             try:
                 current = float(df["close"].iloc[-1])
                 for rng in get_active_ranges(df)[:4]:
@@ -633,31 +633,35 @@ class PAEngine:
                     r_top = rng["range_top"]
                     r_low = rng["range_low"]
                     r_range = r_top - r_low
-                    midpoint = rng["midpoint"]
-                    if current < midpoint:
-                        # Price in lower half → demand zone (bounce long)
+                    if r_range <= 0:
+                        continue
+                    band = r_range * 0.10  # 10% boundary band
+                    # Only create zone if price is actually near a boundary
+                    if current <= r_low + band:
+                        # Price at range bottom → demand zone (bounce long)
                         zones.append(Zone(
                             zone_type="range",
                             direction=1,
-                            top=r_low + r_range * 0.25,
+                            top=r_low + band,
                             bottom=r_low,
                             strength=rng.get("score", 5.0),
                             age=0,
                             timeframe=tf_key,
                             source_data=rng,
                         ))
-                    else:
-                        # Price in upper half → supply zone (bounce short)
+                    elif current >= r_top - band:
+                        # Price at range top → supply zone (bounce short)
                         zones.append(Zone(
                             zone_type="range",
                             direction=-1,
                             top=r_top,
-                            bottom=r_top - r_range * 0.25,
+                            bottom=r_top - band,
                             strength=rng.get("score", 5.0),
                             age=0,
                             timeframe=tf_key,
                             source_data=rng,
                         ))
+                    # Price in middle → no range bounce zone
             except Exception:
                 pass
 
