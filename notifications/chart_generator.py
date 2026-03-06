@@ -716,6 +716,7 @@ def extract_analysis_data(
     Returns dict suitable for generate_chart()'s analysis_data parameter.
     """
     from core import fvg_detector, order_block, liquidity, market_structure
+    from core.range_detector import get_active_ranges
     from core.level_scorer import score_level
 
     tf_config = config.get("timeframes", {})
@@ -729,10 +730,17 @@ def extract_analysis_data(
 
     current_price = float(mtf_df["close"].iloc[-1])
 
-    # Range high/low from last 50 MTF candles (ALWAYS available)
-    last_50 = mtf_df.iloc[-50:] if len(mtf_df) >= 50 else mtf_df
-    range_high = float(last_50["high"].max())
-    range_low = float(last_50["low"].min())
+    # Range high/low from real range detector (touch-point based)
+    range_high = 0.0
+    range_low = 0.0
+    try:
+        active_ranges = get_active_ranges(mtf_df)
+        if active_ranges:
+            best = active_ranges[0]  # highest scored
+            range_high = float(best["range_top"])
+            range_low = float(best["range_low"])
+    except Exception as e:
+        logger.debug("Range detection for chart failed: %s", e)
 
     # Dominant trend for chart title (HTF priority, fallback MTF)
     try:
@@ -745,7 +753,7 @@ def extract_analysis_data(
 
     data = {
         "pair": pair,
-        "timeframe": mtf.upper(),
+        "timeframe": ltf.upper(),
         "dominant_trend": dominant_trend,
         "current_price": current_price,
         "range_high": range_high,
