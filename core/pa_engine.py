@@ -1791,6 +1791,9 @@ class PAEngine:
                 continue
             if z in match.confluence_zones:
                 continue
+            # Skip opposing-direction zones (they are resistance, not confluence)
+            if z.direction not in (0, match.primary_zone.direction):
+                continue
             if self._zones_overlap(match.primary_zone, z):
                 conf_count += 1
                 match.confluence_zones.append(z)

@@ -884,12 +884,14 @@ class MarketScanner:
                 )
 
                 # Risk gate: validate_trade (max open trades, daily loss, drawdown)
+                # Use TP2 (index 1) for RR gate — matches PA Engine's RR calculation
                 if account_state and not force_entry:
-                    tp0 = signal.take_profit[0] if signal.take_profit else signal.entry_price
+                    rr_idx = min(1, len(signal.take_profit) - 1) if signal.take_profit else 0
+                    tp_for_gate = signal.take_profit[rr_idx] if signal.take_profit else signal.entry_price
                     tv = validate_trade(
                         entry_price=signal.entry_price,
                         stop_loss=signal.stop_loss,
-                        take_profit=tp0,
+                        take_profit=tp_for_gate,
                         account_balance=account_state.get("balance", 0),
                         open_trades=account_state.get("open_trades", 0),
                         daily_pnl_pct=account_state.get("daily_pnl_pct", 0),
@@ -2031,6 +2033,20 @@ class MarketScanner:
                     continue
 
                 if not setup.price_in_zone(price):
+                    continue
+
+                # Re-validate R:R at trigger price (entry drifted from analysis)
+                from core.risk_manager import calculate_rr
+                tp_idx = min(1, len(setup.take_profit) - 1) if setup.take_profit else 0
+                tp_for_rr = setup.take_profit[tp_idx] if setup.take_profit else price
+                live_rr = calculate_rr(price, setup.stop_loss, tp_for_rr)
+                min_rr = (self.risk_config or {}).get("min_risk_reward", 2.0)
+                if live_rr < min_rr:
+                    logger.info(
+                        "Monitor: %s triggered but live RR %.2f < min %.1f — skipped",
+                        setup.pair, live_rr, min_rr,
+                    )
+                    setup.notified = True
                     continue
 
                 # Price is in the entry zone — apply cooldown/duplicate checks

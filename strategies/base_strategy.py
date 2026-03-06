@@ -5,9 +5,12 @@ Abstract Base Strategy — all strategies must subclass this.
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Optional
+import logging
 
 import numpy as np
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 
 def calc_atr(df: pd.DataFrame, period: int = 20) -> float:
@@ -292,7 +295,7 @@ class BaseStrategy(ABC):
                            (direction == -1 and mid < entry_price):
                             raw_targets.append((float(mid), 6))
             except Exception as e:
-                _log.debug("OB target detection failed: %s", e)
+                logger.debug("OB target detection failed: %s", e)
             try:
                 fvgs = fvg_detector.get_active_fvgs(df, lookback=40)
                 for fvg in fvgs:
@@ -302,7 +305,7 @@ class BaseStrategy(ABC):
                            (direction == -1 and mid < entry_price):
                             raw_targets.append((float(mid), 6))
             except Exception as e:
-                _log.debug("FVG target detection failed: %s", e)
+                logger.debug("FVG target detection failed: %s", e)
 
         # ── 4. S/R Channels (score=5) ──
         for df in (mtf_df, ltf_df):
@@ -316,7 +319,7 @@ class BaseStrategy(ABC):
                        (direction == -1 and center < entry_price):
                         raw_targets.append((float(center), 5))
             except Exception as e:
-                _log.debug("S/R target detection failed: %s", e)
+                logger.debug("S/R target detection failed: %s", e)
 
         # ── 5. Previous Session Extremes (score=4) ──
         ref_df = mtf_df if mtf_df is not None else ltf_df
