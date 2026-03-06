@@ -53,6 +53,8 @@ def detect_ote_zones(
     zones = []
     current_price = float(df["close"].iloc[-1])
     n = len(df)
+    high_vals = df["high"].values
+    low_vals = df["low"].values
 
     # Build paired swings: find the most recent significant swing pairs
     # For bullish OTE: swing_low → swing_high (pullback buy)
@@ -72,6 +74,7 @@ def detect_ote_zones(
                 if current_price >= sh_price:
                     continue
                 age = n - 1 - sh_idx
+                start, end = sl_idx, sh_idx
             else:
                 # High came first → downswing → bearish OTE (sell the pullback)
                 direction = -1
@@ -79,10 +82,42 @@ def detect_ote_zones(
                 if current_price <= sl_price:
                     continue
                 age = n - 1 - sl_idx
+                start, end = sh_idx, sl_idx
 
             # Skip very old swings
             if age > lookback:
                 continue
+
+            # Skip if swing points are too far apart (noisy, not a clean leg)
+            if end - start > 40:
+                continue
+
+            # CLEAN IMPULSE CHECK: between the two swing points, the max
+            # counter-move should be < 50% of the total range.
+            # This filters out random swing pairs with noise in between.
+            segment_highs = high_vals[start:end + 1]
+            segment_lows = low_vals[start:end + 1]
+            if direction == 1:
+                # Upswing: max drawdown from running high should be small
+                max_counter = float(np.max(segment_highs) - np.min(segment_lows[1:]))  # exclude start
+                # But the "running" check is simpler: deepest pullback within the leg
+                running_max = segment_highs[0]
+                worst_pullback = 0.0
+                for k in range(1, len(segment_highs)):
+                    running_max = max(running_max, float(segment_highs[k]))
+                    pullback = running_max - float(segment_lows[k])
+                    worst_pullback = max(worst_pullback, pullback)
+            else:
+                # Downswing: max rally from running low should be small
+                running_min = segment_lows[0]
+                worst_pullback = 0.0
+                for k in range(1, len(segment_lows)):
+                    running_min = min(running_min, float(segment_lows[k]))
+                    pullback = float(segment_highs[k]) - running_min
+                    worst_pullback = max(worst_pullback, pullback)
+
+            if worst_pullback > swing_range * 0.50:
+                continue  # too noisy, not a clean impulse
 
             # Calculate Fibonacci retracement levels
             fib_levels = _calc_fib_levels(sh_price, sl_price, direction)
