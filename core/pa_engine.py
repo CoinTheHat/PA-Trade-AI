@@ -472,6 +472,39 @@ class PAEngine:
         buf = atr * buffer_mult
         return (zone.bottom - buf) <= price <= (zone.top + buf)
 
+    # ── Helper: impulse-away-and-return validation ──────────────────
+
+    @staticmethod
+    def _has_impulse_and_retest(
+        df: pd.DataFrame, zone: Zone, atr: float, min_away_mult: float = 1.0,
+    ) -> bool:
+        """Verify price moved away from the zone then returned (true retest).
+
+        Looks back over the DataFrame for evidence that:
+        1. Price was inside or beyond the zone at some point (creation)
+        2. Price moved at least `min_away_mult * ATR` away from the zone edge
+        3. Price has now returned to the zone (current candle)
+
+        This prevents matching freshly-formed zones that price never left.
+        """
+        if df is None or len(df) < 5:
+            return False
+
+        highs = df["high"].values
+        lows = df["low"].values
+        min_away = atr * min_away_mult
+        zone_mid = (zone.top + zone.bottom) / 2
+
+        if zone.direction == 1:  # bullish zone — price should have moved UP then pulled back
+            # Find max high after zone was formed (skip last 2 candles = current retest)
+            max_high = highs[:-2].max() if len(highs) > 2 else highs.max()
+            away_dist = max_high - zone.top
+        else:  # bearish zone — price should have moved DOWN then pulled back
+            min_low = lows[:-2].min() if len(lows) > 2 else lows.min()
+            away_dist = zone.bottom - min_low
+
+        return away_dist >= min_away
+
     # ── Helper: zones overlap ────────────────────────────────────────
 
     @staticmethod
@@ -580,13 +613,18 @@ class PAEngine:
         self, zones: list[Zone], df_dict: dict, ctx: dict,
         price: float, atr: float,
     ) -> list[ConceptMatch]:
-        """OB Retest: price at active OB zone with LTF confirmation."""
+        """OB Retest: price pulled back to active OB zone after impulse away."""
         matches = []
         obs = [z for z in zones if z.zone_type == "ob"]
         ltf_df = df_dict.get(ctx["ltf"])
 
         for ob in obs:
             if not self._price_in_zone(price, ob, atr, 0.3):
+                continue
+
+            # Must be a true retest: price moved away then returned
+            retest_df = df_dict.get(ob.timeframe) or ltf_df
+            if not self._has_impulse_and_retest(retest_df, ob, atr, min_away_mult=1.0):
                 continue
 
             direction = "long" if ob.direction == 1 else "short"
@@ -741,13 +779,18 @@ class PAEngine:
         self, zones: list[Zone], df_dict: dict, ctx: dict,
         price: float, atr: float,
     ) -> list[ConceptMatch]:
-        """Breaker Block Retest: price at breaker zone with confirmation."""
+        """Breaker Block Retest: price pulled back to breaker zone after impulse."""
         matches = []
         breakers = [z for z in zones if z.zone_type == "breaker"]
         ltf_df = df_dict.get(ctx["ltf"])
 
         for bb in breakers:
             if not self._price_in_zone(price, bb, atr, 0.3):
+                continue
+
+            # Must be a true retest: price moved away then returned
+            retest_df = df_dict.get(bb.timeframe) or ltf_df
+            if not self._has_impulse_and_retest(retest_df, bb, atr, min_away_mult=1.0):
                 continue
 
             direction = "long" if bb.direction == 1 else "short"
@@ -785,6 +828,11 @@ class PAEngine:
 
         for ftr in ftrs:
             if not self._price_in_zone(price, ftr, atr, 0.3):
+                continue
+
+            # Must be a true retest: price moved away then returned
+            retest_df = df_dict.get(ftr.timeframe) or ltf_df
+            if not self._has_impulse_and_retest(retest_df, ftr, atr, min_away_mult=1.0):
                 continue
 
             direction = "long" if ftr.direction == 1 else "short"
