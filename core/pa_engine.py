@@ -14,6 +14,10 @@ Concepts implemented:
   6. FTR Retest
   7. PO3 (AMD) wrapper
   8. FVG Continuation
+  9. OTE Retest
+  10. Range Bounce
+  11. TT3 (Three Tap)
+  12. Failure Swing
 
 NOTE: PA Engine scoring (_score_match) is independent of confidence_scorer.py.
 confidence_scorer.py handles the Strategy pipeline (strategies/*.py).
@@ -61,7 +65,7 @@ def _resolve_tfs(df_dict: dict) -> tuple[str, str, str]:
 
 @dataclass
 class Zone:
-    zone_type: str        # "ob", "breaker", "fvg", "ftr", "qml", "sr", "eq_level", "ote", "range"
+    zone_type: str        # "ob", "breaker", "fvg", "ftr", "qml", "sr", "eq_level", "ote", "range", "tt3", "failure_swing"
     direction: int        # 1=demand/support, -1=supply/resistance
     top: float
     bottom: float
@@ -108,12 +112,14 @@ CONCEPT_SCORES = {
     "liq_sweep_reversal": 78,
     "ob_retest":          75,
     "qml_pattern":        75,
+    "ote_retest":         74,
+    "tt3":                73,
     "breaker_retest":     73,
+    "failure_swing":      72,
     "ftr_retest":         72,
+    "range_bounce":       71,
     "po3_amd":            70,
     "fvg_continuation":   68,
-    "ote_retest":         74,
-    "range_bounce":       71,
 }
 
 
@@ -167,6 +173,8 @@ class PAEngine:
             "po3_amd": self._match_po3_amd,
             "ote_retest": self._match_ote_retest,
             "range_bounce": self._match_range_bounce,
+            "tt3": self._match_tt3,
+            "failure_swing": self._match_failure_swing,
         }
         # Aliases: config-level concept IDs → PA engine IDs
         _aliases = {
@@ -317,6 +325,8 @@ class PAEngine:
         from core.sr_channels import get_sr_channels
         from core.ote_detector import get_active_otes
         from core.range_detector import get_active_ranges
+        from core.tt3_detector import get_active_tt3s
+        from core.failure_swing_detector import get_active_failure_swings
 
         zones: list[Zone] = []
 
@@ -477,6 +487,38 @@ class PAEngine:
                             timeframe=tf_key,
                             source_data=rng,
                         ))
+            except Exception:
+                pass
+
+            # TT3 (Three Tap) zones
+            try:
+                for tt3 in get_active_tt3s(df, lookback=n)[:4]:
+                    zones.append(Zone(
+                        zone_type="tt3",
+                        direction=tt3["direction"],
+                        top=tt3["top"],
+                        bottom=tt3["bottom"],
+                        strength=tt3["strength"],
+                        age=tt3.get("age", 0),
+                        timeframe=tf_key,
+                        source_data=tt3,
+                    ))
+            except Exception:
+                pass
+
+            # Failure Swing zones
+            try:
+                for fs in get_active_failure_swings(df, lookback=n)[:4]:
+                    zones.append(Zone(
+                        zone_type="failure_swing",
+                        direction=fs["direction"],
+                        top=fs["top"],
+                        bottom=fs["bottom"],
+                        strength=fs["strength"],
+                        age=fs.get("age", 0),
+                        timeframe=tf_key,
+                        source_data=fs,
+                    ))
             except Exception:
                 pass
 
@@ -1094,6 +1136,117 @@ class PAEngine:
                 risk_reward=rr,
                 base_score=CONCEPT_SCORES["range_bounce"],
                 trigger_reason=f"Range Bounce @ {entry:.2f} ({'fakeout' if fakeout else 'bounce'}) ({rz.timeframe})",
+            ))
+        return matches
+
+    def _match_tt3(
+        self, zones: list[Zone], df_dict: dict, ctx: dict,
+        price: float, atr: float,
+    ) -> list[ConceptMatch]:
+        """TT3 (Three Tap): 3+ taps at the same level — entry on the 3rd tap."""
+        matches = []
+        tt3_zones = [z for z in zones if z.zone_type == "tt3"]
+        ltf_df = df_dict.get(ctx["ltf"])
+
+        for tz in tt3_zones:
+            if not self._price_in_zone(price, tz, atr, 0.5):
+                continue
+
+            direction = "long" if tz.direction == 1 else "short"
+            dir_int = tz.direction
+            entry = tz.midpoint
+
+            # Need LTF confirmation (reversal candle or structure break)
+            confirm = self._get_ltf_confirmation(ltf_df, dir_int) if ltf_df is not None else None
+            if confirm is None:
+                continue
+
+            result = self._calc_sl_tp(direction, entry, tz, df_dict, ctx["ltf"], ctx["mtf"], atr)
+            if result is None:
+                continue
+            sl, tps, rr = result
+
+            tap_count = tz.source_data.get("tap_count", 3)
+            side = tz.source_data.get("side", "taps")
+
+            matches.append(ConceptMatch(
+                concept_name="tt3",
+                direction=direction,
+                primary_zone=tz,
+                confirmation_type=confirm,
+                entry_price=entry,
+                stop_loss=sl,
+                take_profit=tps,
+                risk_reward=rr,
+                base_score=CONCEPT_SCORES["tt3"],
+                trigger_reason=f"TT3 ({tap_count} taps, {side}) @ {entry:.2f} ({tz.timeframe})",
+            ))
+        return matches
+
+    def _match_failure_swing(
+        self, zones: list[Zone], df_dict: dict, ctx: dict,
+        price: float, atr: float,
+    ) -> list[ConceptMatch]:
+        """Failure Swing: failed HH/LL + MSB → Mitigation Block retest."""
+        matches = []
+        fs_zones = [z for z in zones if z.zone_type == "failure_swing"]
+        ltf_df = df_dict.get(ctx["ltf"])
+
+        for fz in fs_zones:
+            if not self._price_in_zone(price, fz, atr, 0.3):
+                continue
+
+            # Must be a true retest: price moved away then returned
+            retest_df = df_dict.get(fz.timeframe)
+            if retest_df is None:
+                retest_df = ltf_df
+            if not self._has_impulse_and_retest(retest_df, fz, atr, min_away_mult=0.8):
+                continue
+
+            direction = "long" if fz.direction == 1 else "short"
+            dir_int = fz.direction
+            entry = fz.midpoint
+
+            confirm = self._get_ltf_confirmation(ltf_df, dir_int) if ltf_df is not None else None
+
+            result = self._calc_sl_tp(direction, entry, fz, df_dict, ctx["ltf"], ctx["mtf"], atr)
+            if result is None:
+                continue
+            sl, tps, rr = result
+
+            # SL override: failure swing tepesi/dibi
+            src = fz.source_data
+            fs_level = src.get("fs_level", 0)
+            prev_swing = src.get("prev_swing", 0)
+            if direction == "long" and fs_level > 0:
+                # Bullish: SL below the higher low (failure swing point)
+                sl_candidate = fs_level - atr * 0.3
+                if sl_candidate < sl:
+                    sl = sl_candidate
+            elif direction == "short" and fs_level > 0:
+                # Bearish: SL above the lower high (failure swing point)
+                sl_candidate = fs_level + atr * 0.3
+                if sl_candidate > sl:
+                    sl = sl_candidate
+
+            risk = abs(entry - sl)
+            if risk <= 0 or risk / entry > 0.08:
+                continue
+            rr = abs(tps[-1] - entry) / risk if tps else 0
+
+            msb_type = src.get("msb_type", "msb")
+
+            matches.append(ConceptMatch(
+                concept_name="failure_swing",
+                direction=direction,
+                primary_zone=fz,
+                confirmation_type=confirm or "zone_touch",
+                entry_price=entry,
+                stop_loss=sl,
+                take_profit=tps,
+                risk_reward=rr,
+                base_score=CONCEPT_SCORES["failure_swing"],
+                trigger_reason=f"Failure Swing ({msb_type}) @ {entry:.2f} ({fz.timeframe})",
             ))
         return matches
 

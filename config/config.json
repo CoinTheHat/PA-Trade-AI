@@ -10,7 +10,9 @@
         "oi_divergence",
         "unicorn",
         "ote_retest",
-        "range_bounce"
+        "range_bounce",
+        "tt3",
+        "failure_swing"
     ],
     "strategy_mode": "hybrid",
     "strategy_allowlist": [
