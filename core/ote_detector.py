@@ -1,8 +1,13 @@
 """
 OTE (Optimal Trade Entry) zone detection module.
 
-Detects Fibonacci retracement zones on swing moves for precision entries.
-Golden Zone = 0.618–0.786 retracement = highest probability reversal area.
+Detects Fibonacci retracement zones on impulse legs for precision entries.
+Golden Zone = 0.618-0.786 retracement = highest probability reversal area.
+
+ICT OTE mantigi:
+1. Son impulse bacagini bul (swing low -> hemen sonraki swing high, veya tersi)
+2. Bu tek bacak uzerine Fibonacci ciz
+3. Fiyat golden zone'a (0.618-0.786) geri cekilirse entry al
 
 Sihirli Fibo extension targets: -0.236, -0.618, -1.0
 """
@@ -16,15 +21,66 @@ from strategies.base_strategy import calc_atr
 logger = get_logger(__name__)
 
 
+def _build_impulse_legs(highs: list[tuple], lows: list[tuple]) -> list[dict]:
+    """Build impulse legs from consecutive swing points.
+
+    Merge swing highs and lows into chronological order,
+    then extract consecutive pairs as impulse legs.
+
+    Each leg: {start_idx, start_price, end_idx, end_price, direction}
+    """
+    # Merge all swing points into chronological order
+    points = []
+    for idx, price in highs:
+        points.append((idx, price, "high"))
+    for idx, price in lows:
+        points.append((idx, price, "low"))
+
+    points.sort(key=lambda x: x[0])
+
+    if len(points) < 2:
+        return []
+
+    legs = []
+    for i in range(len(points) - 1):
+        idx_a, price_a, type_a = points[i]
+        idx_b, price_b, type_b = points[i + 1]
+
+        # Skip if same type (two consecutive highs or two consecutive lows)
+        if type_a == type_b:
+            continue
+
+        if type_a == "low" and type_b == "high":
+            # Upswing: low -> high = bullish OTE (buy the pullback)
+            legs.append({
+                "direction": 1,
+                "swing_low": price_a,
+                "swing_high": price_b,
+                "start_idx": idx_a,
+                "end_idx": idx_b,
+            })
+        elif type_a == "high" and type_b == "low":
+            # Downswing: high -> low = bearish OTE (sell the pullback)
+            legs.append({
+                "direction": -1,
+                "swing_high": price_a,
+                "swing_low": price_b,
+                "start_idx": idx_a,
+                "end_idx": idx_b,
+            })
+
+    return legs
+
+
 def detect_ote_zones(
     df: pd.DataFrame,
     lookback: int = 80,
     min_swing_atr_mult: float = 3.0,
 ) -> list[dict]:
-    """Detect OTE (Optimal Trade Entry) zones from recent swing moves.
+    """Detect OTE zones from recent impulse legs.
 
-    Scans swing highs/lows and computes Fibonacci retracement levels.
-    Only considers swings with range >= min_swing_atr_mult * ATR.
+    Identifies consecutive swing pairs (impulse legs) and computes
+    Fibonacci retracement levels on each valid leg.
 
     Returns list of OTE zone dicts sorted by recency:
         {direction, swing_high, swing_low, golden_top, golden_bottom,
@@ -50,93 +106,59 @@ def detect_ote_zones(
     if not highs or not lows:
         return []
 
-    zones = []
     current_price = float(df["close"].iloc[-1])
     n = len(df)
-    high_vals = df["high"].values
-    low_vals = df["low"].values
 
-    # Build paired swings: find the most recent significant swing pairs
-    # For bullish OTE: swing_low → swing_high (pullback buy)
-    # For bearish OTE: swing_high → swing_low (pullback sell)
+    # Build impulse legs from consecutive swing pairs
+    legs = _build_impulse_legs(highs, lows)
 
-    for sh_idx, sh_price in highs:
-        for sl_idx, sl_price in lows:
-            swing_range = abs(sh_price - sl_price)
-            if swing_range < min_range:
+    zones = []
+    for leg in legs:
+        swing_range = abs(leg["swing_high"] - leg["swing_low"])
+        if swing_range < min_range:
+            continue
+
+        direction = leg["direction"]
+        end_idx = leg["end_idx"]
+        age = n - 1 - end_idx
+
+        # Skip old legs
+        if age > lookback:
+            continue
+
+        # Price must be pulling back into the zone
+        if direction == 1:
+            # Bullish: price must be below swing high (retracing)
+            if current_price >= leg["swing_high"]:
+                continue
+            # Price should be above swing low (not broken)
+            if current_price <= leg["swing_low"]:
+                continue
+        else:
+            # Bearish: price must be above swing low (retracing)
+            if current_price <= leg["swing_low"]:
+                continue
+            # Price should be below swing high (not broken)
+            if current_price >= leg["swing_high"]:
                 continue
 
-            # Determine direction by which pivot came first
-            if sl_idx < sh_idx:
-                # Low came first → upswing → bullish OTE (buy the pullback)
-                direction = 1
-                # Price must be pulling back (below swing high)
-                if current_price >= sh_price:
-                    continue
-                age = n - 1 - sh_idx
-                start, end = sl_idx, sh_idx
-            else:
-                # High came first → downswing → bearish OTE (sell the pullback)
-                direction = -1
-                # Price must be pulling back (above swing low)
-                if current_price <= sl_price:
-                    continue
-                age = n - 1 - sl_idx
-                start, end = sh_idx, sl_idx
+        fib_levels = _calc_fib_levels(leg["swing_high"], leg["swing_low"], direction)
 
-            # Skip very old swings
-            if age > lookback:
-                continue
-
-            # Skip if swing points are too far apart (noisy, not a clean leg)
-            if end - start > 40:
-                continue
-
-            # CLEAN IMPULSE CHECK: between the two swing points, the max
-            # counter-move should be < 50% of the total range.
-            # This filters out random swing pairs with noise in between.
-            segment_highs = high_vals[start:end + 1]
-            segment_lows = low_vals[start:end + 1]
-            if direction == 1:
-                # Upswing: max drawdown from running high should be small
-                max_counter = float(np.max(segment_highs) - np.min(segment_lows[1:]))  # exclude start
-                # But the "running" check is simpler: deepest pullback within the leg
-                running_max = segment_highs[0]
-                worst_pullback = 0.0
-                for k in range(1, len(segment_highs)):
-                    running_max = max(running_max, float(segment_highs[k]))
-                    pullback = running_max - float(segment_lows[k])
-                    worst_pullback = max(worst_pullback, pullback)
-            else:
-                # Downswing: max rally from running low should be small
-                running_min = segment_lows[0]
-                worst_pullback = 0.0
-                for k in range(1, len(segment_lows)):
-                    running_min = min(running_min, float(segment_lows[k]))
-                    pullback = float(segment_highs[k]) - running_min
-                    worst_pullback = max(worst_pullback, pullback)
-
-            if worst_pullback > swing_range * 0.50:
-                continue  # too noisy, not a clean impulse
-
-            # Calculate Fibonacci retracement levels
-            fib_levels = _calc_fib_levels(sh_price, sl_price, direction)
-
-            zones.append({
-                "direction": direction,
-                "swing_high": sh_price,
-                "swing_low": sl_price,
-                "swing_range": swing_range,
-                **fib_levels,
-                "age": age,
-            })
+        zones.append({
+            "direction": direction,
+            "swing_high": leg["swing_high"],
+            "swing_low": leg["swing_low"],
+            "swing_range": swing_range,
+            **fib_levels,
+            "age": age,
+        })
 
     # Sort by age (most recent first), deduplicate by proximity
     zones.sort(key=lambda x: x["age"])
     zones = _deduplicate_zones(zones, atr)
 
     logger.debug("OTE zones detected: %d (lookback=%d)", len(zones), lookback)
-    return zones[:6]  # max 6 zones
+    return zones[:4]  # max 4 zones
 
 
 def get_active_otes(df: pd.DataFrame, lookback: int = 80) -> list[dict]:
@@ -150,7 +172,7 @@ def get_active_otes(df: pd.DataFrame, lookback: int = 80) -> list[dict]:
             "bottom": z["golden_bottom"],
             "strength": z["swing_range"],
             "age": z["age"],
-            **z,  # preserve all original data as source_data
+            **z,
         })
     return result
 
@@ -161,7 +183,7 @@ def _calc_fib_levels(swing_high: float, swing_low: float, direction: int) -> dic
     Retracement (pullback levels):
         0.5, 0.618, 0.705, 0.786
 
-    Extensions (target levels — "Sihirli Fibo"):
+    Extensions (target levels):
         -0.236, -0.618, -1.0
     """
     rng = swing_high - swing_low
@@ -214,7 +236,6 @@ def _deduplicate_zones(zones: list[dict], atr: float) -> list[dict]:
         for r in result:
             if z["direction"] != r["direction"]:
                 continue
-            # Check if golden zones overlap significantly
             overlap = min(z["golden_top"], r["golden_top"]) - max(z["golden_bottom"], r["golden_bottom"])
             if overlap > 0 and overlap > atr * 0.5:
                 duplicate = True
