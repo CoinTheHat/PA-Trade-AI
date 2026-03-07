@@ -198,7 +198,9 @@ class PAEngine:
             "ote_retest": self._match_ote_retest,
             "range_bounce": self._match_range_bounce,
             "tt3": self._match_tt3,
-            "failure_swing": self._match_failure_swing,
+            # "failure_swing" disabled — backtest shows consistent heavy losses
+            # across BTC and ETH (3W/13L, 3W/9L). Re-enable after zone reaction
+            # tracking improvement (FUTURE_IMPROVEMENTS.md #1).
         }
         # Aliases: config-level concept IDs → PA engine IDs
         _aliases = {
@@ -633,8 +635,8 @@ class PAEngine:
                     r_top = rng["range_top"]
                     r_low = rng["range_low"]
                     r_range = r_top - r_low
-                    if r_range <= 0:
-                        continue
+                    if r_range <= 0 or r_range < atr * 2.0:
+                        continue  # too narrow — noise, not a real range
                     band = r_range * 0.10  # 10% boundary band
                     # Only create zone if price is actually near a boundary
                     if current <= r_low + band:
@@ -681,21 +683,21 @@ class PAEngine:
             except Exception:
                 pass
 
-            # Failure Swing zones
-            try:
-                for fs in get_active_failure_swings(df, lookback=n)[:4]:
-                    zones.append(Zone(
-                        zone_type="failure_swing",
-                        direction=fs["direction"],
-                        top=fs["top"],
-                        bottom=fs["bottom"],
-                        strength=fs["strength"],
-                        age=fs.get("age", 0),
-                        timeframe=tf_key,
-                        source_data=fs,
-                    ))
-            except Exception:
-                pass
+            # Failure Swing zones — disabled (see concept_matchers comment above)
+            # try:
+            #     for fs in get_active_failure_swings(df, lookback=n)[:2]:
+            #         zones.append(Zone(
+            #             zone_type="failure_swing",
+            #             direction=fs["direction"],
+            #             top=fs["top"],
+            #             bottom=fs["bottom"],
+            #             strength=fs["strength"],
+            #             age=fs.get("age", 0),
+            #             timeframe=tf_key,
+            #             source_data=fs,
+            #         ))
+            # except Exception:
+            #     pass
 
         # Score each zone
         for z in zones:
@@ -1615,7 +1617,14 @@ class PAEngine:
                 sl = (fs_level + atr * 0.3) if fs_level > 0 else ob_top + atr * 0.5
 
             risk = abs(entry - sl)
-            if risk <= 0 or risk / entry > 0.08:
+            if risk <= 0 or risk / entry > 0.04:
+                continue
+            # Min SL distance: reject if too tight (noise)
+            if risk / entry < 0.003:
+                continue
+
+            # Require real LTF confirmation (no zone_touch)
+            if confirm is None or confirm == "zone_touch":
                 continue
 
             # TP: DOL targets
@@ -1634,7 +1643,7 @@ class PAEngine:
                 concept_name="failure_swing",
                 direction=direction,
                 primary_zone=fz,
-                confirmation_type=confirm or "zone_touch",
+                confirmation_type=confirm,
                 entry_price=entry,
                 stop_loss=sl,
                 take_profit=tps,

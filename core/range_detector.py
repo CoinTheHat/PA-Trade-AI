@@ -26,11 +26,11 @@ logger = get_logger(__name__)
 def detect_ranges(
     df: pd.DataFrame,
     min_touches: int = 4,
-    min_bars: int = 10,
+    min_bars: int = 20,
     max_bars: int = 80,
     touch_tolerance_atr: float = 0.3,
     range_max_pct: float = 8.0,
-    range_min_pct: float = 0.5,
+    range_min_pct: float = 1.5,
 ) -> list[dict]:
     """Detect consolidation ranges in price data.
 
