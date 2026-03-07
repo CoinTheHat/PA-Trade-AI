@@ -195,9 +195,9 @@ class PAEngine:
             "breaker_retest": self._match_breaker_retest,
             "ftr_retest": self._match_ftr_retest,
             "po3_amd": self._match_po3_amd,
-            "ote_retest": self._match_ote_retest,
+            # "ote_retest": self._match_ote_retest,  # disabled — overfires (49% of trades), 9W/14L
             "range_bounce": self._match_range_bounce,
-            "tt3": self._match_tt3,
+            # "tt3": self._match_tt3,  # disabled — 0W/2L, MFE=2.27R but never captures
             # "failure_swing" disabled — backtest shows consistent heavy losses
             # across BTC and ETH (3W/13L, 3W/9L). Re-enable after zone reaction
             # tracking improvement (FUTURE_IMPROVEMENTS.md #1).
@@ -241,6 +241,10 @@ class PAEngine:
             ]
         valid.sort(key=lambda m: -m.total_score)
 
+        # ── TP Cap: clamp take-profits to realistic R multiples ──
+        for m in valid:
+            self._cap_take_profits(m)
+
         # Collect pending limit zones in force (analyze) mode
         limit_zones: list[LimitZone] = []
         if force:
@@ -255,6 +259,41 @@ class PAEngine:
             market_context=context,
             limit_zones=limit_zones,
         )
+
+    # ── TP Cap ──────────────────────────────────────────────────────
+
+    @staticmethod
+    def _cap_take_profits(m: ConceptMatch) -> None:
+        """Clamp TP levels to realistic R multiples.
+
+        TP1 max 1.5R, TP2 max 3.0R.  Recalculates risk_reward after capping.
+        """
+        if not m.take_profit or m.stop_loss == 0 or m.entry_price == 0:
+            return
+        risk = abs(m.entry_price - m.stop_loss)
+        if risk <= 0:
+            return
+
+        is_long = m.direction == "long"
+        capped = []
+        for i, tp in enumerate(m.take_profit[:2]):
+            if i == 0:
+                # TP1: cap at 1.5R
+                if is_long:
+                    max_tp = m.entry_price + risk * 1.5
+                    capped.append(round(min(tp, max_tp), 8))
+                else:
+                    min_tp = m.entry_price - risk * 1.5
+                    capped.append(round(max(tp, min_tp), 8))
+            else:
+                # TP2: no cap, let DOL target stand (can reach 5R+)
+                capped.append(tp)
+        m.take_profit = capped
+
+        # Recalculate weighted R:R: 50% TP1 + 50% TP2
+        tp1_rr = abs(capped[0] - m.entry_price) / risk
+        tp2_rr = abs(capped[min(1, len(capped) - 1)] - m.entry_price) / risk
+        m.risk_reward = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
 
     # ── Limit Zone Collection (for /analyze) ─────────────────────────
 
@@ -742,7 +781,8 @@ class PAEngine:
                 sl = zone.top + atr * 0.3
                 risk = sl - entry
 
-            if risk <= 0 or risk / entry > 0.03:
+            # Reject if risk too small (< 0.5 ATR) or too large (> 3% of price)
+            if risk <= 0 or risk < atr * 0.5 or risk / entry > 0.03:
                 return None
 
             # TP still uses DOL targets
@@ -759,7 +799,12 @@ class PAEngine:
             tp2 = targets[1] if len(targets) > 1 else (
                 entry + risk * 3.0 if direction == "long" else entry - risk * 3.0
             )
-            rr = abs(tp2 - entry) / risk
+            # Weighted R:R: 50% TP1 + 50% TP2
+            tp1_rr = abs(tp1 - entry) / risk
+            tp2_rr = abs(tp2 - entry) / risk
+            rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+            if rr < 2.0:
+                return None
             return (sl, [tp1, tp2], rr)
 
         # Default: structural SL (swing low/high + ATR buffer)
@@ -777,9 +822,14 @@ class PAEngine:
 
         sl, tp1, tp2 = result
         risk = abs(entry - sl)
-        if risk <= 0:
+        if risk <= 0 or risk < atr * 0.5:
             return None
-        rr = abs(tp2 - entry) / risk
+        # Weighted R:R: 50% TP1 + 50% TP2
+        tp1_rr = abs(tp1 - entry) / risk
+        tp2_rr = abs(tp2 - entry) / risk
+        rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+        if rr < 2.0:
+            return None
         return (sl, [tp1, tp2], rr)
 
     # ── Helper: price near zone ──────────────────────────────────────

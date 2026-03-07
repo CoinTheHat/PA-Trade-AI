@@ -227,15 +227,21 @@ class MarketScanner:
         else:
             expiry = SETUP_EXPIRY_FOREX if market_type == "forex" else SETUP_EXPIRY_CRYPTO
 
-        buffer_pct = (
-            self.config.get("entry_zone_buffer_pct_forex", ZONE_BUFFER_PCT_FOREX)
-            if market_type == "forex"
-            else self.config.get("entry_zone_buffer_pct", ZONE_BUFFER_PCT_CRYPTO)
-        )
-        zone_low, zone_high = derive_entry_zone(
-            signal.entry_price, signal.stop_loss, signal.direction,
-            market_type, buffer_pct,
-        )
+        # Use real zone boundaries from PA Engine if available
+        meta = signal.metadata or {}
+        if meta.get("zone_top") and meta.get("zone_bottom"):
+            zone_low = meta["zone_bottom"]
+            zone_high = meta["zone_top"]
+        else:
+            buffer_pct = (
+                self.config.get("entry_zone_buffer_pct_forex", ZONE_BUFFER_PCT_FOREX)
+                if market_type == "forex"
+                else self.config.get("entry_zone_buffer_pct", ZONE_BUFFER_PCT_CRYPTO)
+            )
+            zone_low, zone_high = derive_entry_zone(
+                signal.entry_price, signal.stop_loss, signal.direction,
+                market_type, buffer_pct,
+            )
 
         setup_id = f"{signal.pair}_{signal.direction}_{signal.strategy_name}_{int(now)}"
 
@@ -880,6 +886,8 @@ class MarketScanner:
                         "concept": match.concept_name,
                         "confirmation": match.confirmation_type,
                         "confluence_count": len(match.confluence_zones),
+                        "zone_top": match.primary_zone.top,
+                        "zone_bottom": match.primary_zone.bottom,
                     },
                 )
 
@@ -1246,6 +1254,8 @@ class MarketScanner:
                             "confirmation": match.confirmation_type,
                             "confluence_count": len(match.confluence_zones),
                             "setup_index": idx + 1,
+                            "zone_top": match.primary_zone.top,
+                            "zone_bottom": match.primary_zone.bottom,
                         },
                     )
 
@@ -1825,6 +1835,20 @@ class MarketScanner:
                 setup = self._signal_to_setup(signal, hierarchy, market_type)
 
                 async with self._setup_lock:
+                    # Skip if same pair+direction already has an active un-notified setup
+                    duplicate = any(
+                        s.pair == setup.pair
+                        and s.direction == setup.direction
+                        and not s.notified
+                        for s in self._active_setups.values()
+                    )
+                    if duplicate:
+                        logger.debug(
+                            "Duplicate setup skipped: %s %s already active",
+                            setup.pair, setup.direction,
+                        )
+                        return 1
+
                     self._remove_superseded_setups(setup)
                     self._active_setups[setup.setup_id] = setup
 

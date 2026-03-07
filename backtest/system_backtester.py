@@ -39,6 +39,7 @@ class SystemBacktestConfig:
     spread_bps: float = 2.0  # 0.02% baseline crypto spread proxy
     use_limit_entries: bool = False  # MVP defaults to market-only execution
     market_entry_only: bool = True
+    signal_check_every_n: int = 4  # check for signals every N bars (4 = hourly on 15m)
 
 
 def validate_ohlcv_df(df: pd.DataFrame) -> None:
@@ -166,7 +167,14 @@ class SystemBacktester(Backtester):
         peak_balance = balance
         realized_daily_pnl: dict[str, float] = {}
 
+        replay_total = total_bars - cfg.window_size
         for i in range(cfg.window_size, total_bars):
+            # Progress log every 500 bars
+            done = i - cfg.window_size
+            if done % 500 == 0:
+                pct = done / replay_total * 100
+                print(f"  [{done}/{replay_total}] {pct:.0f}% — trades: {len(trades)}", flush=True)
+
             bar = ltf_df.iloc[i]
             bar_time = ltf_df.index[i]
 
@@ -174,6 +182,25 @@ class SystemBacktester(Backtester):
             if current_trade is not None:
                 bars_in_trade += 1
                 self._update_excursions(current_trade, bar)
+
+                # Handle TP1 partial close (half position realized)
+                if current_trade.get("partial_taken") and not current_trade.get("partial_realized"):
+                    tp1 = current_trade["take_profit"][0]
+                    partial_price = self._apply_spread_and_slippage(
+                        tp1, current_trade["direction"], closing=True, spread_bps=cfg.spread_bps
+                    )
+                    half = current_trade["amount"] / 2.0
+                    if current_trade["direction"] == "long":
+                        partial_pnl = (partial_price - current_trade["entry_price"]) * half
+                    else:
+                        partial_pnl = (current_trade["entry_price"] - partial_price) * half
+                    partial_fee = partial_price * half * (self.fee_pct / 100)
+                    partial_pnl -= partial_fee
+                    current_trade["partial_realized"] = True
+                    current_trade["partial_pnl"] = partial_pnl
+                    current_trade["partial_fee"] = partial_fee
+                    current_trade["amount"] = half  # remaining half
+
                 exit_price, exit_reason = self._check_exit(
                     current_trade, bar, bars_in_trade, cfg.max_holding_candles
                 )
@@ -188,7 +215,11 @@ class SystemBacktester(Backtester):
                     else:
                         pnl = (current_trade["entry_price"] - exit_price) * current_trade["amount"]
                     pnl -= fee
-                    pnl_pct = (pnl / (current_trade["entry_price"] * current_trade["amount"])) * 100
+                    # Add partial profit if TP1 was taken earlier
+                    pnl += current_trade.get("partial_pnl", 0.0)
+                    fee += current_trade.get("partial_fee", 0.0)
+                    total_amount = current_trade["amount"] + (current_trade["amount"] if current_trade.get("partial_realized") else 0)
+                    pnl_pct = (pnl / (current_trade["entry_price"] * total_amount)) * 100
                     self._finalize_excursion_metrics(current_trade, exit_price)
 
                     trade = BacktestTrade(
@@ -225,6 +256,10 @@ class SystemBacktester(Backtester):
 
             # Entry logic (1 position at a time in MVP)
             if current_trade is not None and cfg.one_position_only:
+                continue
+
+            # Skip signal generation on non-check bars for speed
+            if (i - cfg.window_size) % cfg.signal_check_every_n != 0:
                 continue
 
             if i + cfg.entry_latency_bars >= total_bars:

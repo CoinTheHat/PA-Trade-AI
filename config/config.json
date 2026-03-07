@@ -7,11 +7,8 @@
         "dragon_fruit",
         "ob_retest",
         "breakout_retest",
-        "ote_retest",
         "range_bounce",
-        "tt3",
         "ftr_retest",
-        "failure_swing",
         "qml_pattern"
     ],
     "strategy_mode": "pa",
@@ -19,7 +16,7 @@
     "active_strategy": "",
     "scan_interval": 60,
     "analysis_interval": 60,
-    "setup_expiry_seconds": 900,
+    "setup_expiry_seconds": 14400,
     "entry_zone_buffer_pct": 0.15,
     "entry_zone_buffer_pct_forex": 0.05,
     "auto_trade": {
@@ -82,5 +79,5 @@
         ]
     },
     "confidence_threshold": 75,
-    "database_url": ""
+    "database_url": "postgresql://postgres:dATNQwbYfPygDnqetjDsdCXYCmavSWdh@yamabiko.proxy.rlwy.net:11417/railway"
 }
