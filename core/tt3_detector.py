@@ -47,10 +47,13 @@ def detect_tt3_zones(
         return []
 
     tolerance = atr * cluster_atr_mult
+    min_reaction = atr * 1.5  # minimum bounce between taps (filters noise)
     swings = get_swing_levels(df, lookback=lookback)
-    highs = swings.get("swing_highs", [])  # [(idx, price), ...]
-    lows = swings.get("swing_lows", [])
+    swing_highs = swings.get("swing_highs", [])  # [(idx, price), ...]
+    swing_lows = swings.get("swing_lows", [])
 
+    high_arr = df["high"].values
+    low_arr = df["low"].values
     current_price = float(df["close"].iloc[-1])
     n = len(df)
 
@@ -58,7 +61,10 @@ def detect_tt3_zones(
 
     # ── Bullish TT3: 3 taps at support (swing lows) ──
     # Tap 2 must sweep tap 1 (lower low), tap 3 must NOT sweep tap 2
-    low_groups = _find_tt3_patterns(lows, tolerance, side="low")
+    low_groups = _find_tt3_patterns(
+        swing_lows, tolerance, side="low",
+        highs=high_arr, lows=low_arr, min_reaction=min_reaction,
+    )
     for grp in low_groups:
         tap3_idx = grp["tap3"][0]
         age = n - 1 - tap3_idx
@@ -90,7 +96,10 @@ def detect_tt3_zones(
 
     # ── Bearish TT3: 3 taps at resistance (swing highs) ──
     # Tap 2 must sweep tap 1 (higher high), tap 3 must NOT sweep tap 2
-    high_groups = _find_tt3_patterns(highs, tolerance, side="high")
+    high_groups = _find_tt3_patterns(
+        swing_highs, tolerance, side="high",
+        highs=high_arr, lows=low_arr, min_reaction=min_reaction,
+    )
     for grp in high_groups:
         tap3_idx = grp["tap3"][0]
         age = n - 1 - tap3_idx
@@ -129,6 +138,9 @@ def _find_tt3_patterns(
     swings: list[tuple[int, float]],
     tolerance: float,
     side: str,
+    highs: np.ndarray | None = None,
+    lows: np.ndarray | None = None,
+    min_reaction: float = 0.0,
 ) -> list[dict]:
     """Find valid 3-tap patterns with liquidity sweep rules.
 
@@ -137,12 +149,17 @@ def _find_tt3_patterns(
     For highs (bearish):
         tap2 > tap1 (sweeps liquidity), tap3 < tap2 (doesn't sweep)
 
+    Args:
+        min_reaction: minimum price reaction (bounce) between taps.
+            For lows: price must rally at least this much above tap level
+            between consecutive taps. Filters noise consolidations.
+
     Returns list of {tap1, tap2, tap3, tap2_extreme, level}
     """
     if len(swings) < 3:
         return []
 
-    MIN_BARS_BETWEEN = 5  # minimum bars between taps
+    MIN_BARS_BETWEEN = 8  # minimum bars between taps (was 5)
 
     # Sort by time
     sorted_swings = sorted(swings, key=lambda x: x[0])
@@ -166,10 +183,20 @@ def _find_tt3_patterns(
                 # Tap 2 must sweep tap 1: tap2 < tap1 (lower low)
                 if tap2_price >= tap1_price:
                     continue
+                # Reaction check: price must bounce UP at least min_reaction between taps
+                if min_reaction > 0 and highs is not None:
+                    max_high = np.max(highs[tap1_idx:tap2_idx + 1])
+                    if max_high - tap1_price < min_reaction:
+                        continue  # no meaningful bounce → noise
             else:
                 # Tap 2 must sweep tap 1: tap2 > tap1 (higher high)
                 if tap2_price <= tap1_price:
                     continue
+                # Reaction check: price must drop DOWN at least min_reaction between taps
+                if min_reaction > 0 and lows is not None:
+                    min_low = np.min(lows[tap1_idx:tap2_idx + 1])
+                    if tap1_price - min_low < min_reaction:
+                        continue  # no meaningful drop → noise
 
             for k in range(j + 1, len(sorted_swings)):
                 tap3_idx, tap3_price = sorted_swings[k]
@@ -187,11 +214,21 @@ def _find_tt3_patterns(
                     # Tap 3 must NOT sweep tap 2: tap3 > tap2
                     if tap3_price <= tap2_price:
                         continue
+                    # Reaction between tap2 and tap3
+                    if min_reaction > 0 and highs is not None:
+                        max_high = np.max(highs[tap2_idx:tap3_idx + 1])
+                        if max_high - tap2_price < min_reaction:
+                            continue
                     tap2_extreme = tap2_price  # lowest point (SL)
                 else:
                     # Tap 3 must NOT sweep tap 2: tap3 < tap2
                     if tap3_price >= tap2_price:
                         continue
+                    # Reaction between tap2 and tap3
+                    if min_reaction > 0 and lows is not None:
+                        min_low = np.min(lows[tap2_idx:tap3_idx + 1])
+                        if tap2_price - min_low < min_reaction:
+                            continue
                     tap2_extreme = tap2_price  # highest point (SL)
 
                 level = (tap1_price + tap2_price + tap3_price) / 3
