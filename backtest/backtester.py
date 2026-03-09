@@ -376,7 +376,7 @@ class Backtester:
         - Long:  open closer to SL (low)  → SL first; closer to TP (high) → TP first
         - Short: open closer to SL (high) → SL first; closer to TP (low)  → TP first
 
-        Supports TP1 partial exit + TP2 final exit.
+        Supports TP1 partial exit + trailing stop after TP1.
 
         Returns:
             (exit_price, reason) or (0, "") if no exit.
@@ -385,6 +385,7 @@ class Backtester:
         sl = trade["stop_loss"]
         tp_list = trade["take_profit"]
         entry = trade["entry_price"]
+        risk = abs(entry - trade.get("initial_stop_loss", sl))
 
         bar_open = float(bar["open"])
         bar_high = float(bar["high"])
@@ -397,6 +398,22 @@ class Backtester:
         already_partial = trade.get("partial_taken", False)
         target_tp = tp2 if (already_partial and tp2) else tp1
 
+        # ── Trailing stop: after TP1, trail SL 1R behind price ──
+        if already_partial and risk > 0:
+            old_sl = sl
+            if direction == "long":
+                trail_sl = bar_high - risk * 1.0
+                if trail_sl > sl:
+                    trade["stop_loss"] = trail_sl
+                    sl = trail_sl
+                    print(f"BT_DBG: TRAILING_STOP updated SL={trail_sl:.2f} (was {old_sl:.2f})")
+            else:
+                trail_sl = bar_low + risk * 1.0
+                if trail_sl < sl:
+                    trade["stop_loss"] = trail_sl
+                    sl = trail_sl
+                    print(f"BT_DBG: TRAILING_STOP updated SL={trail_sl:.2f} (was {old_sl:.2f})")
+
         # Detect hits
         sl_hit = False
         tp_hit = False
@@ -407,13 +424,8 @@ class Backtester:
             sl_hit = bar_high >= sl
             tp_hit = target_tp is not None and bar_low <= target_tp
 
-        # ── Breakeven: SL moves to entry only when TP1 is hit (partial taken) ──
-        # NO early breakeven at 1R — SL stays at original level until TP1.
-        # This is handled in the TP1 partial section below.
-
         # ── Resolve ambiguous bars (both SL and TP hit) ──
         if sl_hit and tp_hit:
-            # Use open proximity to determine which was hit first
             if direction == "long":
                 dist_to_sl = abs(bar_open - sl)
                 dist_to_tp = abs(bar_open - target_tp)
@@ -432,6 +444,7 @@ class Backtester:
                 trade["partial_taken"] = True
                 trade["stop_loss"] = entry
                 trade["breakeven_moved"] = True
+                print(f"BT_DBG: PARTIAL_CLOSE {direction} TP1={tp1:.2f} | SL→BE={entry:.2f}")
                 # Don't exit yet — continue holding for TP2
             else:
                 # Final TP hit (TP1 if no TP2, or TP2 after partial)
@@ -439,6 +452,17 @@ class Backtester:
                 return target_tp, tp_label
 
         if sl_hit:
+            if trade.get("breakeven_moved") and not already_partial:
+                # Should not happen (BE set when partial_taken=True)
+                return sl, "stop_loss"
+            if already_partial:
+                # After TP1: SL is at BE or trailing — determine exit type
+                if abs(sl - entry) < risk * 0.1:
+                    print(f"BT_DBG: BREAKEVEN_HIT {direction} @ {sl:.2f}")
+                    return sl, "breakeven"
+                else:
+                    print(f"BT_DBG: TRAILING_HIT {direction} @ {sl:.2f} (entry={entry:.2f})")
+                    return sl, "trailing_stop"
             return sl, "stop_loss"
 
         # Max holding period

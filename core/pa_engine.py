@@ -164,7 +164,7 @@ class PAEngine:
         self.min_score = config.get("pa_engine_min_score", 70)
         # po3_amd cooldown: track (box_key → last_bar_idx) to prevent duplicate signals
         self._po3_cooldown: dict[str, int] = {}
-        self._PO3_COOLDOWN_BARS = 50  # min bars between signals from same zone
+        self._PO3_COOLDOWN_BARS = 20  # min bars between signals from same zone
 
     # ── Public API ───────────────────────────────────────────────────
 
@@ -1595,6 +1595,10 @@ class PAEngine:
             entry = ftr.midpoint
 
             confirm = self._get_ltf_confirmation(ltf_df, ftr.direction) if ltf_df is not None else None
+            # Require real LTF confirmation — zone_touch alone produces score=0
+            # (zone_touch gate in _score_match needs base+5=78, ftr base=73 → always rejected)
+            if confirm is None or confirm == "zone_touch":
+                continue
 
             # SL at FTR candle wick (Alfa Crypto: "FTR mumunun ignesi")
             src = ftr.source_data

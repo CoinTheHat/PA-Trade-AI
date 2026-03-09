@@ -25,11 +25,11 @@ logger = get_logger(__name__)
 
 def detect_ranges(
     df: pd.DataFrame,
-    min_touches: int = 4,
-    min_bars: int = 20,
+    min_touches: int = 3,
+    min_bars: int = 15,
     max_bars: int = 80,
-    touch_tolerance_atr: float = 0.3,
-    range_max_pct: float = 8.0,
+    touch_tolerance_atr: float = 0.4,
+    range_max_pct: float = 10.0,
     range_min_pct: float = 1.5,
 ) -> list[dict]:
     """Detect consolidation ranges in price data.
@@ -92,6 +92,27 @@ def detect_ranges(
                 continue
             if top_touches < 2 or bottom_touches < 2:
                 continue
+
+            # Body clustering: most closes should be in inner 60% of range
+            # Real consolidation oscillates around center; trends hug edges
+            segment_close = close[begin:end + 1]
+            rng_width = range_top - range_low
+            inner_bot = range_low + rng_width * 0.2
+            inner_top = range_low + rng_width * 0.8
+            inside_ratio = float(np.mean(
+                (segment_close >= inner_bot) & (segment_close <= inner_top)
+            ))
+            if inside_ratio < 0.60:
+                continue  # trend, not consolidation
+
+            # Balance: closes roughly equal above/below midpoint
+            # Slow directional drift passes inside_ratio but fails balance
+            midpoint = (range_top + range_low) / 2
+            above = float(np.mean(segment_close > midpoint))
+            below = float(np.mean(segment_close < midpoint))
+            balance = min(above, below) / max(above, below) if max(above, below) > 0 else 0
+            if balance < 0.30:
+                continue  # one-sided movement, not a range
 
             midpoint = (range_top + range_low) / 2
             duration = end - begin + 1
