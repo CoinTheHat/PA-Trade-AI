@@ -791,13 +791,21 @@ class MarketScanner:
                 return None
         else:
             # Build df_dict from pre-fetched data for this hierarchy
-            df_dict = {
+            # Keep sub-LTF if available (matchers need it for DOL targets)
+            _sub_ltf_map = {"4h": "1h", "1h": "15m", "15m": "5m", "30m": "15m"}
+            sub_ltf = _sub_ltf_map.get(ltf)
+            filtered = {
                 htf: df_dict.get(htf),
                 mtf: df_dict.get(mtf),
                 ltf: df_dict.get(ltf),
             }
-            # Check all TFs are available
-            if any(v is None for v in df_dict.values()):
+            if sub_ltf and sub_ltf not in filtered:
+                sub_ltf_data = df_dict.get(sub_ltf)
+                if sub_ltf_data is not None:
+                    filtered[sub_ltf] = sub_ltf_data
+            df_dict = filtered
+            # Check all core TFs are available
+            if any(df_dict.get(tf) is None for tf in [htf, mtf, ltf]):
                 logger.debug("Missing TF data for %s hierarchy %s/%s/%s", pair, htf, mtf, ltf)
                 return None
 
@@ -901,6 +909,7 @@ class MarketScanner:
                         "zone_top": match.primary_zone.top,
                         "zone_bottom": match.primary_zone.bottom,
                         "bias_alignment": match.metadata.get("bias_alignment", 0),
+                        "market_entry": match.concept_name in ("liq_sweep_reversal",),
                     },
                 )
 
@@ -1852,7 +1861,28 @@ class MarketScanner:
                             )
                             break
 
-                # Convert signal to TradeSetup and store for monitoring
+                # Market-entry concepts: dispatch immediately (no zone monitoring)
+                if signal.metadata and signal.metadata.get("market_entry"):
+                    logger.info(
+                        "MARKET ENTRY: %s %s %s conf=%d — dispatching immediately",
+                        signal.pair, signal.direction, signal.strategy_name,
+                        signal.confidence_score,
+                    )
+                    try:
+                        await self._handle_signal(signal)
+                        self._signal_cooldowns[signal.pair] = now
+                        self._last_signal_levels[signal.pair] = {
+                            "strategy": signal.strategy_name,
+                            "direction": signal.direction,
+                            "entry": signal.entry_price,
+                            "sl": signal.stop_loss,
+                            "time": now,
+                        }
+                    except Exception as e:
+                        logger.error("Market-entry dispatch failed for %s: %s", signal.pair, e)
+                    return 1
+
+                # Limit-entry concepts: store as TradeSetup for zone monitoring
                 setup = self._signal_to_setup(signal, hierarchy, market_type)
 
                 async with self._setup_lock:
@@ -2073,23 +2103,21 @@ class MarketScanner:
                 live_rr = calculate_rr(price, setup.stop_loss, tp_for_rr)
                 min_rr = (self.risk_config or {}).get("min_risk_reward", 2.0)
                 if live_rr < min_rr:
-                    logger.info(
-                        "Monitor: %s triggered but live RR %.2f < min %.1f — skipped",
+                    logger.debug(
+                        "Monitor: %s RR %.2f < min %.1f — deferring (not killing setup)",
                         setup.pair, live_rr, min_rr,
                     )
-                    setup.notified = True
-                    continue
+                    continue  # temporary — price may move to better zone edge
 
                 # Price is in the entry zone — apply cooldown/duplicate checks
                 last_sent = self._signal_cooldowns.get(setup.pair, 0)
                 if now - last_sent < SIGNAL_PAIR_COOLDOWN:
                     remaining = int(SIGNAL_PAIR_COOLDOWN - (now - last_sent))
-                    logger.info(
-                        "Monitor: %s in zone but pair cooldown active (%ds left)",
+                    logger.debug(
+                        "Monitor: %s pair cooldown active (%ds left) — deferring",
                         setup.pair, remaining,
                     )
-                    setup.notified = True
-                    continue
+                    continue  # temporary — cooldown will expire
 
                 # Duplicate check (same logic as _scan_pairs_batch)
                 last_sig = self._last_signal_levels.get(setup.pair)
@@ -2098,19 +2126,18 @@ class MarketScanner:
                     if same_dir:
                         hours_since = (now - last_sig["time"]) / 3600
                         if hours_since < 4:
-                            logger.info(
-                                "Monitor: %s direction cooldown (%.1fh < 4h)",
+                            logger.debug(
+                                "Monitor: %s direction cooldown (%.1fh < 4h) — deferring",
                                 setup.pair, hours_since,
                             )
-                            setup.notified = True
-                            continue
+                            continue  # temporary — will expire
 
                     same_strat = last_sig.get("strategy") == setup.strategy_name
                     if same_strat and same_dir:
                         old_risk = abs(last_sig["entry"] - last_sig["sl"])
                         sl_shift = abs(setup.stop_loss - last_sig["sl"])
                         if old_risk == 0 or sl_shift < old_risk * 2:
-                            setup.notified = True
+                            setup.notified = True  # permanent — same signal already sent
                             continue
 
                 setup.notified = True
@@ -2131,7 +2158,14 @@ class MarketScanner:
             )
 
             signal = self._setup_to_signal(setup, current_price=price)
-            await self._handle_signal(signal)
+            try:
+                await self._handle_signal(signal)
+            except Exception as e:
+                logger.error("Signal delivery failed for %s — resurrecting setup: %s", setup.pair, e)
+                async with self._setup_lock:
+                    setup.notified = False
+                    setup.notified_timestamp = 0.0
+                continue
 
             async with self._setup_lock:
                 self._signal_cooldowns[setup.pair] = now

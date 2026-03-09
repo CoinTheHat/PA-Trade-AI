@@ -618,9 +618,11 @@ class PAEngine:
             # Use all available candles for each TF
             n = len(df)
 
+            # ATR for this TF — used by OB width filter and range min-width check
+            tf_atr = calc_atr(df, 14) if len(df) >= 14 else 0
+
             # Order Blocks — filter out zones wider than 2x ATR (unusable)
             try:
-                tf_atr = calc_atr(df, 14) if len(df) >= 14 else 0
                 max_ob_width = tf_atr * 2.0 if tf_atr > 0 else float("inf")
                 for ob in get_active_obs(df, lookback=n)[:8]:
                     ob_width = ob["top"] - ob["bottom"]
@@ -747,7 +749,7 @@ class PAEngine:
                     r_top = rng["range_top"]
                     r_low = rng["range_low"]
                     r_range = r_top - r_low
-                    if r_range <= 0 or r_range < atr * 2.0:
+                    if r_range <= 0 or r_range < tf_atr * 2.0:
                         continue  # too narrow — noise, not a real range
                     band = r_range * 0.10  # 10% boundary band
                     # Only create zone if price is actually near a boundary
@@ -776,8 +778,8 @@ class PAEngine:
                             source_data=rng,
                         ))
                     # Price in middle → no range bounce zone
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug("Range zone collection failed on %s: %s", tf_key, e)
 
             # TT3 (Three Tap) zones
             try:
@@ -2082,7 +2084,7 @@ class PAEngine:
             last_bar = self._po3_cooldown.get(box_key, -9999)
             if current_bar_idx - last_bar < self._PO3_COOLDOWN_BARS:
                 return matches  # too recent, skip duplicate
-            self._po3_cooldown[box_key] = current_bar_idx
+            # NOTE: cooldown written AFTER validation passes (before matches.append)
 
             pseudo_zone = Zone(
                 zone_type="po3_box",
@@ -2122,6 +2124,9 @@ class PAEngine:
             manip = analysis.get("manipulation", {})
             confirm = analysis.get("distribution_confirm", "zone_touch")
             side = manip.get("side", "unknown")
+
+            # Commit cooldown only after all validation passed
+            self._po3_cooldown[box_key] = current_bar_idx
 
             matches.append(ConceptMatch(
                 concept_name="po3_amd",
