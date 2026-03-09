@@ -314,21 +314,26 @@ class SystemBacktester(Backtester):
 
             signal_entry = float(signal.entry_price)
 
-            # Verify next bar enters the zone (not midpoint — limit order waits at midpoint)
             bar_h = float(fill_bar["high"])
             bar_l = float(fill_bar["low"])
             meta = signal.metadata or {}
-            zone_top = meta.get("zone_top", signal_entry)
-            zone_bottom = meta.get("zone_bottom", signal_entry)
-            if signal.direction == "long" and bar_l > zone_top:
-                print(f"BT_DBG: FILL_MISS {signal.direction} entry={signal_entry:.2f} zone=[{zone_bottom:.2f}-{zone_top:.2f}] bar_l={bar_l:.2f}")
-                continue  # next bar never entered zone
-            if signal.direction == "short" and bar_h < zone_bottom:
-                print(f"BT_DBG: FILL_MISS {signal.direction} entry={signal_entry:.2f} zone=[{zone_bottom:.2f}-{zone_top:.2f}] bar_h={bar_h:.2f}")
-                continue  # next bar never entered zone
-            print(f"BT_DBG: FILL_OK {signal.direction} entry={signal_entry:.2f} sl={signal.stop_loss:.2f} tp={signal.take_profit}")
 
-            entry_price = signal_entry  # limit fill at zone edge
+            # Market-entry concepts (e.g. liq_sweep): fill at next bar's open
+            if meta.get("market_entry", False):
+                entry_price = float(fill_bar["open"])
+                print(f"BT_DBG: MARKET_FILL {signal.direction} open={entry_price:.2f} (signal={signal_entry:.2f})")
+            else:
+                # Limit order: verify next bar enters the zone
+                zone_top = meta.get("zone_top", signal_entry)
+                zone_bottom = meta.get("zone_bottom", signal_entry)
+                if signal.direction == "long" and bar_l > zone_top:
+                    print(f"BT_DBG: FILL_MISS {signal.direction} entry={signal_entry:.2f} zone=[{zone_bottom:.2f}-{zone_top:.2f}] bar_l={bar_l:.2f}")
+                    continue  # next bar never entered zone
+                if signal.direction == "short" and bar_h < zone_bottom:
+                    print(f"BT_DBG: FILL_MISS {signal.direction} entry={signal_entry:.2f} zone=[{zone_bottom:.2f}-{zone_top:.2f}] bar_h={bar_h:.2f}")
+                    continue  # next bar never entered zone
+                print(f"BT_DBG: FILL_OK {signal.direction} entry={signal_entry:.2f} sl={signal.stop_loss:.2f} tp={signal.take_profit}")
+                entry_price = signal_entry  # limit fill at zone edge
 
             amount = self._calc_position_size(balance, entry_price, signal.stop_loss)
             if amount <= 0:

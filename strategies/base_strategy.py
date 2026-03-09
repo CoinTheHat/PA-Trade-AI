@@ -247,7 +247,8 @@ class BaseStrategy(ABC):
                 return [entry_price + fallback_dist, entry_price + fallback_dist * 2]
             return [entry_price - fallback_dist, entry_price - fallback_dist * 2]
 
-        min_dist = risk * min_rr
+        min_dist_tp1 = risk * max(min_rr, 1.5)   # TP1 at least 1.5R
+        min_dist_tp2 = risk * max(min_rr + 0.5, 2.5)  # TP2 at least 2.5R
         # (price, source_score) — higher score = stronger DOL target
         raw_targets: list[tuple[float, int]] = []
 
@@ -380,7 +381,7 @@ class BaseStrategy(ABC):
         MIN_TARGET_SCORE = 4
         qualified = [(p, s) for p, s in deduped
                      if s >= MIN_TARGET_SCORE
-                     and min_dist <= abs(p - entry_price) <= max_dist]
+                     and min_dist_tp1 <= abs(p - entry_price) <= max_dist]
 
         # Sort by distance ascending (nearest first), score as tiebreaker
         # This ensures TP1 < TP2 for LONG, TP1 > TP2 for SHORT
@@ -390,6 +391,16 @@ class BaseStrategy(ABC):
             qualified.sort(key=lambda x: (-x[0], -x[1]))
 
         targets = [p for p, _ in qualified]
+
+        # TP1 = nearest qualified target (>= 1.5R)
+        # TP2 = must be at least 2.5R from entry (skip close clusters)
+        if len(targets) >= 2:
+            tp1 = targets[0]
+            tp2_candidates = [t for t in targets[1:] if abs(t - entry_price) >= min_dist_tp2]
+            if tp2_candidates:
+                targets = [tp1, tp2_candidates[0]]
+            else:
+                targets = [tp1]  # no valid TP2, return single target
 
         # No fallback — return only real DOL targets (may be empty)
         return targets[:2]

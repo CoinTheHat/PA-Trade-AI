@@ -162,6 +162,9 @@ class PAEngine:
             "min_rr", self.risk_config.get("min_risk_reward", 2.0)
         )
         self.min_score = config.get("pa_engine_min_score", 70)
+        # po3_amd cooldown: track (box_key → last_bar_idx) to prevent duplicate signals
+        self._po3_cooldown: dict[str, int] = {}
+        self._PO3_COOLDOWN_BARS = 50  # min bars between signals from same zone
 
     # ── Public API ───────────────────────────────────────────────────
 
@@ -2035,6 +2038,15 @@ class PAEngine:
             if box_high <= 0 or box_low <= 0:
                 return matches
 
+            # ── Per-zone cooldown: prevent duplicate signals from same box ──
+            ltf_df = df_dict.get(ctx.get("ltf", ""))
+            current_bar_idx = len(ltf_df) if ltf_df is not None else 0
+            box_key = f"{box_high:.0f}_{box_low:.0f}_{direction}"
+            last_bar = self._po3_cooldown.get(box_key, -9999)
+            if current_bar_idx - last_bar < self._PO3_COOLDOWN_BARS:
+                return matches  # too recent, skip duplicate
+            self._po3_cooldown[box_key] = current_bar_idx
+
             pseudo_zone = Zone(
                 zone_type="po3_box",
                 direction=dir_int,
@@ -2046,11 +2058,27 @@ class PAEngine:
                 source_data=analysis,
             )
 
-            # Use entry/SL/TP from the strategy directly
+            # Use entry/SL/TP from the strategy — recalculate with DOL targets
             risk = abs(entry_setup.entry_price - entry_setup.stop_loss)
             if risk <= 0:
                 return matches
-            rr = abs(entry_setup.take_profit[-1] - entry_setup.entry_price) / risk if entry_setup.take_profit else 0
+
+            # Replace strategy TPs with DOL targets to prevent absurd RR values
+            from strategies.base_strategy import BaseStrategy
+            _tp_tf_step = {"4h": "1h", "1h": "15m", "15m": "5m", "30m": "15m"}
+            tp_sub_tf = _tp_tf_step.get(ctx.get("ltf", ""), "5m")
+            sub_ltf_df = df_dict.get(tp_sub_tf)
+            dol_targets = BaseStrategy.find_dol_targets(
+                direction=dir_int, entry_price=entry_setup.entry_price,
+                risk=risk,
+                ltf_df=ltf_df if ltf_df is not None else df_dict.get(ctx.get("ltf", "")),
+                mtf_df=df_dict.get(ctx.get("mtf")),
+                atr=atr, min_rr=2.0, sub_ltf_df=sub_ltf_df,
+            )
+            if len(dol_targets) < 1:
+                return matches
+            tps = dol_targets[:2] if len(dol_targets) >= 2 else dol_targets
+            rr = abs(tps[-1] - entry_setup.entry_price) / risk
 
             manip = analysis.get("manipulation", {})
             confirm = analysis.get("distribution_confirm", "zone_touch")
@@ -2063,7 +2091,7 @@ class PAEngine:
                 confirmation_type=confirm,
                 entry_price=entry_setup.entry_price,
                 stop_loss=entry_setup.stop_loss,
-                take_profit=entry_setup.take_profit,
+                take_profit=tps,
                 risk_reward=rr,
                 base_score=CONCEPT_SCORES["po3_amd"],
                 trigger_reason=f"PO3 AMD: {side} sweep → {confirm} ({ctx.get('mtf', '')})",

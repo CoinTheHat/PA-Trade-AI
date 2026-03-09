@@ -215,7 +215,7 @@ def detect_order_blocks(
 
         # ── 4) Volume spike (0-0.20): how much above average ─────────
         v_start = max(0, i - 20)
-        avg_vol = np.mean(vol[v_start:i + 1])
+        avg_vol = np.mean(vol[v_start:i]) if i > v_start else vol[i]  # exclude OB candle
         if avg_vol > 0 and vol[i] > 0:
             vol_ratio = vol[i] / avg_vol
             score += min(vol_ratio / 2.0, 1.0) * 0.20

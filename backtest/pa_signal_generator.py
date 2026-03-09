@@ -138,6 +138,7 @@ async def pa_signal_generator(
             "confluence_count": len(match.confluence_zones),
             "zone_top": match.primary_zone.top,
             "zone_bottom": match.primary_zone.bottom,
+            "market_entry": match.concept_name in ("liq_sweep_reversal",),
         },
     )
 

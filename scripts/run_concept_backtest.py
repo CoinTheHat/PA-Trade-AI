@@ -35,15 +35,14 @@ from core.utils import load_json_config
 
 ALL_CONCEPTS = [
     "ob_retest",
-    "qml_pattern",
-    "breaker_retest",
+    "liq_sweep_reversal",
     "ftr_retest",
-    "po3_amd",
     "range_bounce",
+    "po3_amd",
 ]
 
 # Devre dışı (referans):
-# "dragon_fruit", "liq_sweep_reversal", "ote_retest", "tt3", "failure_swing"
+# "dragon_fruit", "qml_pattern", "ote_retest", "breaker_retest", "tt3", "failure_swing"
 
 
 def fetch_ohlcv(pair: str, timeframe: str, days: int, exchange_id: str = "binance") -> pd.DataFrame:
