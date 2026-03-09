@@ -155,7 +155,8 @@ _MAX_BONUS = 20  # Maximum total bonus on top of base score
 class PAEngine:
     """Pure Price Action rule engine — replaces AI decision making."""
 
-    def __init__(self, config: dict, risk_config: dict | None = None):
+    def __init__(self, config: dict, risk_config: dict | None = None,
+                 po3_cooldown: dict[str, int] | None = None):
         self.config = config
         self.risk_config = risk_config or {}
         self.min_rr = self.risk_config.get(
@@ -163,7 +164,8 @@ class PAEngine:
         )
         self.min_score = config.get("pa_engine_min_score", 70)
         # po3_amd cooldown: track (box_key → last_bar_idx) to prevent duplicate signals
-        self._po3_cooldown: dict[str, int] = {}
+        # Accept external dict to persist across PAEngine instantiations.
+        self._po3_cooldown: dict[str, int] = po3_cooldown if po3_cooldown is not None else {}
         self._PO3_COOLDOWN_BARS = 20  # min bars between signals from same zone
 
     # ── Public API ───────────────────────────────────────────────────

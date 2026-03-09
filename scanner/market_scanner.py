@@ -187,6 +187,9 @@ class MarketScanner:
         self._active_setups: dict[str, TradeSetup] = {}
         self._setup_lock = asyncio.Lock()
 
+        # PO3 cooldown: persists across PAEngine instantiations
+        self._po3_cooldown: dict[str, int] = {}
+
         # AI Stateful Memory: {pair: "saved note"}
         self.ai_memory: dict[str, str] = {}
         self.ai_memory_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "ai_memory.json")
@@ -321,6 +324,12 @@ class MarketScanner:
                 and not existing.notified)
         ]
         for sid in to_remove:
+            old = self._active_setups[sid]
+            logger.info(
+                "Superseding setup %s %s %s (score=%d) → new score=%d",
+                old.pair, old.direction, old.strategy_name,
+                old.confidence_score, new_setup.confidence_score,
+            )
             del self._active_setups[sid]
 
     def _load_configs(self) -> None:
@@ -866,7 +875,7 @@ class MarketScanner:
                     except Exception:
                         pass
 
-            pa_engine = PAEngine(config, self.risk_config)
+            pa_engine = PAEngine(config, self.risk_config, po3_cooldown=self._po3_cooldown)
             pa_result = pa_engine.scan(df_dict, pair, config.get("market_type", "crypto"), btc_df=btc_df)
 
             if pa_result.best_match:
@@ -1847,20 +1856,6 @@ class MarketScanner:
                 setup = self._signal_to_setup(signal, hierarchy, market_type)
 
                 async with self._setup_lock:
-                    # Skip if same pair+direction already has an active un-notified setup
-                    duplicate = any(
-                        s.pair == setup.pair
-                        and s.direction == setup.direction
-                        and not s.notified
-                        for s in self._active_setups.values()
-                    )
-                    if duplicate:
-                        logger.debug(
-                            "Duplicate setup skipped: %s %s already active",
-                            setup.pair, setup.direction,
-                        )
-                        return 1
-
                     self._remove_superseded_setups(setup)
                     self._active_setups[setup.setup_id] = setup
 

@@ -35,6 +35,7 @@ def make_concept_generator(concept: str | None = None):
     """
     used_zones: dict[str, int] = {}  # fingerprint → call_count at insertion
     call_counter: list[int] = [0]    # mutable counter via list
+    po3_cooldown: dict[str, int] = {}  # persists across PAEngine instantiations
 
     async def _generator(
         df_dict: dict,
@@ -59,6 +60,7 @@ def make_concept_generator(concept: str | None = None):
             concept_filter=concept,
             used_zones=used_zones,
             call_counter=call_counter[0],
+            po3_cooldown=po3_cooldown,
         )
 
     return _generator
@@ -75,6 +77,7 @@ async def pa_signal_generator(
     concept_filter: str | None = None,
     used_zones: dict | None = None,
     call_counter: int = 0,
+    po3_cooldown: dict | None = None,
 ) -> Optional[Signal]:
     """Generate a signal using PA Engine — same logic as scan_pair().
 
@@ -96,9 +99,22 @@ async def pa_signal_generator(
         if tf_df is not None and len(tf_df) > 0:
             run_core_analysis(tf_df, timeframe=tf_key)
 
+    # BTC 4H for correlation scoring (crypto only) — mirrors live scan_pair()
+    btc_df = None
+    pair_norm = pair.replace("/", "").upper()
+    raw_btc_df = config.get("_btc_4h_df")
+    if market_type == "crypto" and pair_norm not in ("BTCUSDT", "BTCUSD") and raw_btc_df is not None:
+        ltf_df = df_dict.get(ltf)
+        if ltf_df is not None and len(ltf_df) > 0:
+            last_time = ltf_df.index[-1]
+            btc_windowed = raw_btc_df[raw_btc_df.index <= last_time].tail(300)
+            if len(btc_windowed) > 20:
+                run_core_analysis(btc_windowed, swing_length=5, timeframe="4h")
+                btc_df = btc_windowed
+
     # PA Engine scan
-    pa_engine = PAEngine(config, risk_config)
-    pa_result = pa_engine.scan(df_dict, pair, market_type)
+    pa_engine = PAEngine(config, risk_config, po3_cooldown=po3_cooldown)
+    pa_result = pa_engine.scan(df_dict, pair, market_type, btc_df=btc_df)
 
     if not pa_result.best_match:
         return None

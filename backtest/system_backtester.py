@@ -332,8 +332,20 @@ class SystemBacktester(Backtester):
                 if signal.direction == "short" and bar_h < zone_bottom:
                     print(f"BT_DBG: FILL_MISS {signal.direction} entry={signal_entry:.2f} zone=[{zone_bottom:.2f}-{zone_top:.2f}] bar_h={bar_h:.2f}")
                     continue  # next bar never entered zone
-                print(f"BT_DBG: FILL_OK {signal.direction} entry={signal_entry:.2f} sl={signal.stop_loss:.2f} tp={signal.take_profit}")
-                entry_price = signal_entry  # limit fill at zone edge
+                # Fill at zone edge (parity with live monitor's current_price fill)
+                if signal.direction == "long":
+                    entry_price = zone_top
+                else:
+                    entry_price = zone_bottom
+                # Re-validate R:R at fill price (same as live monitor)
+                tp_list_rv = signal.take_profit[:] if isinstance(signal.take_profit, list) else [signal.take_profit]
+                tp_idx_rv = min(1, len(tp_list_rv) - 1) if tp_list_rv else 0
+                live_rr = calculate_rr(entry_price, signal.stop_loss, tp_list_rv[tp_idx_rv]) if tp_list_rv else 0.0
+                min_rr = (risk_config or {}).get("min_risk_reward", 2.0)
+                if live_rr < min_rr:
+                    print(f"BT_DBG: RR_REJECT {signal.direction} entry={entry_price:.2f} RR={live_rr:.2f} < {min_rr}")
+                    continue
+                print(f"BT_DBG: FILL_OK {signal.direction} entry={entry_price:.2f} sl={signal.stop_loss:.2f} tp={signal.take_profit}")
 
             amount = self._calc_position_size(balance, entry_price, signal.stop_loss)
             if amount <= 0:
