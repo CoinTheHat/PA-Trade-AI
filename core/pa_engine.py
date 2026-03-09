@@ -1771,11 +1771,13 @@ class PAEngine:
             direction = "long" if rz.direction == 1 else "short"
             dir_int = rz.direction
 
-            # Range bounce is NOT a reversal — skip counter-trend bounces
-            if htf_trend == -1 and direction == "long":
-                continue
-            if htf_trend == 1 and direction == "short":
-                continue
+            # Counter-trend range bounce: penalty in scoring, not hard reject.
+            # Range bounce is inherently counter-trend (dip buy in downtrend,
+            # top sell in uptrend) — valid if zone + confirmation are strong.
+            counter_trend = (
+                (htf_trend == -1 and direction == "long")
+                or (htf_trend == 1 and direction == "short")
+            )
             src = rz.source_data
             r_top = src.get("range_top", rz.top)
             r_low = src.get("range_low", rz.bottom)
@@ -1842,6 +1844,7 @@ class PAEngine:
                 risk_reward=rr,
                 base_score=CONCEPT_SCORES["range_bounce"],
                 trigger_reason=f"Range Bounce @ {entry:.2f} ({'fakeout' if fakeout else 'bounce'}) ({rz.timeframe})",
+                metadata={"counter_trend": counter_trend},
             ))
         return matches
 
@@ -2135,14 +2138,20 @@ class PAEngine:
         ltf_trend = ctx.get("ltf_trend", 0)
 
         # HARD FILTER: HTF trend karşıtı → reject
-        # İstisna: MTF aynı yönde VE LTF konfirmasyon varsa (counter-trend reversal)
+        # İstisna 1: MTF aynı yönde VE LTF konfirmasyon varsa (counter-trend reversal)
+        # İstisna 2: range_bounce — doğası gereği counter-trend, penalty ile ele alınır
         if htf_trend == -dir_int:
-            mtf_aligned = (mtf_trend == dir_int)
-            ltf_confirmed = match.confirmation_type in ("engulfing", "pinbar", "ltf_bos", "rejection")
-            if not (mtf_aligned and ltf_confirmed):
-                match.total_score = 0
-                match.metadata["score_breakdown"] = {"rejected": "htf_trend_conflict"}
-                return
+            if match.concept_name == "range_bounce":
+                # Soft penalty — range bounce is inherently counter-trend
+                score -= 8
+                breakdown["counter_trend_penalty"] = -8
+            else:
+                mtf_aligned = (mtf_trend == dir_int)
+                ltf_confirmed = match.confirmation_type in ("engulfing", "pinbar", "ltf_bos", "rejection")
+                if not (mtf_aligned and ltf_confirmed):
+                    match.total_score = 0
+                    match.metadata["score_breakdown"] = {"rejected": "htf_trend_conflict"}
+                    return
 
         if htf_trend == dir_int:
             score += 4
