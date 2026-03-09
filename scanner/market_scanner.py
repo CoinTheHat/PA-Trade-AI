@@ -891,6 +891,7 @@ class MarketScanner:
                         "confluence_count": len(match.confluence_zones),
                         "zone_top": match.primary_zone.top,
                         "zone_bottom": match.primary_zone.bottom,
+                        "bias_alignment": match.metadata.get("bias_alignment", 0),
                     },
                 )
 

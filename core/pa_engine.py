@@ -523,6 +523,22 @@ class PAEngine:
                     else:
                         ctx["premium_discount"] = -1  # premium zone
 
+        # Range-bound detection: is price currently inside a consolidation range?
+        ctx["is_ranging"] = False
+        mtf_df = df_dict.get(mtf)
+        range_check_df = mtf_df if mtf_df is not None and len(mtf_df) >= 30 else htf_df
+        if range_check_df is not None and len(range_check_df) >= 30:
+            from core.range_detector import detect_ranges
+            ranges = detect_ranges(range_check_df)
+            if ranges:
+                current = float(range_check_df["close"].iloc[-1])
+                r_atr = calc_atr(range_check_df, 14)
+                tol = r_atr * 0.3 if r_atr > 0 else 0
+                for r in ranges:
+                    if (r["range_low"] - tol) <= current <= (r["range_top"] + tol):
+                        ctx["is_ranging"] = True
+                        break
+
         return ctx
 
     # ── Zone Strength Scoring ─────────────────────────────────────────
@@ -1449,7 +1465,9 @@ class PAEngine:
             tp2 = beyond[0] if beyond else (entry + risk * 3 if direction == "long" else entry - risk * 3)
 
             tps = [tp1, tp2]
-            rr = abs(tps[-1] - entry) / risk if risk > 0 else 0
+            tp1_rr = abs(tp1 - entry) / risk if risk > 0 else 0
+            tp2_rr = abs(tp2 - entry) / risk if risk > 0 else 0
+            rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
 
             if rr < 2.0:
                 continue  # minimum RR requirement
@@ -1634,7 +1652,9 @@ class PAEngine:
             tp2 = targets[1] if len(targets) > 1 else (
                 entry + risk * 3.0 if direction == "long" else entry - risk * 3.0
             )
-            rr = abs(tp2 - entry) / risk
+            tp1_rr = abs(tp1 - entry) / risk
+            tp2_rr = abs(tp2 - entry) / risk
+            rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
 
             matches.append(ConceptMatch(
                 concept_name="ftr_retest",
@@ -1737,7 +1757,9 @@ class PAEngine:
             if not tps:
                 tps = [entry + risk * 2.5 * dir_int, entry + risk * 4.0 * dir_int]
 
-            rr = abs(tps[-1] - entry) / risk if risk > 0 else 0
+            tp1_rr = abs(tps[0] - entry) / risk if risk > 0 else 0
+            tp2_rr = abs(tps[-1] - entry) / risk if risk > 0 else 0
+            rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
             if rr < 2.0:
                 continue
 
@@ -1833,7 +1855,9 @@ class PAEngine:
             else:
                 tp1 = max(tp1, r_low)
                 tp2 = max(tp2, r_low)
-            rr = abs(tp2 - entry) / risk
+            tp1_rr = abs(tp1 - entry) / risk
+            tp2_rr = abs(tp2 - entry) / risk
+            rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
 
             conf_type = "fakeout" if fakeout else (confirm or "zone_touch")
 
@@ -1899,7 +1923,9 @@ class PAEngine:
             if not tps:
                 continue
 
-            rr = abs(tps[-1] - entry) / risk
+            tp1_rr = abs(tps[0] - entry) / risk
+            tp2_rr = abs(tps[-1] - entry) / risk
+            rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
 
             tap_count = src.get("tap_count", 3)
             side = src.get("side", "taps")
@@ -1992,7 +2018,9 @@ class PAEngine:
                 else:
                     tps = [entry - risk * 2.5, entry - risk * 4.0]
 
-            rr = abs(tps[-1] - entry) / risk if tps else 0
+            tp1_rr = abs(tps[0] - entry) / risk if tps else 0
+            tp2_rr = abs(tps[-1] - entry) / risk if tps else 0
+            rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
 
             msb_type = src.get("msb_type", "msb")
 
@@ -2085,7 +2113,9 @@ class PAEngine:
             if len(dol_targets) < 1:
                 return matches
             tps = dol_targets[:2] if len(dol_targets) >= 2 else dol_targets
-            rr = abs(tps[-1] - entry_setup.entry_price) / risk
+            tp1_rr = abs(tps[0] - entry_setup.entry_price) / risk
+            tp2_rr = abs(tps[-1] - entry_setup.entry_price) / risk
+            rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
 
             manip = analysis.get("manipulation", {})
             confirm = analysis.get("distribution_confirm", "zone_touch")
@@ -2169,8 +2199,31 @@ class PAEngine:
             score += 2
             breakdown["ltf_trend"] = 2
 
-        # ── BTC correlation — HARD FILTER for crypto altcoins only ──
+        # ── Bias alignment metric (0-4) ──
+        # Counts how many of [HTF, MTF, LTF, BTC] align with trade direction
+        bias_alignment = sum(1 for t in (htf_trend, mtf_trend, ltf_trend) if t == dir_int)
         btc_trend = ctx.get("btc_trend", 0)
+        if market_type == "crypto" and btc_trend == dir_int:
+            bias_alignment += 1
+        match.metadata["bias_alignment"] = bias_alignment
+
+        # ── Ranging (trendless) penalty ──
+        if htf_trend == 0 and mtf_trend == 0 and ltf_trend == 0:
+            score -= 8
+            breakdown["ranging_penalty"] = -8
+        elif htf_trend == 0 and mtf_trend == 0:
+            score -= 6
+            breakdown["ranging_penalty"] = -6
+        elif htf_trend == 0:
+            score -= 3
+            breakdown["ranging_penalty"] = -3
+
+        # ── Range-bound penalty for non-range concepts ──
+        if ctx.get("is_ranging") and match.concept_name not in ("range_bounce", "po3_amd"):
+            score -= 5
+            breakdown["range_bound_penalty"] = -5
+
+        # ── BTC correlation — HARD FILTER for crypto altcoins only ──
         pair = ctx.get("pair", "")
         if market_type == "crypto" and btc_trend != 0 and btc_trend == -dir_int:
             if pair != "BTC/USDT":
@@ -2280,11 +2333,13 @@ class PAEngine:
                     score += 2
                     breakdown["ote_entry"] = 2
 
-        # ── Apply bonus cap ──
+        # ── Apply bonus cap (dynamic, based on bias alignment) ──
+        _BIAS_CAP = {4: 20, 3: 18, 2: 15, 1: 12, 0: 10}
+        max_bonus = _BIAS_CAP.get(bias_alignment, 10)
         total_bonus = score - match.base_score
-        if total_bonus > _MAX_BONUS:
-            score = match.base_score + _MAX_BONUS
-            breakdown["bonus_capped"] = _MAX_BONUS
+        if total_bonus > max_bonus:
+            score = match.base_score + max_bonus
+            breakdown["bonus_capped"] = max_bonus
 
         # ── Confirmation type gating + bonus/penalty ──
         if match.confirmation_type in ("engulfing", "pinbar", "ltf_bos", "rejection"):
