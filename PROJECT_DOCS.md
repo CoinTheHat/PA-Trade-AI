@@ -13,7 +13,7 @@ TradeAI/
 │   ├── market_scanner.py      # Ana orkestrator — tarama, sinyal, izleme
 │   └── pair_fetcher.py        # Hacim bazli pair otomatik listeleme
 ├── core/                      # SMC/ICT analiz modulleri
-│   ├── pa_engine.py           # ★ Ana karar motoru — 11 konsept matcher
+│   ├── pa_engine.py           # ★ Ana karar motoru — 12 konsept matcher
 │   ├── signal_engine.py       # Strateji orkestratoru + core analysis pipeline
 │   ├── market_structure.py    # Swing, BOS, CHoCH, trend
 │   ├── fvg_detector.py        # Fair Value Gap
@@ -95,8 +95,8 @@ main.py → MarketScanner.start()
   │   ├─ Her pair icin:
   │   │   ├─ Exchange'den OHLCV cek (HTF + MTF + LTF)
   │   │   ├─ signal_engine.run_core_analysis() → Tum core modulleri calistir
-  │   │   ├─ PA Engine scan() → Zone toplama + 11 konsept matcher
-  │   │   ├─ En iyi match sec (skor >= 70, RR >= 2.0)
+  │   │   ├─ PA Engine scan() → Zone toplama + 12 konsept matcher
+  │   │   ├─ En iyi match sec (skor >= 70, RR >= 2.0, post-cap RR re-filter)
   │   │   ├─ AI commentary uret (DeepSeek, sadece yorum)
   │   │   └─ TradeSetup olustur → active_setups listesine ekle
   │   └─ Dashboard guncelle + DB'ye kaydet
@@ -107,9 +107,11 @@ main.py → MarketScanner.start()
   │   ├─ Evet → Telegram bildirim gonder
   │   └─ Opsiyonel: auto_trade aciksa emir ac
   │
-  ├─ _signal_outcome_loop() ── Her 60s
-  │   ├─ Aktif sinyallerin TP/SL durumunu kontrol et
-  │   └─ DB guncelle (tp1_hit, tp2_hit, sl_hit)
+  ├─ _signal_outcome_loop() ── Her 15s
+  │   ├─ Aktif sinyallerin TP/SL durumunu kontrol et (15m mum verisi)
+  │   ├─ TP ONCE kontrol edilir, SL SONRA (ayni mumda TP+SL → TP kazanir)
+  │   ├─ TP1 hit → SL breakeven'a (entry) tasinir (DB'de)
+  │   └─ DB guncelle (tp1_hit, tp2_hit, sl_hit, breakeven, highest_rr)
   │
   ├─ _position_monitor_loop()  Her 30s
   │   ├─ Acik pozisyonlari kontrol et
@@ -142,21 +144,22 @@ Her timeframe icin su zone'lari toplar:
 
 Her zone: `{zone_type, direction, top, bottom, timeframe, age, strength, source_data}`
 
-**2) 11 Konsept Matcher**
+**2) 12 Konsept Matcher (Scoring v2)**
 
-| Konsept | Base Skor | Matcher | Mantik |
-|---------|-----------|---------|--------|
-| dragon_fruit | 80 | `_match_dragon_fruit` | OB + FVG overlap zone'da giris |
-| liq_sweep_reversal | 78 | `_match_liq_sweep_reversal` | SFP: Likidite sweep + rejection |
-| ob_retest | 75 | `_match_ob_retest` | OB'ye pullback + LTF onay |
-| qml_pattern | 75 | `_match_qml_pattern` | Quasimodo seviye retest |
-| ote_retest | 74 | `_match_ote_retest` | Fibonacci golden zone (0.5-0.65) + S&D confluence |
-| tt3 | 73 | `_match_tt3` | 3 Tap likidite konsepti (tap1→tap2 sweep→tap3 no sweep) |
-| breaker_retest | 73 | `_match_breaker_retest` | Breaker block retest |
-| failure_swing | 72 | `_match_failure_swing` | OB (ana) veya MB (alternatif) giris |
-| ftr_retest | 72 | `_match_ftr_retest` | FTR zone retest + LTF onay |
-| range_bounce | 71 | `_match_range_bounce` | Range sinir bounce/fakeout |
-| po3_amd | 70 | `_match_po3_amd` | PO3: Range→Sapma→Genisleme (Alfa Crypto) |
+| Tier | Konsept | Base Skor | Matcher | Mantik |
+|------|---------|-----------|---------|--------|
+| T1 | dragon_fruit | 82 | `_match_dragon_fruit` | OB + FVG overlap zone'da giris |
+| T1 | liq_sweep_reversal | 79 | `_match_liq_sweep_reversal` | SFP: Likidite sweep + wick rejection |
+| T2 | ob_retest | 75 | `_match_ob_retest` | OB midpoint giris + LTF onay |
+| T2 | qml_pattern | 74 | `_match_qml_pattern` | Quasimodo seviye retest |
+| T2 | ote_retest | 73 | `_match_ote_retest` | Fibonacci golden zone (0.5-0.65) + S&D confluence |
+| T3 | breaker_retest | 72 | `_match_breaker_retest` | Breaker block retest |
+| T3 | tt3 | 71 | `_match_tt3` | 3 Tap likidite (tap1→tap2 sweep→tap3 no sweep) |
+| T3 | ftr_retest | 71 | `_match_ftr_retest` | FTR zone retest + LTF onay |
+| T4 | failure_swing | 68 | `_match_failure_swing` | OB (ana) veya MB (alternatif) giris |
+| T4 | range_bounce | 67 | `_match_range_bounce` | Range sinir bounce/fakeout |
+| T4 | po3_amd | 66 | `_match_po3_amd` | PO3: Range→Sapma→Genisleme (Alfa Crypto) |
+| — | pa_fvg_continuation | — | (kaldirildi) | FVG tek basina giris ICT'ye uygun degil |
 
 **Config Alias Mapping** (`active_concepts` → PA Engine matcher):
 ```
@@ -165,35 +168,58 @@ po3_crypto → po3_amd
 breakout_retest → breaker_retest
 ```
 
-### Skorlama Sistemi
+### Skorlama Sistemi (v2)
 
 ```
-final_score = base_score
-  + trend_alignment (0-5)
-  + htf_confluence (0-5)
-  + multi_zone_confluence (0-3 per extra zone)
-  + session_bonus (kill zone: +3)
-  + displacement_bonus (+3)
-  + candle_confirmation (+2)
-  - htf_counter_trend_penalty (-15)
-  - weak_volume_penalty (-5)
-  - overextended_penalty (-8)
+final_score = base_score + bonuses (cap +20) - penalties
 ```
+
+**Bonuslar:**
+- HTF trend alignment: +4
+- MTF trend alignment: +3
+- LTF trend alignment: +2
+- Zone confluence: +3/zone (max 6)
+- Recent sweep: +4
+- Displacement: +3
+- Premium/discount zone: +2
+- Zone quality (high): +3, (medium): +2
+- HTF zone: +2
+- OTE entry: +2
+- Kill zone session: +3
+
+**Double-counting onlemi:**
+- dragon_fruit → zone_confluence bonus atlanir
+- liq_sweep → recent_sweep bonus atlanir
+- ote_retest → ote_entry bonus atlanir
+
+**Dynamic zone_touch threshold:** `base_score + 5` (sabit 78 degil)
 
 **Hard Reject:**
 - Skor < 70 → red
-- R/R < 2.0 → red
-- HTF trend karsi yonlu (ve skor < 80) → red
-- BTC trend karsi yonlu (crypto icin) → red
+- R/R < 2.0 → red (post-cap weighted RR)
+- HTF trend karsi yonlu → red
+- BTC trend karsi yonlu (altcoinler icin) → red
+- Counter-trend range_bounce → red
 
-### SL/TP Hesaplama (`_calc_sl_tp`)
+### SL/TP Hesaplama
 
+**Genel (konsepte gore degisir):**
 ```
-SL: Zone'un arkasi + ATR buffer (1.0x ATR)
-TP1: 2.0 × risk mesafesi (minimum)
-TP2: 3.0 × risk mesafesi
-TP3: Yapisal seviye (sonraki swing high/low)
+SL: Zone dis kenari + ATR buffer
+TP: DOL (Draw on Liquidity) hedefleri — maks 2 TP
 ```
+
+**OB Retest (guncel):**
+- Entry = zone midpoint (OTE-style)
+- SL = zone dis kenari + 0.3 ATR buffer
+- Risk cap: %3 max (entry/risk)
+- TP: find_dol_targets() — MIN_TARGET_SCORE=4, en az 2 hedef yoksa skip
+
+**_cap_take_profits (scan() icinde tum konseptlere uygulanir):**
+- TP1: maks 1.5R (DOL < 1.5R ise DOL kalir)
+- TP2: ilk DOL > TP1, maks 4.0R. Bulunamazsa 2.5R fallback
+- Weighted RR = 0.5 × TP1_RR + 0.5 × TP2_RR
+- Post-cap re-filter: weighted RR < 2.0 olanlar elenir
 
 **Konsept-ozel SL/TP kuralları:**
 - **PO3 AMD**: SL = range siniri + ATR*0.2, TP1 = range karsi tarafi, TP2 = range genisliginin %50 otesi
@@ -205,7 +231,7 @@ TP3: Yapisal seviye (sonraki swing high/low)
 
 **Dosya:** `strategies/base_strategy.py` → `find_dol_targets()`
 
-TP hedefleri oncelik sirasina gore:
+TP hedefleri oncelik sirasina gore (MIN_TARGET_SCORE=4, swing(2) haric):
 
 | Oncelik | Kaynak | Skor | Aciklama |
 |---------|--------|------|----------|
@@ -214,8 +240,10 @@ TP hedefleri oncelik sirasina gore:
 | 3 | Opposing OB/FVG | 6 | Karsi yondeki OB ve FVG zone'lari |
 | 4 | S/R Channels | 5 | `sr_channels.get_sr_channels()` zone merkezleri |
 | 5 | Session Extremes | 4 | London/NY seans uclari |
-| 6 | Swing Levels | 2 | Yapisal swing high/low seviyeleri |
+| ~~6~~ | ~~Swing Levels~~ | ~~2~~ | ~~MIN_TARGET_SCORE=4 ile filtrelendi~~ |
 
+**Maks mesafe:** 8 ATR (cok uzak TP'leri engeller)
+**Maks hedef:** 2 (TP1 + TP2). Fallback YOK — yeterli hedef yoksa trade uretilmez.
 **FVG TP hedefi olarak kullanilir, giris modeli olarak KULLANILMAZ.**
 OB+FVG confluence = dragon_fruit konsepti (tek gecerli FVG giris kullanimi).
 
@@ -289,7 +317,7 @@ Her range: `{range_top, range_bottom, midpoint, touch_count, fib_extensions, bro
 | `is_bullish_pinbar(df, idx)` | bool | Hammer (alt fitil >= %45) |
 | `is_bearish_pinbar(df, idx)` | bool | Shooting star |
 | `is_inside_bar(df, idx)` | bool | Inside bar |
-| `get_reversal_confirmation(df, direction, lookback=3)` | str veya None | "engulfing"/"pinbar"/"inside_bar" |
+| `get_reversal_confirmation(df, direction, lookback=3)` | str veya None | "engulfing"/"pinbar" (inside_bar filtrelendi) |
 | `has_displacement(df, direction, lookback=5, atr_mult=1.5)` | bool | Guclu momentum mumu |
 
 ### signal_engine.py
@@ -307,7 +335,7 @@ Her range: `{range_top, range_bottom, midpoint, touch_count, fib_extensions, bro
 | `calc_atr_stop_loss(df, direction, length=14, multiplier=1.5)` | ATR bazli SL |
 | `calculate_position_size(balance, risk_pct, entry, sl, leverage)` | Pozisyon boyutu |
 | `calculate_rr(entry, sl, tp)` | Risk/reward orani |
-| `validate_trade(entry, sl, tp, rr, dir, lev, balance, risk_pct, risk_config)` | Trade validasyonu |
+| `validate_trade(entry, sl, tp, balance, open_trades, daily_pnl, drawdown, risk_config, leverage)` | Trade validasyonu (RR, maks trade, gunluk kayip, drawdown) |
 
 ---
 
@@ -465,23 +493,23 @@ Akis: PA Engine sinyal uretir → `market_commentator.py` DeepSeek'e gonderir �
 
 ## Stratejiler
 
-### Aktif Konseptler (PA Engine — 11 adet)
+### Aktif Konseptler (PA Engine — 12 adet, Scoring v2)
 
 PA Engine `decision_mode: "pa_engine"` oldugunda TEK karar vericisi. Tum konseptler tum paritelerde calisir.
 
-| Konsept | Skor | Strateji Dosyasi | Aciklama |
-|---------|------|------------------|----------|
-| dragon_fruit | 80 | `ob_fvg_confluence.py` | OB+FVG overlap zone — en guclu confluence |
-| liq_sweep_reversal | 78 | `sweep_mss_fvg.py` | SFP: Likidite sweep + wick rejection |
-| ob_retest | 75 | (PA Engine inline) | OB pullback + LTF mum onay |
-| qml_pattern | 75 | `pa_qml.py` | Quasimodo L→H→LL→HH→HL reversal |
-| ote_retest | 74 | (PA Engine inline) | Fib golden zone (0.5-0.65) + S&D overlap |
-| tt3 | 73 | (PA Engine inline) | 3-Tap: tap1→tap2(sweep)→tap3(no sweep)→entry |
-| breaker_retest | 73 | `pa_breakout_retest.py` | Kirilmis OB → breaker block retest |
-| failure_swing | 72 | (PA Engine inline) | OB (ana giris) veya MB (alt giris) |
-| ftr_retest | 72 | (PA Engine inline) | FTR mum ignesi SL, zone retest |
-| range_bounce | 71 | (PA Engine inline) | Range sinir bounce + fakeout tespiti |
-| po3_amd | 70 | `po3_crypto.py` / `po3_forex.py` | Range→Sapma→Genisleme (Alfa Crypto PO3) |
+| Tier | Konsept | Skor | Strateji Dosyasi | Aciklama |
+|------|---------|------|------------------|----------|
+| T1 | dragon_fruit | 82 | `ob_fvg_confluence.py` | OB+FVG overlap zone — en guclu confluence |
+| T1 | liq_sweep_reversal | 79 | `sweep_mss_fvg.py` | SFP: Likidite sweep + wick rejection |
+| T2 | ob_retest | 75 | (PA Engine inline) | OB midpoint giris + LTF engulfing/pinbar/bos onay |
+| T2 | qml_pattern | 74 | `pa_qml.py` | Quasimodo L→H→LL→HH→HL reversal |
+| T2 | ote_retest | 73 | (PA Engine inline) | Fib golden zone (0.5-0.65) + S&D overlap |
+| T3 | breaker_retest | 72 | `pa_breakout_retest.py` | Kirilmis OB → breaker block retest |
+| T3 | tt3 | 71 | (PA Engine inline) | 3-Tap: tap1→tap2(sweep)→tap3(no sweep)→entry |
+| T3 | ftr_retest | 71 | (PA Engine inline) | FTR mum ignesi SL, zone retest |
+| T4 | failure_swing | 68 | (PA Engine inline) | OB (ana giris) veya MB (alt giris) |
+| T4 | range_bounce | 67 | (PA Engine inline) | Range sinir bounce + fakeout tespiti |
+| T4 | po3_amd | 66 | `po3_crypto.py` / `po3_forex.py` | Range→Sapma→Genisleme (Alfa Crypto PO3) |
 
 ### Legacy Stratejiler (Pasif — PA Engine kullanmiyor)
 
@@ -528,7 +556,7 @@ Tum stratejiler setup bulamazsa `{"setup_valid": False, "_status": "..."}` doner
 4. **FVG/OB mitigation** — Olusum bardan SONRA kontrol baslar (kendini mitigate etmesin)
 5. **Ilk sweep kazanir** — Birden fazla sweep loop'unda break + elif
 6. **POI tap = sweep gerekli** — Zone'a girmek icin sweep sart
-7. **ATR tutarliligi** — Her yerde True Range kullanilir
+7. **ATR tutarliligi** — Her yerde True Range kullanilir, `pd.concat` yerine `np.maximum` (attrs crash onlemi)
 8. **df.attrs cache** — market_structure.py sonuclari `df.attrs`'da cache'lenir
 9. **Numpy array indexing** — `.iloc[i]` yerine `.values[i]` kullanilir (duplicate DatetimeIndex crash onlemi)
 10. **FVG giris degil, TP hedefi** — FVG tek basina giris modeli olarak kullanilmaz, DOL target sisteminde TP hedefi olarak kullanilir. OB+FVG confluence = dragon_fruit (tek gecerli FVG giris)
@@ -537,6 +565,14 @@ Tum stratejiler setup bulamazsa `{"setup_valid": False, "_status": "..."}` doner
 13. **S/R Channels DOL'a eklendi** — `sr_channels.get_sr_channels()` TP hedef kaynagi olarak score=5 ile DOL sistemine eklendi
 14. **Failure Swing dual-zone** — OB (ana giris) + MB (alternatif giris, trend gucluyse fiyat OB'ye ulasamaz)
 15. **AI sadece yorum** — DeepSeek `commentary_only: true`, karar vermiyor, PA Engine TEK karar verici
+16. **OB Retest ICT entry** — Entry = zone midpoint (OTE-style), SL = zone dis kenar + 0.3 ATR. Rejection/inside_bar LTF confirmation kaldirildi, sadece engulfing/pinbar/ltf_bos
+17. **DOL target filtreleme** — MIN_TARGET_SCORE=4 (swing(2) haric), 8 ATR maks mesafe, risk-multiple fallback YOK
+18. **TP cap sistemi** — `_cap_take_profits`: TP1 maks 1.5R, TP2 maks 4.0R, weighted RR = 50% TP1 + 50% TP2. Cap sonrasi RR < 2.0 olanlar elenir
+19. **Risk gate weighted RR** — market_scanner risk gate PA Engine ile ayni weighted RR kullanir (TP2-only degil, synthetic TP)
+20. **Signal tracker TP-first** — Ayni mumda TP+SL varsa TP once kontrol edilir. TP1 hit → SL breakeven'a tasinir
+21. **TT3 sıkı filtreler** — MIN_BARS_BETWEEN=8, tolerance=1.0x ATR, min_reaction=1.5x ATR
+22. **R:R TP2'den hesaplanir** — find_dol_targets() maks 2 hedef doner, RR = TP2 (index 1) bazli
+23. **Setup expiry hierarchy** — HTF setup'lar daha uzun yasar (4h/1h/15m: 15dk, 1d/4h/1h: 4h, 1w/1d/4h: 12h)
 
 ---
 
