@@ -35,7 +35,7 @@ BASE_CONFIDENCE = 70
 
 # Consolidation detection parameters
 CONSOL_MIN_BARS = 6
-CONSOL_MAX_BARS = 30
+CONSOL_MAX_BARS = 60
 CONSOL_BODY_RATIO = 2  # Range must be at least 2x avg body to be real consolidation
 
 
@@ -49,7 +49,7 @@ class Po3Crypto(BaseStrategy):
             "min_rr": 2.0,
             "min_rr_tp1": 1.0,
             "box_min_pct": 0.3,
-            "box_max_pct": 2.5,
+            "box_max_pct": 3.0,
             "sweep_min_wick_pct": 15.0,  # min deviation as % of range width (wick or body)
             "deviation_recovery_bars": 5,  # max bars for price to recover back inside box
             "manip_lookback": 20,
@@ -100,6 +100,25 @@ class Po3Crypto(BaseStrategy):
                 body_sizes = np.abs(window_closes - window_opens)
                 avg_body = float(np.mean(body_sizes))
                 if avg_body > 0 and range_width / avg_body < CONSOL_BODY_RATIO:
+                    continue
+
+                # Body clustering: most closes should be in inner 60% of range
+                # Real consolidation oscillates around center; trends hug edges
+                inner_bot = low + range_width * 0.2
+                inner_top = low + range_width * 0.8
+                inside_ratio = float(np.mean(
+                    (window_closes >= inner_bot) & (window_closes <= inner_top)
+                ))
+                if inside_ratio < 0.65:
+                    continue
+
+                # Balance: closes should be roughly equal above/below midpoint
+                # Slow trends pass inside_ratio but fail balance check
+                midpoint = (high + low) / 2
+                above = float(np.mean(window_closes > midpoint))
+                below = float(np.mean(window_closes < midpoint))
+                balance = min(above, below) / max(above, below) if max(above, below) > 0 else 0
+                if balance < 0.35:
                     continue
 
                 # Score: tighter range + more bars = better (more coiled = bigger move)
