@@ -221,9 +221,13 @@ class MarketScanner:
     ) -> TradeSetup:
         """Convert a Signal to a TradeSetup with entry zone."""
         now = time.time()
-        expiry_cfg = self.config.get("setup_expiry_seconds")
-        if expiry_cfg:
-            expiry = int(expiry_cfg)
+        # Hierarchy-based expiry: HTF setups need more time for price to reach zone
+        tf_key = f"{hierarchy['htf']}/{hierarchy['mtf']}/{hierarchy['ltf']}"
+        expiry_map = self.config.get("setup_expiry_by_tf", {})
+        if tf_key in expiry_map:
+            expiry = int(expiry_map[tf_key])
+        elif self.config.get("setup_expiry_seconds"):
+            expiry = int(self.config["setup_expiry_seconds"])
         else:
             expiry = SETUP_EXPIRY_FOREX if market_type == "forex" else SETUP_EXPIRY_CRYPTO
 

@@ -14,6 +14,12 @@
     "scan_interval": 60,
     "analysis_interval": 60,
     "setup_expiry_seconds": 14400,
+    "setup_expiry_by_tf": {
+        "1w/1d/4h": 259200,
+        "1d/4h/1h": 86400,
+        "4h/1h/15m": 14400,
+        "1h/15m/5m": 7200
+    },
     "entry_zone_buffer_pct": 0.15,
     "entry_zone_buffer_pct_forex": 0.05,
     "auto_trade": {
