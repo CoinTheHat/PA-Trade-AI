@@ -236,7 +236,7 @@ class PAEngine:
 
         # DEBUG: show raw matches before filtering
         if matches:
-            print(f"PA_DBG: raw={len(matches)} | {[(m.concept_name, m.total_score, m.risk_reward) for m in matches]}")
+            logger.debug("PA_DBG: raw=%d | %s", len(matches), [(m.concept_name, m.total_score, round(m.risk_reward, 2)) for m in matches])
 
         # Filter (relaxed in force mode for /analyze)
         if force:
@@ -249,15 +249,16 @@ class PAEngine:
 
         # DEBUG: show what passed
         if matches and not valid:
-            print(f"PA_DBG: ALL FILTERED — min_rr={self.min_rr}, min_score={self.min_score}")
-        elif valid:
-            print(f"PA_DBG: valid={len(valid)} → {valid[0].concept_name} score={valid[0].total_score} rr={valid[0].risk_reward}")
+            logger.debug("PA_DBG: ALL FILTERED — min_rr=%s, min_score=%s", self.min_rr, self.min_score)
 
         valid.sort(key=lambda m: -m.total_score)
 
         # ── TP Cap: clamp take-profits to realistic R multiples ──
         for m in valid:
             self._cap_take_profits(m)
+
+        if valid:
+            logger.debug("PA_DBG: valid=%d → %s score=%d rr=%.2f", len(valid), valid[0].concept_name, valid[0].total_score, valid[0].risk_reward)
 
         # Collect pending limit zones in force (analyze) mode
         limit_zones: list[LimitZone] = []
@@ -1267,10 +1268,7 @@ class PAEngine:
                 trigger_reason=trigger,
             ))
 
-        # DEBUG: print filter breakdown every 500 calls
-        _total = sum(self._ob_dbg.values()) - self._ob_dbg["pass"]
-        if self._ob_dbg["total"] % 500 < len(entry_obs) + 1:
-            print(f"OB_DBG: {self._ob_dbg}")
+        logger.debug("OB_DBG: %s", self._ob_dbg)
 
         return matches
 
