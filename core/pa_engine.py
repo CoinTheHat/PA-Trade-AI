@@ -256,6 +256,8 @@ class PAEngine:
         # ── TP Cap: clamp take-profits to realistic R multiples ──
         for m in valid:
             self._cap_take_profits(m)
+        # Re-filter: cap may have reduced weighted RR below threshold
+        valid = [m for m in valid if m.risk_reward >= self.min_rr]
 
         if valid:
             logger.debug("PA_DBG: valid=%d → %s score=%d rr=%.2f", len(valid), valid[0].concept_name, valid[0].total_score, valid[0].risk_reward)

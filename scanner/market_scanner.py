@@ -895,10 +895,16 @@ class MarketScanner:
                 )
 
                 # Risk gate: validate_trade (max open trades, daily loss, drawdown)
-                # Use TP2 (index 1) for RR gate — matches PA Engine's RR calculation
+                # Use weighted RR from PA Engine (synthetic TP to match)
                 if account_state and not force_entry:
-                    rr_idx = min(1, len(signal.take_profit) - 1) if signal.take_profit else 0
-                    tp_for_gate = signal.take_profit[rr_idx] if signal.take_profit else signal.entry_price
+                    risk = abs(signal.entry_price - signal.stop_loss)
+                    if risk > 0 and signal.risk_reward > 0:
+                        if signal.direction == "long":
+                            tp_for_gate = signal.entry_price + risk * signal.risk_reward
+                        else:
+                            tp_for_gate = signal.entry_price - risk * signal.risk_reward
+                    else:
+                        tp_for_gate = signal.take_profit[-1] if signal.take_profit else signal.entry_price
                     tv = validate_trade(
                         entry_price=signal.entry_price,
                         stop_loss=signal.stop_loss,

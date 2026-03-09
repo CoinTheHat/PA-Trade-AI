@@ -417,29 +417,39 @@ def generate_chart(
                 start_iloc = max(0, len(df_ltf) - last_n)
 
                 # Calculate True Range and ATR (RMA as per PineScript ta.atr)
-                high_low = df_ltf['high'] - df_ltf['low']
-                high_close = (df_ltf['high'] - df_ltf['close'].shift(1)).abs()
-                low_close = (df_ltf['low'] - df_ltf['close'].shift(1)).abs()
-                true_range = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
+                # Use numpy to avoid pd.concat attrs crash
+                hl = (df_ltf['high'] - df_ltf['low']).values
+                hc = (df_ltf['high'] - df_ltf['close'].shift(1)).abs().values
+                lc = (df_ltf['low'] - df_ltf['close'].shift(1)).abs().values
+                true_range = pd.Series(np.maximum(np.maximum(hl, hc), lc), index=df_ltf.index)
                 atr = true_range.ewm(alpha=1/lux_length, adjust=False).mean()
+
+                def _safe_get_loc(idx, index):
+                    """get_loc safe for duplicate DatetimeIndex."""
+                    loc = index.get_loc(idx)
+                    if isinstance(loc, int):
+                        return loc
+                    if isinstance(loc, slice):
+                        return loc.start
+                    return int(np.argmax(loc))  # boolean mask
 
                 # Resistance trend line from the LAST swing high
                 sh_mask = df_ltf["swing_high"].astype(bool)
                 if sh_mask.any():
                     last_sh_idx = df_ltf[sh_mask].index[-1]
-                    last_sh_iloc = df_ltf.index.get_loc(last_sh_idx)
-                    ph_price = float(df_ltf.loc[last_sh_idx, 'high'])
-                    
+                    last_sh_iloc = _safe_get_loc(last_sh_idx, df_ltf.index)
+                    ph_price = float(df_ltf['high'].values[last_sh_iloc])
+
                     # Slope locked at confirmation bar
                     confirm_iloc = min(last_sh_iloc + 5, len(df_ltf) - 1)
                     slope = (float(atr.iloc[confirm_iloc]) / lux_length) * lux_mult
-                    
+
                     x0 = max(last_sh_iloc, start_iloc) - start_iloc
                     y0 = ph_price - slope * (max(last_sh_iloc, start_iloc) - last_sh_iloc)
-                    
+
                     x1 = last_n - 1
                     y1 = ph_price - slope * ((len(df_ltf) - 1) - last_sh_iloc)
-                    
+
                     if 0 <= x0 <= x1:
                         ax.plot([x0, x1], [y0, y1], color=CLR_RESISTANCE, linewidth=1.5, alpha=0.9, linestyle="--")
 
@@ -447,18 +457,18 @@ def generate_chart(
                 sl_mask = df_ltf["swing_low"].astype(bool)
                 if sl_mask.any():
                     last_sl_idx = df_ltf[sl_mask].index[-1]
-                    last_sl_iloc = df_ltf.index.get_loc(last_sl_idx)
-                    pl_price = float(df_ltf.loc[last_sl_idx, 'low'])
-                    
+                    last_sl_iloc = _safe_get_loc(last_sl_idx, df_ltf.index)
+                    pl_price = float(df_ltf['low'].values[last_sl_iloc])
+
                     confirm_iloc = min(last_sl_iloc + 5, len(df_ltf) - 1)
                     slope = (float(atr.iloc[confirm_iloc]) / lux_length) * lux_mult
-                    
+
                     x0 = max(last_sl_iloc, start_iloc) - start_iloc
                     y0 = pl_price + slope * (max(last_sl_iloc, start_iloc) - last_sl_iloc)
-                    
+
                     x1 = last_n - 1
                     y1 = pl_price + slope * ((len(df_ltf) - 1) - last_sl_iloc)
-                    
+
                     if 0 <= x0 <= x1:
                         ax.plot([x0, x1], [y0, y1], color=CLR_SUPPORT, linewidth=1.5, alpha=0.9, linestyle="--")
         except Exception as e:
