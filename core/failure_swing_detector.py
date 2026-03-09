@@ -135,9 +135,14 @@ def detect_failure_swings(
                 mb_top = float(np.max(high[mb_start:mb_end + 1]))
                 mb_bottom = float(np.min(low[mb_start:mb_end + 1]))
 
-            # Price proximity: near OB or MB
-            near_ob = ob_bottom - atr * 0.5 <= current_price <= ob_top + atr * 1.5
-            near_mb = mb_top > 0 and mb_bottom - atr * 0.5 <= current_price <= mb_top + atr * 1.0
+            # Min strength: failure swing must be at least 1.0 ATR
+            strength = abs(prev_price - curr_price) / atr
+            if strength < 1.0:
+                continue
+
+            # Price proximity: near OB or MB (tightened from 1.5 ATR to 0.5 ATR)
+            near_ob = ob_bottom - atr * 0.3 <= current_price <= ob_top + atr * 0.5
+            near_mb = mb_top > 0 and mb_bottom - atr * 0.3 <= current_price <= mb_top + atr * 0.5
             if not near_ob and not near_mb:
                 continue
 
@@ -153,7 +158,7 @@ def detect_failure_swings(
                 "msb_level": msb_level,
                 "msb_type": msb_type,
                 "age": age,
-                "strength": abs(prev_price - curr_price) / atr,
+                "strength": strength,
             })
 
     # ── Bullish Failure Swing: LL → LH → HL (failure swing) → MSB up ──
@@ -220,9 +225,14 @@ def detect_failure_swings(
                 mb_top = float(np.max(high[mb_start:mb_end + 1]))
                 mb_bottom = float(np.min(low[mb_start:mb_end + 1]))
 
-            # Price proximity: near OB or MB
-            near_ob = ob_bottom - atr * 1.5 <= current_price <= ob_top + atr * 0.5
-            near_mb = mb_top > 0 and mb_bottom - atr * 1.0 <= current_price <= mb_top + atr * 0.5
+            # Min strength: failure swing must be at least 1.0 ATR
+            strength = abs(curr_price - prev_price) / atr
+            if strength < 1.0:
+                continue
+
+            # Price proximity: near OB or MB (tightened from 1.5 ATR to 0.5 ATR)
+            near_ob = ob_bottom - atr * 0.5 <= current_price <= ob_top + atr * 0.3
+            near_mb = mb_top > 0 and mb_bottom - atr * 0.5 <= current_price <= mb_top + atr * 0.3
             if not near_ob and not near_mb:
                 continue
 
@@ -238,7 +248,7 @@ def detect_failure_swings(
                 "msb_level": msb_level,
                 "msb_type": msb_type,
                 "age": age,
-                "strength": abs(curr_price - prev_price) / atr,
+                "strength": strength,
             })
 
     # Sort by recency, deduplicate by proximity
@@ -246,7 +256,7 @@ def detect_failure_swings(
     zones = _deduplicate_fs(zones, atr)
 
     logger.debug("Failure Swing zones detected: %d (lookback=%d)", len(zones), lookback)
-    return zones[:6]
+    return zones[:3]
 
 
 def _deduplicate_fs(zones: list[dict], atr: float) -> list[dict]:

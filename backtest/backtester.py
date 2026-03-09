@@ -372,6 +372,12 @@ class Backtester:
     def _check_exit(self, trade: dict, bar, bars_in_trade: int, max_holding: int) -> tuple[float, str]:
         """Check if current bar triggers an exit.
 
+        Uses bar open to determine SL/TP priority on ambiguous bars:
+        - Long:  open closer to SL (low)  → SL first; closer to TP (high) → TP first
+        - Short: open closer to SL (high) → SL first; closer to TP (low)  → TP first
+
+        Supports TP1 partial exit + TP2 final exit.
+
         Returns:
             (exit_price, reason) or (0, "") if no exit.
         """
@@ -380,33 +386,60 @@ class Backtester:
         tp_list = trade["take_profit"]
         entry = trade["entry_price"]
 
+        bar_open = float(bar["open"])
         bar_high = float(bar["high"])
         bar_low = float(bar["low"])
         bar_close = float(bar["close"])
 
-        # Check SL hit
-        if direction == "long" and bar_low <= sl:
-            return sl, "stop_loss"
-        if direction == "short" and bar_high >= sl:
-            return sl, "stop_loss"
+        # Determine which TP to target
+        tp1 = tp_list[0] if tp_list else None
+        tp2 = tp_list[1] if len(tp_list) > 1 else None
+        already_partial = trade.get("partial_taken", False)
+        target_tp = tp2 if (already_partial and tp2) else tp1
 
-        # Check TP hit (use first TP for simplicity)
-        if tp_list:
-            tp1 = tp_list[0]
-            if direction == "long" and bar_high >= tp1:
-                return tp1, "take_profit_1"
-            if direction == "short" and bar_low <= tp1:
-                return tp1, "take_profit_1"
+        # Detect hits
+        sl_hit = False
+        tp_hit = False
+        if direction == "long":
+            sl_hit = bar_low <= sl
+            tp_hit = target_tp is not None and bar_high >= target_tp
+        else:
+            sl_hit = bar_high >= sl
+            tp_hit = target_tp is not None and bar_low <= target_tp
 
-        # Trailing stop: move to breakeven at 1R
-        risk = abs(entry - sl)
-        if risk > 0 and not trade.get("breakeven_moved"):
-            if direction == "long" and bar_high >= entry + risk:
+        # ── Breakeven: SL moves to entry only when TP1 is hit (partial taken) ──
+        # NO early breakeven at 1R — SL stays at original level until TP1.
+        # This is handled in the TP1 partial section below.
+
+        # ── Resolve ambiguous bars (both SL and TP hit) ──
+        if sl_hit and tp_hit:
+            # Use open proximity to determine which was hit first
+            if direction == "long":
+                dist_to_sl = abs(bar_open - sl)
+                dist_to_tp = abs(bar_open - target_tp)
+            else:
+                dist_to_sl = abs(bar_open - sl)
+                dist_to_tp = abs(bar_open - target_tp)
+            if dist_to_tp <= dist_to_sl:
+                sl_hit = False  # TP was closer → hit first
+            else:
+                tp_hit = False  # SL was closer → hit first
+
+        # ── Execute exit ──
+        if tp_hit:
+            if not already_partial and tp2:
+                # TP1 hit: take partial, move SL to breakeven, continue to TP2
+                trade["partial_taken"] = True
                 trade["stop_loss"] = entry
                 trade["breakeven_moved"] = True
-            elif direction == "short" and bar_low <= entry - risk:
-                trade["stop_loss"] = entry
-                trade["breakeven_moved"] = True
+                # Don't exit yet — continue holding for TP2
+            else:
+                # Final TP hit (TP1 if no TP2, or TP2 after partial)
+                tp_label = "take_profit_1" if not already_partial else "take_profit_2"
+                return target_tp, tp_label
+
+        if sl_hit:
+            return sl, "stop_loss"
 
         # Max holding period
         if bars_in_trade >= max_holding:

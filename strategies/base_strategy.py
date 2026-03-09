@@ -193,6 +193,8 @@ class BaseStrategy(ABC):
             atr=atr,
             min_rr=1.0,
         )
+        if not targets:
+            return None  # no real DOL targets — caller handles None
         tp1 = targets[0]
         tp2 = targets[1] if len(targets) > 1 else (
             entry_price + risk * 3.0 if direction == 1 else entry_price - risk * 3.0
@@ -209,15 +211,17 @@ class BaseStrategy(ABC):
         mtf_df: pd.DataFrame,
         atr: float,
         min_rr: float = 1.0,
+        sub_ltf_df: pd.DataFrame | None = None,
     ) -> list[float]:
         """Find Draw on Liquidity (DOL) targets for TP calculation.
 
         ICT/SMC priority:
             1. Equal Highs/Lows (strongest liquidity magnet)
-            2. Unswept Liquidity Pools
-            3. Opposing OB/FVG (counter-direction zones)
-            4. Previous Session Extremes (prev daily/weekly H/L)
-            5. Swing Levels (fallback)
+            2. Unswept Liquidity Pools (swept ones filtered out)
+            3. Opposing OB/FVG (far edge, not midpoint)
+            4. S/R Channels (center)
+            5. Previous Session Extremes (prev daily/weekly H/L)
+            6. Swing Levels (fallback)
 
         Args:
             direction: 1 for long, -1 for short
@@ -227,10 +231,12 @@ class BaseStrategy(ABC):
             mtf_df: middle timeframe DataFrame (enriched)
             atr: Average True Range value
             min_rr: minimum R:R for a target to qualify (default 1.0)
+            sub_ltf_df: optional sub-LTF DataFrame (e.g. 5m) for finer
+                        S/R and swing target detection
 
         Returns:
-            Sorted list of TP levels [tp1, tp2, ...]. At least 2 elements.
-            Falls back to risk-multiple targets if no DOL found.
+            Sorted list of TP levels [tp1, tp2, ...]. 0-2 elements.
+            Empty list if no real DOL targets found (score >= 4).
         """
         from core import market_structure, order_block, fvg_detector, sr_channels
 
@@ -244,6 +250,12 @@ class BaseStrategy(ABC):
         min_dist = risk * min_rr
         # (price, source_score) — higher score = stronger DOL target
         raw_targets: list[tuple[float, int]] = []
+
+        # DataFrames to scan for targets (include sub-LTF if available)
+        _main_dfs = [d for d in (ltf_df, mtf_df) if d is not None]
+        _all_dfs = list(_main_dfs)
+        if sub_ltf_df is not None and len(sub_ltf_df) > 50:
+            _all_dfs.append(sub_ltf_df)
 
         # ── 1. Equal Highs / Lows (score=10) ──
         for df in (ltf_df, mtf_df):
@@ -281,7 +293,7 @@ class BaseStrategy(ABC):
                     if lvl_f < entry_price:
                         raw_targets.append((lvl_f, 8))
 
-        # ── 3. Opposing OB / FVG (score=6) ──
+        # ── 3. Opposing OB / FVG — far EDGE, not midpoint (score=6) ──
         opp_dir = -direction
         for df in (ltf_df, mtf_df):
             if df is None:
@@ -290,27 +302,27 @@ class BaseStrategy(ABC):
                 obs = order_block.get_active_obs(df, lookback=60)
                 for ob in obs:
                     if ob["direction"] == opp_dir:
-                        mid = (ob["top"] + ob["bottom"]) / 2
-                        if (direction == 1 and mid > entry_price) or \
-                           (direction == -1 and mid < entry_price):
-                            raw_targets.append((float(mid), 6))
+                        # Far edge: long → opposing OB bottom, short → opposing OB top
+                        edge = ob["bottom"] if direction == 1 else ob["top"]
+                        if (direction == 1 and edge > entry_price) or \
+                           (direction == -1 and edge < entry_price):
+                            raw_targets.append((float(edge), 6))
             except Exception as e:
                 logger.debug("OB target detection failed: %s", e)
             try:
                 fvgs = fvg_detector.get_active_fvgs(df, lookback=40)
                 for fvg in fvgs:
                     if fvg["direction"] == opp_dir:
-                        mid = fvg["midpoint"]
-                        if (direction == 1 and mid > entry_price) or \
-                           (direction == -1 and mid < entry_price):
-                            raw_targets.append((float(mid), 6))
+                        # Far edge: long → bearish FVG bottom, short → bullish FVG top
+                        edge = fvg["bottom"] if direction == 1 else fvg["top"]
+                        if (direction == 1 and edge > entry_price) or \
+                           (direction == -1 and edge < entry_price):
+                            raw_targets.append((float(edge), 6))
             except Exception as e:
                 logger.debug("FVG target detection failed: %s", e)
 
-        # ── 4. S/R Channels (score=5) ──
-        for df in (mtf_df, ltf_df):
-            if df is None:
-                continue
+        # ── 4. S/R Channels (score=5) — scan all TFs incl. sub-LTF ──
+        for df in _all_dfs:
             try:
                 sr_zones = sr_channels.get_sr_channels(df, max_channels=6)
                 for sr in sr_zones:
@@ -337,8 +349,11 @@ class BaseStrategy(ABC):
                     if pd.notna(val) and float(val) < entry_price:
                         raw_targets.append((float(val), 4))
 
-        # ── 5. Swing Levels — fallback (score=2) ──
-        for df, lookback in [(ltf_df, 80), (mtf_df, 40)]:
+        # ── 6. Swing Levels — fallback (score=2) ──
+        _swing_sources = [(ltf_df, 80), (mtf_df, 40)]
+        if sub_ltf_df is not None and len(sub_ltf_df) > 50:
+            _swing_sources.append((sub_ltf_df, 250))  # 5m: 250 bars ≈ 20h
+        for df, lookback in _swing_sources:
             if df is None:
                 continue
             swings = market_structure.get_swing_levels(df, lookback=lookback)
@@ -360,9 +375,12 @@ class BaseStrategy(ABC):
                 deduped.append((price, score))
 
         # Filter by min/max distance (cap at 8 ATR to avoid unrealistic targets)
+        # MIN_TARGET_SCORE=4 filters out weak swing levels (score=2)
         max_dist = atr * 8
+        MIN_TARGET_SCORE = 4
         qualified = [(p, s) for p, s in deduped
-                     if min_dist <= abs(p - entry_price) <= max_dist]
+                     if s >= MIN_TARGET_SCORE
+                     and min_dist <= abs(p - entry_price) <= max_dist]
 
         # Sort by distance ascending (nearest first), score as tiebreaker
         # This ensures TP1 < TP2 for LONG, TP1 > TP2 for SHORT
@@ -373,18 +391,7 @@ class BaseStrategy(ABC):
 
         targets = [p for p, _ in qualified]
 
-        # Ensure at least 2 targets, max 2
-        if len(targets) == 0:
-            if direction == 1:
-                targets = [entry_price + risk * 2.0, entry_price + risk * 3.0]
-            else:
-                targets = [entry_price - risk * 2.0, entry_price - risk * 3.0]
-        elif len(targets) == 1:
-            if direction == 1:
-                targets.append(max(targets[0] + risk, entry_price + risk * 3.0))
-            else:
-                targets.append(min(targets[0] - risk, entry_price - risk * 3.0))
-
+        # No fallback — return only real DOL targets (may be empty)
         return targets[:2]
 
     @staticmethod

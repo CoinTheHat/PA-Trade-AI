@@ -29,7 +29,7 @@ logger = get_logger(__name__)
 # Each hierarchy has a cooldown (seconds) based on LTF — no point rescanning
 # before a new candle forms.
 SCAN_HIERARCHIES = [
-    {"htf": "4h", "mtf": "1h", "ltf": "15m", "cooldown": 60},     # 1 min  — primary (intraday)
+    {"htf": "4h", "mtf": "1h", "ltf": "15m", "cooldown": 300},    # 5 min  — primary (matches analysis_interval)
     {"htf": "1d", "mtf": "4h", "ltf": "1h",  "cooldown": 900},    # 15 min — swing
     {"htf": "1w", "mtf": "1d", "ltf": "4h",  "cooldown": 3600},   # 1 hour — position
 ]
@@ -50,7 +50,7 @@ NO_SETUP_COOLDOWN = 600  # 10 minutes
 MAX_CONCURRENT_AI_SCANS = 5
 
 # All unique TFs needed for multi-hierarchy scanning
-ALL_SCAN_TFS = ["15m", "1h", "4h", "1d", "1w"]
+ALL_SCAN_TFS = ["5m", "15m", "1h", "4h", "1d", "1w"]
 
 # Forex: separate TF hierarchies (5m/15m/1h)
 FOREX_SCAN_HIERARCHIES = [
@@ -69,7 +69,7 @@ TF_DISPLAY_NAMES = {
 
 
 # ── Setup expiry defaults (seconds after analysis) ──
-SETUP_EXPIRY_CRYPTO = 900    # 15 minutes
+SETUP_EXPIRY_CRYPTO = 7200   # 2 hours — zones need time for price to reach
 SETUP_EXPIRY_FOREX = 1800    # 30 minutes
 
 # Entry zone buffer defaults (percentage around entry_price)
@@ -545,12 +545,11 @@ class MarketScanner:
 
             proximity_threshold = atr * 1.0  # 1x ATR
 
-            # Check: SHORT near strong support → reject
+            # Check: SHORT near strong support → reject (only strong S/R)
             if direction == "short":
                 for price, strength, tf in sr_levels:
                     if price < entry and (entry - price) < proximity_threshold:
-                        # Entry is just above this support
-                        if strength >= 1:
+                        if strength >= 3:
                             logger.info(
                                 "[SR-FILTER] %s SHORT rejected: entry %.4f is %.2f%% "
                                 "above support %.4f (%s, str=%s) — within 1x ATR",
@@ -559,11 +558,11 @@ class MarketScanner:
                             )
                             return None
 
-            # Check: LONG near strong resistance → reject
+            # Check: LONG near strong resistance → reject (only strong S/R)
             if direction == "long":
                 for price, strength, tf in sr_levels:
                     if price > entry and (price - entry) < proximity_threshold:
-                        if strength >= 1:
+                        if strength >= 3:
                             logger.info(
                                 "[SR-FILTER] %s LONG rejected: entry %.4f is %.2f%% "
                                 "below resistance %.4f (%s, str=%s) — within 1x ATR",
@@ -846,7 +845,7 @@ class MarketScanner:
             from core.risk_manager import validate_trade
 
             for tf_key, tf_df in df_dict.items():
-                run_core_analysis(tf_df)
+                run_core_analysis(tf_df, timeframe=tf_key)
 
             # BTC 4H for correlation scoring (crypto only)
             btc_df = None
@@ -858,7 +857,7 @@ class MarketScanner:
                     try:
                         btc_raw = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
                         if btc_raw is not None and not btc_raw.empty:
-                            run_core_analysis(btc_raw, swing_length=5)
+                            run_core_analysis(btc_raw, swing_length=5, timeframe="4h")
                             btc_df = btc_raw
                     except Exception:
                         pass
@@ -912,9 +911,11 @@ class MarketScanner:
                         return None
 
                 # Min stop distance filter (slippage protection)
+                # Concept matchers already enforce ATR-based risk floors.
+                # 0.15% crypto / 0.05% forex = just above spread+slippage noise.
                 if not force_entry:
                     stop_dist_pct = abs(signal.entry_price - signal.stop_loss) / signal.entry_price * 100
-                    min_stop_pct = 0.1 if config.get("market_type") == "forex" else 0.5
+                    min_stop_pct = 0.05 if config.get("market_type") == "forex" else 0.15
                     if stop_dist_pct < min_stop_pct:
                         logger.info("[PA] %s: stop distance %.3f%% < min %.1f%% — rejected", pair, stop_dist_pct, min_stop_pct)
                         return None
@@ -976,7 +977,7 @@ class MarketScanner:
         for tf_name, df_tf in df_dict.items():
             sl = swing_lengths.get(tf_name, 5)
             try:
-                run_core_analysis(df_tf, sl)
+                run_core_analysis(df_tf, sl, timeframe=tf_name)
             except Exception as e:
                 logger.error("Core analysis failed for %s %s: %s", pair, tf_name, e)
 
@@ -1440,7 +1441,7 @@ class MarketScanner:
             try:
                 btc_df = await self.exchange.get_ohlcv("BTC/USDT", htf, limit=50)
                 from core.signal_engine import run_core_analysis
-                run_core_analysis(btc_df)
+                run_core_analysis(btc_df, timeframe=htf)
                 _btc_t_az = int(btc_df["trend"].iloc[-1]) if "trend" in btc_df.columns else 0
             except Exception:
                 _btc_t_az = 0
@@ -1727,7 +1728,7 @@ class MarketScanner:
                 from core.signal_engine import run_core_analysis
                 btc_raw = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
                 if btc_raw is not None and not btc_raw.empty:
-                    run_core_analysis(btc_raw, swing_length=5)
+                    run_core_analysis(btc_raw, swing_length=5, timeframe="4h")
                     cached_btc_df = btc_raw
                     logger.info("BTC 4H cached for batch (%d candles)", len(btc_raw))
             except Exception as e:
@@ -1822,12 +1823,12 @@ class MarketScanner:
                     if same_strategy and same_direction:
                         old_risk = abs(last_sig["entry"] - last_sig["sl"])
                         sl_shift = abs(signal.stop_loss - last_sig["sl"])
-                        if old_risk == 0 or sl_shift < old_risk * 3:
+                        if old_risk == 0 or sl_shift < old_risk * 2:
                             hours_ago = (now - last_sig["time"]) / 3600
                             logger.info(
                                 "Duplicate signal skipped: %s %s %s (same setup as %.1fh ago, SL shift=%.4f < 3x risk=%.4f)",
                                 signal.pair, signal.strategy_name, signal.direction,
-                                hours_ago, sl_shift, old_risk * 3,
+                                hours_ago, sl_shift, old_risk * 2,
                             )
                             break
 
@@ -2102,7 +2103,7 @@ class MarketScanner:
                     if same_strat and same_dir:
                         old_risk = abs(last_sig["entry"] - last_sig["sl"])
                         sl_shift = abs(setup.stop_loss - last_sig["sl"])
-                        if old_risk == 0 or sl_shift < old_risk * 3:
+                        if old_risk == 0 or sl_shift < old_risk * 2:
                             setup.notified = True
                             continue
 
@@ -2266,7 +2267,7 @@ class MarketScanner:
         from core.signal_engine import run_core_analysis
         for tf_name, df in df_dict.items():
             try:
-                run_core_analysis(df)
+                run_core_analysis(df, timeframe=tf_name)
             except Exception:
                 return
 

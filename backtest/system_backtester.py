@@ -32,7 +32,7 @@ class SystemBacktestConfig:
 
     window_size: int = 220
     min_bars_per_tf: int = 80
-    max_bars_per_tf: int = 300
+    max_bars_per_tf: int = 300  # default fallback; overridden per-TF in _build_windowed_df_dict
     max_holding_candles: int = 100
     one_position_only: bool = True
     entry_latency_bars: int = 1  # signal on close -> execute next bar open
@@ -305,12 +305,30 @@ class SystemBacktester(Backtester):
             if signal is None:
                 continue
 
-            fill_bar = ltf_df.iloc[i + cfg.entry_latency_bars]
-            fill_time = ltf_df.index[i + cfg.entry_latency_bars]
-            entry_ref = float(fill_bar["open"])
-            entry_price = self._apply_spread_and_slippage(
-                entry_ref, signal.direction, closing=False, spread_bps=cfg.spread_bps
-            )
+            # ── Next-bar fill: signal on bar i close → execute on bar i+1 open ──
+            fill_bar_idx = i + cfg.entry_latency_bars
+            if fill_bar_idx >= total_bars:
+                break
+            fill_bar = ltf_df.iloc[fill_bar_idx]
+            fill_time = ltf_df.index[fill_bar_idx]
+
+            signal_entry = float(signal.entry_price)
+
+            # Verify next bar enters the zone (not midpoint — limit order waits at midpoint)
+            bar_h = float(fill_bar["high"])
+            bar_l = float(fill_bar["low"])
+            meta = signal.metadata or {}
+            zone_top = meta.get("zone_top", signal_entry)
+            zone_bottom = meta.get("zone_bottom", signal_entry)
+            if signal.direction == "long" and bar_l > zone_top:
+                print(f"BT_DBG: FILL_MISS {signal.direction} entry={signal_entry:.2f} zone=[{zone_bottom:.2f}-{zone_top:.2f}] bar_l={bar_l:.2f}")
+                continue  # next bar never entered zone
+            if signal.direction == "short" and bar_h < zone_bottom:
+                print(f"BT_DBG: FILL_MISS {signal.direction} entry={signal_entry:.2f} zone=[{zone_bottom:.2f}-{zone_top:.2f}] bar_h={bar_h:.2f}")
+                continue  # next bar never entered zone
+            print(f"BT_DBG: FILL_OK {signal.direction} entry={signal_entry:.2f} sl={signal.stop_loss:.2f} tp={signal.take_profit}")
+
+            entry_price = signal_entry  # limit fill at zone edge
 
             amount = self._calc_position_size(balance, entry_price, signal.stop_loss)
             if amount <= 0:
@@ -322,6 +340,14 @@ class SystemBacktester(Backtester):
 
             tp_list = signal.take_profit[:] if isinstance(signal.take_profit, list) else [signal.take_profit]
             rr = calculate_rr(entry_price, signal.stop_loss, tp_list[-1]) if tp_list else 0.0
+
+            # Debug: show trade details
+            risk_abs = abs(entry_price - signal.stop_loss)
+            print(f"  >>> TRADE #{len(trades)+1} @ {fill_time} | {signal.direction} "
+                  f"| entry={entry_price:.2f} SL={signal.stop_loss:.2f} "
+                  f"TP1={tp_list[0]:.2f} TP2={tp_list[-1]:.2f} "
+                  f"| risk=${risk_abs:.0f} RR={rr:.1f} "
+                  f"| {signal.trigger_reason}")
 
             current_trade = {
                 "direction": signal.direction,
@@ -400,6 +426,20 @@ class SystemBacktester(Backtester):
             )
         )
 
+    # Per-TF window sizes: LTF needs more context for zone detection,
+    # HTFs naturally have fewer bars covering more time.
+    TF_MAX_BARS: dict[str, int] = {
+        "5m": 900,   # ~3 days
+        "15m": 672,  # ~7 days
+        "30m": 480,  # ~10 days
+        "1h": 336,   # ~14 days
+        "4h": 200,   # ~33 days
+        "1d": 90,    # ~90 days
+    }
+
+    # Canonical TF ordering (smallest → largest) for explicit LTF detection
+    TF_ORDER: list[str] = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "1w"]
+
     def _build_windowed_df_dict(
         self,
         df_dict: dict[str, pd.DataFrame],
@@ -407,13 +447,34 @@ class SystemBacktester(Backtester):
         min_bars_per_tf: int,
         max_bars_per_tf: int,
     ) -> dict[str, pd.DataFrame] | None:
-        """Create lookahead-safe per-timeframe windows up to `bar_time`."""
+        """Create lookahead-safe per-timeframe windows up to `bar_time`.
+
+        Only the LTF strictly requires *min_bars_per_tf*.
+        Higher TFs are included if they have at least 20 bars (enough for
+        swing detection + ATR), otherwise they are omitted from the dict
+        so the PA Engine can still run on the available data.
+        """
         out: dict[str, pd.DataFrame] = {}
+
+        # Explicit LTF: smallest TF by canonical ordering (not bar count heuristic)
+        ltf_name = min(
+            df_dict.keys(),
+            key=lambda tf: self.TF_ORDER.index(tf) if tf in self.TF_ORDER else 999,
+        )
+        htf_min = 20  # minimum bars for higher TFs (swing detection + ATR)
+
         for tf_name, df in df_dict.items():
             mask = df.index <= bar_time
-            if int(mask.sum()) < min_bars_per_tf:
-                return None
-            out[tf_name] = df.loc[mask].iloc[-max_bars_per_tf:].copy()
+            n_bars = int(mask.sum())
+            if tf_name == ltf_name:
+                if n_bars < min_bars_per_tf:
+                    return None
+            else:
+                if n_bars < htf_min:
+                    continue  # skip this TF, not enough data yet
+            # Use per-TF window size, fall back to config default
+            tf_max = self.TF_MAX_BARS.get(tf_name, max_bars_per_tf)
+            out[tf_name] = df.loc[mask].iloc[-tf_max:].copy()
         return out
 
     def _apply_spread_and_slippage(self, price: float, direction: str, closing: bool, spread_bps: float) -> float:

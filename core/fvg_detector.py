@@ -141,8 +141,7 @@ def check_fvg_mitigation(df: pd.DataFrame) -> pd.DataFrame:
     fvg_vals = df["fvg"].values
     fvg_top_vals = df["fvg_top"].values
     fvg_bottom_vals = df["fvg_bottom"].values
-    low_vals = df["low"].values
-    high_vals = df["high"].values
+    close_vals = df["close"].values
 
     for i in range(len(df)):
         # Add FVGs registered in the PREVIOUS bar (avoid off-by-one self-mitigation)
@@ -155,7 +154,7 @@ def check_fvg_mitigation(df: pd.DataFrame) -> pd.DataFrame:
                 (i, fvg_vals[i], fvg_top_vals[i], fvg_bottom_vals[i])
             )
 
-        # Check mitigation for all active FVGs
+        # Check mitigation for all active FVGs (close-based per ICT theory)
         remaining = []
         for idx, direction, top, bottom in active_fvgs:
             gap_size = top - bottom
@@ -164,11 +163,11 @@ def check_fvg_mitigation(df: pd.DataFrame) -> pd.DataFrame:
                 mitigation_pct[idx] = 1.0
                 continue
 
-            if direction == 1:  # Bullish FVG - mitigated when price drops into it
-                fill = top - low_vals[i]
+            if direction == 1:  # Bullish FVG - mitigated when price closes below top
+                fill = top - close_vals[i]
                 pct = min(fill / gap_size, 1.0) if gap_size > 0 else 0.0
-            else:  # Bearish FVG - mitigated when price rises into it
-                fill = high_vals[i] - bottom
+            else:  # Bearish FVG - mitigated when price closes above bottom
+                fill = close_vals[i] - bottom
                 pct = min(fill / gap_size, 1.0) if gap_size > 0 else 0.0
 
             pct = max(pct, 0.0)

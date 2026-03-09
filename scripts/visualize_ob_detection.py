@@ -1,238 +1,464 @@
 """
-Order Block Detection -- Alfa Crypto.
-Bullish OB: impulsif yukari hareketin basindaki son RED mum (swing low civari)
-Bearish OB: impulsif asagi hareketin basindaki son GREEN mum (swing high civari)
-MSB = Market Structure Break ile confirm edilir.
+OB Detection Visualization — How does the system find and trade Order Blocks?
+
+This script:
+1. Loads real 15m candle data
+2. Runs ob_retest backtest to find actual trades
+3. Runs core analysis on the trade window to show ALL detected OBs
+4. Plots everything: candles, ALL OBs (15m + 1h), the traded one, entry/SL/TP, slippage
+
+Usage:
+    python scripts/visualize_ob_detection.py
+    python scripts/visualize_ob_detection.py --trade 1
+    python scripts/visualize_ob_detection.py --data data/ETH_USDT_15m_90d.csv --pair ETH/USDT
 """
 
+import sys, os
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import argparse
+import pandas as pd
+import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
-import os
+from pathlib import Path
+
+from core.signal_engine import run_core_analysis
+from core.order_block import detect_order_blocks, check_ob_mitigation
+from backtest.system_backtester import build_mtf_from_ltf
 
 
-def draw_candle(ax, x, o, h, l, c, width=0.6):
-    color = "#26a69a" if c >= o else "#ef5350"
-    body_bot = min(o, c)
-    body_top = max(o, c)
-    body_h = max(body_top - body_bot, 0.05)
-    ax.plot([x, x], [l, body_bot], color=color, lw=1.2)
-    ax.plot([x, x], [body_top, h], color=color, lw=1.2)
-    ax.add_patch(mpatches.FancyBboxPatch(
-        (x - width / 2, body_bot), width, body_h,
-        boxstyle="round,pad=0.02", fc=color, ec=color, lw=1))
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_data(path: str) -> pd.DataFrame:
+    df = pd.read_csv(path, parse_dates=["timestamp"])
+    df = df.set_index("timestamp")
+    if df.index.tz is None:
+        df.index = df.index.tz_localize("UTC")
+    return df
+
+
+def find_all_obs(df: pd.DataFrame) -> list[dict]:
+    """Get ALL OBs (including mitigated) for visualization."""
+    obs = []
+    if "ob" not in df.columns:
+        return obs
+    ob_vals = df["ob"].values
+    ob_top = df["ob_top"].values
+    ob_bot = df["ob_bottom"].values
+    ob_str = df["ob_strength"].values
+    ob_mit = df["ob_mitigated"].values if "ob_mitigated" in df.columns else np.zeros(len(df), dtype=bool)
+
+    for i in range(len(df)):
+        if ob_vals[i] != 0:
+            obs.append({
+                "idx": i,
+                "time": df.index[i],
+                "direction": int(ob_vals[i]),
+                "top": float(ob_top[i]),
+                "bottom": float(ob_bot[i]),
+                "strength": float(ob_str[i]) if not np.isnan(ob_str[i]) else 0.0,
+                "mitigated": bool(ob_mit[i]),
+            })
+    return obs
+
+
+def plot_trade(ltf_df, mtf_df, trade_info, pair_name="BTC/USDT", output_path=None):
+    """Plot a detailed OB retest trade visualization."""
+    entry_time = trade_info["entry_time"]
+    exit_time = trade_info.get("exit_time", entry_time + pd.Timedelta(hours=24))
+    direction = trade_info["direction"]
+    entry_price = trade_info["entry"]
+    sl = trade_info["sl"]
+    tp1 = trade_info["tp1"]
+    tp2 = trade_info["tp2"]
+    trigger = trade_info.get("trigger", "OB Retest")
+    pnl = trade_info.get("pnl", 0)
+    exit_price = trade_info.get("exit_price", entry_price)
+    exit_reason = trade_info.get("exit_reason", "?")
+
+    # Window: 36h before entry to 6h after exit
+    window_start = entry_time - pd.Timedelta(hours=36)
+    window_end = exit_time + pd.Timedelta(hours=6)
+
+    # Run analysis on windowed LTF data
+    ltf_window = ltf_df.loc[window_start:window_end].copy()
+    if len(ltf_window) < 20:
+        print(f"  Not enough LTF data in window ({len(ltf_window)} bars), skipping")
+        return
+    run_core_analysis(ltf_window)
+
+    # Run analysis on windowed MTF data (wider window for OB detection)
+    mtf_window = mtf_df.loc[window_start - pd.Timedelta(hours=48):window_end].copy()
+    if len(mtf_window) > 20:
+        run_core_analysis(mtf_window)
+    mtf_obs = find_all_obs(mtf_window) if len(mtf_window) > 20 else []
+
+    # LTF OBs
+    ltf_obs = find_all_obs(ltf_window)
+
+    # Reset index for plotting (x-axis = bar number)
+    plot_df = ltf_window.reset_index()
+    N = len(plot_df)
+
+    # Find entry/exit bar indices
+    entry_idx = None
+    exit_idx = None
+    for i, row in plot_df.iterrows():
+        if entry_idx is None and row["timestamp"] >= entry_time:
+            entry_idx = i
+        if exit_idx is None and row["timestamp"] >= exit_time:
+            exit_idx = i
+    if entry_idx is None:
+        entry_idx = N // 2
+    if exit_idx is None:
+        exit_idx = N - 1
+
+    # Price range for offset calculations
+    price_range = plot_df["high"].max() - plot_df["low"].min()
+    y_offset = price_range * 0.004
+
+    # ────── FIGURE ──────
+    fig, ax = plt.subplots(figsize=(24, 13))
+    fig.patch.set_facecolor("#0d1117")
+    ax.set_facecolor("#0d1117")
+
+    # Candlesticks
+    for i, row in plot_df.iterrows():
+        c = "#26a69a" if row["close"] >= row["open"] else "#ef5350"
+        ax.plot([i, i], [row["low"], row["high"]], color=c, linewidth=0.8)
+        body_bot = min(row["open"], row["close"])
+        body_h = max(abs(row["close"] - row["open"]), price_range * 0.0005)
+        ax.bar(i, body_h, bottom=body_bot, width=0.55, color=c, edgecolor=c, linewidth=0.5)
+
+    # ── BOS / CHoCH annotations ──
+    if "bos" in plot_df.columns:
+        for i, row in plot_df.iterrows():
+            bos = row.get("bos", 0)
+            choch = row.get("choch", 0)
+            if bos == 1:
+                ax.annotate("BOS+", xy=(i, row["high"] + y_offset), fontsize=6,
+                            color="#00e676", ha="center", fontweight="bold")
+            elif bos == -1:
+                ax.annotate("BOS-", xy=(i, row["low"] - y_offset), fontsize=6,
+                            color="#ff5252", ha="center", va="top", fontweight="bold")
+            if choch == 1:
+                ax.annotate("CHoCH+", xy=(i, row["high"] + y_offset * 1.5), fontsize=7,
+                            color="#00b0ff", ha="center", fontweight="bold")
+            elif choch == -1:
+                ax.annotate("CHoCH-", xy=(i, row["low"] - y_offset * 1.5), fontsize=7,
+                            color="#ff6e40", ha="center", va="top", fontweight="bold")
+
+    # ── Swing points ──
+    if "swing_high" in plot_df.columns:
+        for i, row in plot_df.iterrows():
+            if row.get("swing_high", 0) == 1:
+                ax.plot(i, row["high"] + y_offset * 0.5, marker="v", color="#FFD700",
+                        markersize=4, zorder=4)
+            if row.get("swing_low", 0) == 1:
+                ax.plot(i, row["low"] - y_offset * 0.5, marker="^", color="#FFD700",
+                        markersize=4, zorder=4)
+
+    # ── 1h OBs (wider, prominent) ──
+    for ob in mtf_obs:
+        # Map MTF OB time to LTF bar index
+        ob_start = 0
+        for i, row in plot_df.iterrows():
+            if row["timestamp"] >= ob["time"]:
+                ob_start = i
+                break
+
+        if ob["mitigated"]:
+            face_c = "#555555"
+            edge_c = "#777777"
+            label_prefix = "X "
+            alpha_fill = 0.05
+        elif ob["direction"] == 1:
+            face_c = "#26a69a"
+            edge_c = "#26a69a"
+            label_prefix = ""
+            alpha_fill = 0.10
+        else:
+            face_c = "#ef5350"
+            edge_c = "#ef5350"
+            label_prefix = ""
+            alpha_fill = 0.10
+
+        rect = mpatches.FancyBboxPatch(
+            (ob_start, ob["bottom"]), N - ob_start, ob["top"] - ob["bottom"],
+            boxstyle="round,pad=0", facecolor=face_c, alpha=alpha_fill,
+            edgecolor=edge_c, linewidth=1.5, linestyle="--")
+        ax.add_patch(rect)
+
+        dir_str = "Bull" if ob["direction"] == 1 else "Bear"
+        ax.text(ob_start + 1, ob["top"] + y_offset * 0.3,
+                f"{label_prefix}1h {dir_str} OB  Q={ob['strength']:.2f}",
+                fontsize=7, color=edge_c, fontweight="bold", va="bottom", alpha=0.7)
+
+    # ── 15m OBs (narrower, subtle) ──
+    for ob in ltf_obs:
+        ob_start = 0
+        for i, row in plot_df.iterrows():
+            if row["timestamp"] >= ob["time"]:
+                ob_start = i
+                break
+
+        if ob["mitigated"]:
+            edge_c = "#555555"
+            alpha_fill = 0.03
+        elif ob["direction"] == 1:
+            edge_c = "#4caf50"
+            alpha_fill = 0.05
+        else:
+            edge_c = "#f44336"
+            alpha_fill = 0.05
+
+        rect = mpatches.FancyBboxPatch(
+            (ob_start, ob["bottom"]), N - ob_start, ob["top"] - ob["bottom"],
+            boxstyle="round,pad=0", facecolor=edge_c, alpha=alpha_fill,
+            edgecolor=edge_c, linewidth=0.6, linestyle=":")
+        ax.add_patch(rect)
+
+    # ── TRADED ZONE: find the closest active 1h OB to entry price ──
+    traded_ob = None
+    min_dist = float("inf")
+    for ob in mtf_obs:
+        if ob["mitigated"]:
+            continue
+        mid = (ob["top"] + ob["bottom"]) / 2
+        # Match direction
+        if direction == "long" and ob["direction"] != 1:
+            continue
+        if direction == "short" and ob["direction"] != -1:
+            continue
+        dist = abs(mid - entry_price)
+        if dist < min_dist:
+            min_dist = dist
+            traded_ob = ob
+
+    # If no directional match, try any active OB
+    if traded_ob is None:
+        for ob in mtf_obs:
+            if ob["mitigated"]:
+                continue
+            mid = (ob["top"] + ob["bottom"]) / 2
+            dist = abs(mid - entry_price)
+            if dist < min_dist:
+                min_dist = dist
+                traded_ob = ob
+
+    if traded_ob:
+        ob_start = 0
+        for i, row in plot_df.iterrows():
+            if row["timestamp"] >= traded_ob["time"]:
+                ob_start = i
+                break
+
+        highlight_c = "#FFD700"
+        rect = mpatches.FancyBboxPatch(
+            (ob_start, traded_ob["bottom"]), N - ob_start,
+            traded_ob["top"] - traded_ob["bottom"],
+            boxstyle="round,pad=0", facecolor=highlight_c, alpha=0.12,
+            edgecolor=highlight_c, linewidth=2.5, linestyle="-")
+        ax.add_patch(rect)
+
+        dir_str = "Bull" if traded_ob["direction"] == 1 else "Bear"
+        ob_width = traded_ob["top"] - traded_ob["bottom"]
+        width_pct = ob_width / entry_price * 100
+        ax.text(ob_start + 1, traded_ob["top"] + y_offset,
+                f">>> TRADED OB (1h {dir_str})  [{traded_ob['top']:.0f}-{traded_ob['bottom']:.0f}]"
+                f"  Q={traded_ob['strength']:.2f}  width={ob_width:.0f} ({width_pct:.1f}%)",
+                fontsize=10, color=highlight_c, fontweight="bold", va="bottom")
+
+    # ── Trade levels ──
+    ax.axhline(entry_price, color="#FFD700", linewidth=2, linestyle="--", alpha=0.9)
+    ax.axhline(sl, color="#ef5350", linewidth=2.5, linestyle="-", alpha=0.9)
+    ax.axhline(tp1, color="#26a69a", linewidth=1.8, linestyle="--", alpha=0.8)
+    if tp2 and tp2 != tp1:
+        ax.axhline(tp2, color="#00e5ff", linewidth=1.5, linestyle="--", alpha=0.7)
+
+    # Entry marker
+    if entry_idx is not None:
+        ax.axvline(entry_idx, color="#FFD700", linewidth=0.6, alpha=0.2, linestyle="-.")
+        marker = "^" if direction == "long" else "v"
+        ax.plot(entry_idx, entry_price, marker=marker, color="#FFD700",
+                markersize=16, zorder=6, markeredgecolor="white", markeredgewidth=1)
+
+    # Exit marker
+    if exit_idx is not None and exit_price:
+        exit_c = "#26a69a" if pnl > 0 else "#ef5350"
+        ax.plot(exit_idx, exit_price, marker="X", color=exit_c,
+                markersize=16, zorder=6, markeredgecolor="white", markeredgewidth=1)
+        # Exit label
+        label_y_off = price_range * 0.02 * (1 if direction == "long" else -1)
+        ax.annotate(f"EXIT {exit_price:.0f}\n{exit_reason}\n{pnl:+.2f}%",
+                    xy=(exit_idx, exit_price), fontsize=9, fontweight="bold",
+                    color=exit_c, xytext=(exit_idx + 3, exit_price + label_y_off),
+                    arrowprops=dict(arrowstyle="->", color=exit_c, lw=1.5))
+
+    # Price labels on right side
+    risk = abs(entry_price - sl)
+    rew1 = abs(tp1 - entry_price) if tp1 else 0
+    rew2 = abs(tp2 - entry_price) if tp2 else 0
+    rr1_str = f" ({rew1/risk:.1f}R)" if risk > 0 else ""
+    rr2_str = f" ({rew2/risk:.1f}R)" if risk > 0 else ""
+
+    ax.text(N + 0.5, entry_price, f"ENTRY {entry_price:.0f}", fontsize=9,
+            color="#FFD700", fontweight="bold", va="center")
+    ax.text(N + 0.5, sl, f"SL {sl:.0f} (risk={risk:.0f})", fontsize=9,
+            color="#ef5350", fontweight="bold", va="center")
+    ax.text(N + 0.5, tp1, f"TP1 {tp1:.0f}{rr1_str}", fontsize=9,
+            color="#26a69a", fontweight="bold", va="center")
+    if tp2 and tp2 != tp1:
+        ax.text(N + 0.5, tp2, f"TP2 {tp2:.0f}{rr2_str}", fontsize=9,
+                color="#00e5ff", fontweight="bold", va="center")
+
+    # ── Info box ──
+    n_ltf_obs = len([o for o in ltf_obs if not o["mitigated"]])
+    n_mtf_obs = len([o for o in mtf_obs if not o["mitigated"]])
+    n_ltf_mit = len([o for o in ltf_obs if o["mitigated"]])
+    n_mtf_mit = len([o for o in mtf_obs if o["mitigated"]])
+
+    info = (
+        f"{'LONG' if direction == 'long' else 'SHORT'} | {trigger}\n"
+        f"Entry: {entry_price:.0f}  |  Risk: {risk:.0f} ({risk/entry_price*100:.2f}%)\n"
+        f"TP1: {rew1/risk:.1f}R  |  TP2: {rew2/risk:.1f}R\n"
+        f"\n"
+        f"Active OBs at entry:\n"
+        f"  15m: {n_ltf_obs} active, {n_ltf_mit} mitigated\n"
+        f"  1h : {n_mtf_obs} active, {n_mtf_mit} mitigated\n"
+    )
+    if traded_ob:
+        ob_width = traded_ob["top"] - traded_ob["bottom"]
+        info += (
+            f"\nTraded OB:\n"
+            f"  [{traded_ob['top']:.0f} - {traded_ob['bottom']:.0f}]"
+            f"  width={ob_width:.0f} ({ob_width/entry_price*100:.1f}%)\n"
+            f"  Quality={traded_ob['strength']:.3f}\n"
+        )
+    info += f"\nResult: {exit_reason} -> {pnl:+.2f}%"
+
+    ax.text(0.01, 0.98, info, transform=ax.transAxes, fontsize=8,
+            verticalalignment="top", color="white", fontfamily="monospace",
+            bbox=dict(boxstyle="round,pad=0.6", facecolor="#161b22",
+                      edgecolor="#30363d", alpha=0.95))
+
+    # ── Axis styling ──
+    ax.set_title(f"OB Retest Detection -- {pair_name}",
+                 fontsize=14, fontweight="bold", color="white")
+    ax.set_ylabel("Price", color="white", fontsize=11)
+    ax.tick_params(colors="white")
+    for s in ["bottom", "left"]:
+        ax.spines[s].set_color("#30363d")
+    for s in ["top", "right"]:
+        ax.spines[s].set_visible(False)
+    ax.grid(axis="y", alpha=0.08, color="white")
+
+    # X-axis time labels
+    ticks = list(range(0, N, max(1, N // 14)))
+    ax.set_xticks(ticks)
+    ax.set_xticklabels(
+        [plot_df["timestamp"].iloc[i].strftime("%m-%d %H:%M") for i in ticks],
+        rotation=30, fontsize=7, color="white")
+
+    plt.tight_layout()
+    if output_path:
+        os.makedirs(os.path.dirname(output_path), exist_ok=True)
+        plt.savefig(output_path, dpi=150, facecolor=fig.get_facecolor(),
+                    bbox_inches="tight")
+        print(f"  Saved: {output_path}")
+    plt.close()
+    return output_path
 
 
 def main():
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(18, 9), facecolor="#1a1a2e")
-    fig.suptitle("Order Block -- Alfa Crypto", color="white",
-                 fontsize=16, fontweight="bold", y=0.97)
+    parser = argparse.ArgumentParser(description="Visualize OB detection for backtest trades")
+    parser.add_argument("--data", default="data/BTC_USDT_15m_90d.csv")
+    parser.add_argument("--pair", default="BTC/USDT")
+    parser.add_argument("--trade", type=int, default=None,
+                        help="Trade number to visualize (1-based). Default: all trades.")
+    args = parser.parse_args()
 
-    for ax in (ax1, ax2):
-        ax.set_facecolor("#1a1a2e")
-        ax.tick_params(colors="white", labelsize=9)
-        for s in ("top", "right"):
-            ax.spines[s].set_visible(False)
-        for s in ("left", "bottom"):
-            ax.spines[s].set_color("#555")
-        ax.set_xticks([])
+    print("Loading data...")
+    ltf_df = load_data(args.data)
+    print(f"  LTF (15m): {len(ltf_df)} bars, {ltf_df.index[0]} to {ltf_df.index[-1]}")
 
-    # ═══════════════════════════════════════════════════════════════
-    # SOL: Bullish OB
-    # Swing High → drop → dip (reversal) → impulsif rally → MSB
-    # OB = dipteki son RED mum (impulsif rally baslamadan once)
-    # ═══════════════════════════════════════════════════════════════
-    ax1.set_title("Bullish Order Block (Demand)", color="#26a69a", fontsize=13, pad=10)
-    ax1.set_xlim(-1, 24)
-    ax1.set_ylim(88, 116)
+    # Build MTF
+    df_dict = build_mtf_from_ltf(ltf_df, ltf="15m", mtf="1h", htf="4h")
+    mtf_df = df_dict["1h"]
+    print(f"  MTF (1h):  {len(mtf_df)} bars")
 
-    candles1 = [
-        # Yukselis
-        (0, 104, 105, 103, 104.5),
-        (1, 104.5, 108, 104, 107.5),
-        # Swing High olusur
-        (2, 107.5, 110, 107, 109.5),
-        (3, 109.5, 111, 109, 110.5),    # << Swing High = 111
-        # Dusus
-        (4, 110.5, 111, 107, 107.5),
-        (5, 107.5, 108, 104, 104.5),
-        (6, 104.5, 105, 101, 101.5),
-        (7, 101.5, 102, 98, 98.5),
-        # Dip -- reversal noktasi
-        (8, 98.5, 99, 95, 95.5),
-        (9, 95.5, 96, 93, 93.5),        # << Son RED mum = OB!
-        # Impulsif rally (hepsi GREEN -- OB'den MSB'ye)
-        (10, 93.5, 98, 93, 97.5),       # << Impulsif baslangiç
-        (11, 97.5, 102, 97, 101.5),
-        (12, 101.5, 107, 101, 106.5),
-        (13, 106.5, 112, 106, 111.5),   # << MSB! close > Swing High (111)
-        # Devam
-        (14, 111.5, 114, 111, 113.5),
-        # Pullback OB'ye
-        (15, 113.5, 114, 109, 109.5),
-        (16, 109.5, 110, 104, 104.5),
-        (17, 104.5, 105, 96, 96.5),
-        (18, 96.5, 97, 94, 94.5),       # << OB zone'a dokundu
-        # Reaksiyon yukari
-        (19, 94.5, 100, 94, 99.5),
-        (20, 99.5, 105, 99, 104.5),
-        (21, 104.5, 110, 104, 109.5),
-    ]
-    for c in candles1:
-        draw_candle(ax1, *c)
+    # Run backtest to find actual trades
+    print("\nRunning ob_retest backtest to find trades...")
+    from backtest.pa_signal_generator import make_concept_generator
+    from backtest.system_backtester import SystemBacktestConfig, SystemBacktester
+    from core.utils import load_json_config
 
-    # Swing High seviyesi
-    ax1.plot([2, 14], [111, 111], color="#555", lw=0.8, ls=":", alpha=0.5)
-    ax1.text(3, 112, "Swing High", color="white", fontsize=9, fontweight="bold", ha="center")
+    config = load_json_config(str(PROJECT_ROOT / "config" / "config.json"))
+    risk_config = load_json_config(str(PROJECT_ROOT / "config" / "risk_config.json"))
+    config["timeframes"] = {"htf": "4h", "mtf": "1h", "ltf": "15m"}
+    config["market_type"] = "crypto"
+    config["decision_mode"] = "pa_engine"
+    config["current_pair"] = args.pair
+    config["_backtest_mode"] = True
 
-    # OB candle highlight (candle 9: high=96, low=93)
-    ax1.add_patch(mpatches.FancyBboxPatch(
-        (8.7, 93), 0.6, 3,
-        boxstyle="round,pad=0.1", fc="#26a69a", ec="#26a69a", alpha=0.35, lw=2))
+    sig_gen = make_concept_generator("ob_retest")
+    replay_cfg = SystemBacktestConfig(window_size=220, max_holding_candles=100, spread_bps=2.0)
+    backtester = SystemBacktester(
+        slippage_pct=0.05, fee_pct=0.06, initial_balance=10000,
+        risk_per_trade_pct=1.0, replay_config=replay_cfg, signal_generator=sig_gen,
+    )
+    result = backtester.run(
+        df_dict=df_dict, config=config, risk_config=risk_config,
+        ai_config={"enabled": False}, pair=args.pair, result_name="PA (ob_retest)",
+    )
 
-    # OB zone projection
-    ax1.add_patch(mpatches.FancyBboxPatch(
-        (9.5, 93), 13, 3,
-        boxstyle="round,pad=0.1", fc="#26a69a", ec="#26a69a", alpha=0.1, lw=1))
-    ax1.text(9, 92, "Bu-OB", color="#26a69a", fontsize=12, fontweight="bold", ha="center")
+    if not result.trades:
+        print("No trades found!")
+        return
 
-    # OB annotation
-    ax1.annotate("Son RED mum\n= Bullish OB\n(impulsif hareket oncesi)",
-                 xy=(9, 93.5), xytext=(2, 90),
-                 color="#ffeb3b", fontsize=8, fontweight="bold",
-                 arrowprops=dict(arrowstyle="->", color="#ffeb3b", lw=2), ha="center")
+    print(f"\n=== Found {len(result.trades)} trades ===")
+    for i, t in enumerate(result.trades):
+        pnl_emoji = "W" if t.pnl_pct > 0 else "L"
+        print(f"  #{i+1}: {t.direction} @ {t.entry_price:.0f} -> {t.exit_price:.0f} "
+              f"({t.pnl_pct:+.2f}%) [{t.exit_reason}] {pnl_emoji}")
 
-    # Impulsif hareket gostergesi
-    ax1.annotate("",
-                 xy=(13, 111.5), xytext=(10, 97.5),
-                 arrowprops=dict(arrowstyle="->", color="#26a69a", lw=3, alpha=0.4))
-    ax1.text(11, 103, "Impulsif\nRally", color="#26a69a", fontsize=8, fontweight="bold",
-             ha="center", alpha=0.7)
+    # Select which trades to visualize
+    if args.trade:
+        indices = [args.trade - 1]
+    else:
+        indices = list(range(len(result.trades)))
 
-    # MSB
-    ax1.annotate("MSB\n(close > Swing High)",
-                 xy=(13, 111.5), xytext=(16, 115),
-                 color="#26a69a", fontsize=9, fontweight="bold",
-                 arrowprops=dict(arrowstyle="->", color="#26a69a", lw=2), ha="center")
+    pair_slug = args.pair.replace("/", "_")
+    for idx in indices:
+        if idx < 0 or idx >= len(result.trades):
+            print(f"  Trade #{idx+1} out of range, skipping")
+            continue
 
-    # Entry / SL / TP
-    entry1 = 95.0
-    sl1 = 92.5
-    tp1 = 111.0
+        t = result.trades[idx]
+        print(f"\nVisualizing Trade #{idx+1}: {t.direction} @ {t.entry_price:.0f}...")
 
-    ax1.plot([18, 23.5], [entry1, entry1], color="#26a69a", lw=1.5, ls="--")
-    ax1.text(23.7, entry1, f"Entry {entry1:.1f}", color="#26a69a", fontsize=8, fontweight="bold", va="center")
-    ax1.plot([18, 23.5], [sl1, sl1], color="#ff9800", lw=1, ls=":")
-    ax1.text(23.7, sl1, f"SL {sl1:.1f}", color="#ff9800", fontsize=8, va="center")
-    ax1.plot([20, 23.5], [tp1, tp1], color="#42a5f5", lw=1, ls=":")
-    ax1.text(23.7, tp1, f"TP {tp1:.0f}", color="#42a5f5", fontsize=8, va="center")
+        trade_info = {
+            "entry_time": t.entry_time,
+            "exit_time": t.exit_time,
+            "direction": t.direction,
+            "entry": t.entry_price,
+            "sl": t.stop_loss,
+            "tp1": t.take_profit[0] if t.take_profit else t.entry_price,
+            "tp2": t.take_profit[-1] if t.take_profit else t.entry_price,
+            "trigger": t.strategy_name,
+            "pnl": t.pnl_pct,
+            "exit_price": t.exit_price,
+            "exit_reason": t.exit_reason,
+        }
 
-    risk1 = entry1 - sl1
-    rr1 = (tp1 - entry1) / risk1
-    ax1.text(0, 115, f"RR = {rr1:.1f}", color="#26a69a", fontsize=11, fontweight="bold",
-             bbox=dict(boxstyle="round,pad=0.3", fc="#1a3a2e", ec="#26a69a", alpha=0.9))
+        out_name = f"scripts/visuals/ob_detection_trade{idx+1}_{pair_slug}.png"
+        plot_trade(ltf_df, mtf_df, trade_info, pair_name=args.pair, output_path=out_name)
 
-    # ═══════════════════════════════════════════════════════════════
-    # SAG: Bearish OB
-    # Swing Low → rally → tepe (reversal) → impulsif drop → MSB
-    # OB = tepedeki son GREEN mum (impulsif drop baslamadan once)
-    # ═══════════════════════════════════════════════════════════════
-    ax2.set_title("Bearish Order Block (Supply)", color="#ef5350", fontsize=13, pad=10)
-    ax2.set_xlim(-1, 24)
-    ax2.set_ylim(88, 116)
-
-    candles2 = [
-        # Dusus
-        (0, 100, 101, 99, 99.5),
-        (1, 99.5, 100, 96, 96.5),
-        # Swing Low olusur
-        (2, 96.5, 97, 93, 93.5),
-        (3, 93.5, 94, 92, 92.5),        # << Swing Low = 92
-        # Yukselis
-        (4, 92.5, 96, 92, 95.5),
-        (5, 95.5, 99, 95, 98.5),
-        (6, 98.5, 102, 98, 101.5),
-        (7, 101.5, 105, 101, 104.5),
-        # Tepe -- reversal noktasi
-        (8, 104.5, 108, 104, 107.5),
-        (9, 107.5, 110, 107, 109.5),    # << Son GREEN mum = OB!
-        # Impulsif drop (hepsi RED -- OB'den MSB'ye)
-        (10, 109.5, 110, 105, 105.5),   # << Impulsif baslangiç
-        (11, 105.5, 106, 101, 101.5),
-        (12, 101.5, 102, 96, 96.5),
-        (13, 96.5, 97, 91, 91.5),       # << MSB! close < Swing Low (92)
-        # Devam
-        (14, 91.5, 92, 89, 89.5),
-        # Pullback OB'ye
-        (15, 89.5, 94, 89, 93.5),
-        (16, 93.5, 99, 93, 98.5),
-        (17, 98.5, 105, 98, 104.5),
-        (18, 104.5, 110, 104, 109.5),   # << OB zone'a dokundu
-        # Reaksiyon asagi
-        (19, 109.5, 110, 104, 104.5),
-        (20, 104.5, 105, 98, 98.5),
-        (21, 98.5, 99, 93, 93.5),
-    ]
-    for c in candles2:
-        draw_candle(ax2, *c)
-
-    # Swing Low seviyesi
-    ax2.plot([2, 14], [92, 92], color="#555", lw=0.8, ls=":", alpha=0.5)
-    ax2.text(3, 91, "Swing Low", color="white", fontsize=9, fontweight="bold", ha="center")
-
-    # OB candle highlight (candle 9: low=107, high=110)
-    ax2.add_patch(mpatches.FancyBboxPatch(
-        (8.7, 107), 0.6, 3,
-        boxstyle="round,pad=0.1", fc="#ef5350", ec="#ef5350", alpha=0.35, lw=2))
-
-    # OB zone projection
-    ax2.add_patch(mpatches.FancyBboxPatch(
-        (9.5, 107), 13, 3,
-        boxstyle="round,pad=0.1", fc="#ef5350", ec="#ef5350", alpha=0.1, lw=1))
-    ax2.text(9, 111, "Be-OB", color="#ef5350", fontsize=12, fontweight="bold", ha="center")
-
-    # OB annotation
-    ax2.annotate("Son GREEN mum\n= Bearish OB\n(impulsif hareket oncesi)",
-                 xy=(9, 109.5), xytext=(2, 114),
-                 color="#ffeb3b", fontsize=8, fontweight="bold",
-                 arrowprops=dict(arrowstyle="->", color="#ffeb3b", lw=2), ha="center")
-
-    # Impulsif hareket gostergesi
-    ax2.annotate("",
-                 xy=(13, 91.5), xytext=(10, 105.5),
-                 arrowprops=dict(arrowstyle="->", color="#ef5350", lw=3, alpha=0.4))
-    ax2.text(11, 99, "Impulsif\nDrop", color="#ef5350", fontsize=8, fontweight="bold",
-             ha="center", alpha=0.7)
-
-    # MSB
-    ax2.annotate("MSB\n(close < Swing Low)",
-                 xy=(13, 91.5), xytext=(16, 89),
-                 color="#ef5350", fontsize=9, fontweight="bold",
-                 arrowprops=dict(arrowstyle="->", color="#ef5350", lw=2), ha="center")
-
-    # Entry / SL / TP
-    entry2 = 108.0
-    sl2 = 110.5
-    tp2 = 92.0
-
-    ax2.plot([18, 23.5], [entry2, entry2], color="#ef5350", lw=1.5, ls="--")
-    ax2.text(23.7, entry2, f"Entry {entry2:.1f}", color="#ef5350", fontsize=8, fontweight="bold", va="center")
-    ax2.plot([18, 23.5], [sl2, sl2], color="#ff9800", lw=1, ls=":")
-    ax2.text(23.7, sl2, f"SL {sl2:.1f}", color="#ff9800", fontsize=8, va="center")
-    ax2.plot([20, 23.5], [tp2, tp2], color="#42a5f5", lw=1, ls=":")
-    ax2.text(23.7, tp2, f"TP {tp2:.0f}", color="#42a5f5", fontsize=8, va="center")
-
-    risk2 = sl2 - entry2
-    rr2 = (entry2 - tp2) / risk2
-    ax2.text(0, 115, f"RR = {rr2:.1f}", color="#ef5350", fontsize=11, fontweight="bold",
-             bbox=dict(boxstyle="round,pad=0.3", fc="#3a1a1e", ec="#ef5350", alpha=0.9))
-
-    plt.tight_layout(rect=[0, 0, 1, 0.94])
-    out = os.path.join(os.path.expanduser("~"), "Desktop", "ob_detection_example.png")
-    fig.savefig(out, dpi=150, bbox_inches="tight", facecolor=fig.get_facecolor())
-    plt.close(fig)
-    print(f"Saved: {out}")
+    print(f"\nDone! {len(indices)} chart(s) generated.")
 
 
 if __name__ == "__main__":

@@ -34,18 +34,16 @@ from core.utils import load_json_config
 
 
 ALL_CONCEPTS = [
-    "dragon_fruit",
     "ob_retest",
-    "liq_sweep_reversal",
     "qml_pattern",
     "breaker_retest",
     "ftr_retest",
     "po3_amd",
-    "ote_retest",
     "range_bounce",
-    "tt3",
-    "failure_swing",
 ]
+
+# Devre dışı (referans):
+# "dragon_fruit", "liq_sweep_reversal", "ote_retest", "tt3", "failure_swing"
 
 
 def fetch_ohlcv(pair: str, timeframe: str, days: int, exchange_id: str = "binance") -> pd.DataFrame:
@@ -96,9 +94,10 @@ def run_single_concept(
     sig_gen = make_concept_generator(concept)
 
     replay_cfg = SystemBacktestConfig(
-        window_size=220,
+        window_size=672,
         max_holding_candles=100,
         spread_bps=2.0,
+        signal_check_every_n=1,  # her bar kontrol et (zone touch miss önleme)
     )
     backtester = SystemBacktester(
         slippage_pct=0.05,
@@ -193,6 +192,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--fee-pct", type=float, default=0.06)
     p.add_argument("--save-data", action="store_true")
     p.add_argument("--load-data", default=None)
+    p.add_argument("--tp-data", default=None,
+                    help="Optional sub-LTF CSV (e.g. 5m) for finer TP target detection")
     p.add_argument("--quiet", action="store_true")
     return p.parse_args()
 
@@ -222,6 +223,21 @@ def main() -> None:
 
     # 2. Build MTF
     df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf)
+
+    # 2b. Optional sub-LTF for TP target detection (e.g. 5m)
+    if args.tp_data:
+        print(f"Loading TP sub-LTF data from {args.tp_data}...")
+        from backtest.system_backtester import load_ohlcv_file
+        sub_ltf_df = load_ohlcv_file(args.tp_data)
+        # Infer timeframe from filename (e.g. "BTC_USDT_5m_90d.csv" → "5m")
+        tp_tf = "5m"
+        for candidate in ["1m", "3m", "5m", "10m"]:
+            if candidate in str(args.tp_data):
+                tp_tf = candidate
+                break
+        df_dict[tp_tf] = sub_ltf_df
+        print(f"  {tp_tf}: {len(sub_ltf_df)} bars (sub-LTF for TP)")
+
     for tf, df in df_dict.items():
         print(f"  {tf}: {len(df)} bars")
 
@@ -232,6 +248,7 @@ def main() -> None:
     config["market_type"] = "crypto"
     config["decision_mode"] = "pa_engine"
     config["current_pair"] = args.pair
+    config["_backtest_mode"] = True  # skip risk gate for raw strategy performance
 
     # 4. Run
     concepts = ALL_CONCEPTS if args.concept == "all" else [args.concept]

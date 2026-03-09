@@ -2,14 +2,11 @@
     "mode": "signal_only",
     "decision_mode": "pa_engine",
     "active_concepts": [
-        "sweep_fvg",
-        "po3_crypto",
-        "dragon_fruit",
         "ob_retest",
-        "breakout_retest",
-        "range_bounce",
+        "liq_sweep_reversal",
         "ftr_retest",
-        "qml_pattern"
+        "range_bounce",
+        "po3_amd"
     ],
     "strategy_mode": "pa",
     "strategy_allowlist": [],
@@ -78,6 +75,6 @@
             "SOL/USDT"
         ]
     },
-    "confidence_threshold": 75,
+    "pa_engine_min_score": 72,
     "database_url": "postgresql://postgres:dATNQwbYfPygDnqetjDsdCXYCmavSWdh@yamabiko.proxy.rlwy.net:11417/railway"
 }

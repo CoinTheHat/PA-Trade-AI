@@ -61,17 +61,22 @@ def get_session_levels(
         current_low = np.inf
         in_session = False
 
+        # Use .values arrays to avoid df.attrs deepcopy crash
+        open_vals = df["open"].values
+        high_vals = df["high"].values
+        low_vals = df["low"].values
+
         for i in range(len(df)):
             if mask[i]:
                 if not in_session:
                     # Session start
-                    current_open = df["open"].iloc[i]
-                    current_high = df["high"].iloc[i]
-                    current_low = df["low"].iloc[i]
+                    current_open = open_vals[i]
+                    current_high = high_vals[i]
+                    current_low = low_vals[i]
                     in_session = True
                 else:
-                    current_high = max(current_high, df["high"].iloc[i])
-                    current_low = min(current_low, df["low"].iloc[i])
+                    current_high = max(current_high, high_vals[i])
+                    current_low = min(current_low, low_vals[i])
 
                 session_open[i] = current_open
                 session_high[i] = current_high

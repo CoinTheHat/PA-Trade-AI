@@ -198,7 +198,7 @@ class TelegramBot:
                 from core.signal_engine import run_core_analysis
                 swing_lengths = {"4h": 5, "1h": 3, "15m": 2, "1d": 7, "1w": 10}
                 for tf_name, df_tf in df_dict.items():
-                    run_core_analysis(df_tf, swing_lengths.get(tf_name, 5))
+                    run_core_analysis(df_tf, swing_lengths.get(tf_name, 5), timeframe=tf_name)
                 mtf_df = df_dict.get(mtf, list(df_dict.values())[1] if len(df_dict) > 1 else list(df_dict.values())[-1])
                 sig_config = dict(self.config)
                 sig_config["timeframes"] = {"htf": htf, "mtf": mtf, "ltf": ltf}

@@ -1,405 +1,244 @@
 """
-Liq Sweep Reversal konsept gorsellestime — Likidite taramasi + reversal tespiti.
-
-Kullanim: python scripts/visualize_liq_sweep.py [--pair BTC/USDT] [--ltf 15m]
+Liq Sweep Reversal (SFP) Strategy Visualization
+Uses local CSV data, no exchange connection needed.
 """
-
-import argparse
-import os
 import sys
-import tempfile
-
-# Project root
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import matplotlib.patches as mpatches
-import mplfinance as mpf
-import numpy as np
 import pandas as pd
-import ccxt as ccxt_sync
-
-from core.signal_engine import run_core_analysis
-from core.pa_engine import PAEngine
-from core import liquidity, market_structure
-from notifications.chart_generator import (
-    DARK_STYLE, CLR_OB, CLR_FVG, CLR_ENTRY, CLR_SL, CLR_TP, CLR_TEXT, CLR_CURRENT, CLR_RANGE,
-    _decimals, _in_view, _zone_x_start, _TF_MINUTES,
-)
-
-# Liq Sweep specific colors
-CLR_SWEEP = "#FF1744"        # Red — sweep marker
-CLR_LIQ_POOL = "#9C27B0"    # Purple — liquidity pools
-CLR_BUYSIDE = "#FFEB3B"     # Yellow — buyside liquidity
-CLR_SELLSIDE = "#9C27B0"    # Purple — sellside liquidity
-CLR_CONFIRM = "#00E676"     # Green — confirmation candle
-
-# OHLCV limits per timeframe
-OHLCV_LIMITS = {"1m": 500, "5m": 500, "15m": 672, "30m": 300, "1h": 300, "4h": 200, "1d": 150, "1w": 100}
+import numpy as np
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 
 
-def fetch_ohlcv_sync(exchange, symbol: str, timeframe: str, limit: int = 0) -> pd.DataFrame:
-    """Fetch OHLCV using sync ccxt (avoids async DNS issues)."""
-    if limit <= 0:
-        limit = OHLCV_LIMITS.get(timeframe, 300)
-    resolved = symbol
-    if symbol in exchange.markets:
-        resolved = symbol
-    elif symbol.replace("/", "") + "T" in exchange.markets:
-        resolved = symbol.replace("/", "") + "T"
-    elif f"{symbol}:USDT" in exchange.markets:
-        resolved = f"{symbol}:USDT"
-    ohlcv = exchange.fetch_ohlcv(resolved, timeframe, limit=limit)
-    df = pd.DataFrame(ohlcv, columns=["timestamp", "open", "high", "low", "close", "volume"])
-    df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
-    df.set_index("timestamp", inplace=True)
-    return df
+def create_liq_sweep_visual(csv_path: str, output_path: str = "liq_sweep_visual"):
+    df = pd.read_csv(csv_path, parse_dates=["timestamp"])
+    df["atr"] = (df["high"] - df["low"]).rolling(14).mean()
 
-
-def main(pair: str, htf: str, mtf: str, ltf: str):
-    print(f"\n{'='*60}")
-    print(f"  Liq Sweep Reversal Visualizer — {pair}")
-    print(f"  HTF={htf}  MTF={mtf}  LTF={ltf}")
-    print(f"{'='*60}\n")
-
-    # ── 1. Exchange baglantisi ─────────────────────────────────
-    exchange = ccxt_sync.bitget({
-        "enableRateLimit": True,
-        "options": {"defaultType": "swap"},
-    })
-    exchange.load_markets()
-    print(f"[OK] Exchange baglandi ({len(exchange.markets)} market)\n")
-
-    # ── 2. OHLCV cek ──────────────────────────────────────────
-    df_dict = {}
-    swing_lengths = {"4h": 5, "1h": 3, "15m": 2, "1d": 7, "1w": 10, "5m": 2}
-    for tf in [htf, mtf, ltf]:
-        df = fetch_ohlcv_sync(exchange, pair, tf)
-        print(f"  [{tf}] {len(df)} bar cekildi")
-        df_dict[tf] = df
-
-    # ── 3. Core analysis ───────────────────────────────────────
-    print("\n[ANALIZ] Core analysis calistiriliyor...")
-    for tf, df in df_dict.items():
-        sl = swing_lengths.get(tf, 5)
-        run_core_analysis(df, sl)
-    print("[OK] Core analysis tamamlandi\n")
-
-    # ── 4. Liq sweep & pool toplama ────────────────────────────
-    ltf_df = df_dict[ltf]
-    mtf_df = df_dict[mtf]
-    htf_df = df_dict[htf]
-    current_price = float(ltf_df["close"].iloc[-1])
-
-    # Sweep tespiti
-    sweeps = []
-    for tf, df in df_dict.items():
-        if "sweep" in df.columns:
-            for i in range(len(df)):
-                s = int(df["sweep"].iloc[i])
-                if s != 0:
-                    sweep_price = float(df["sweep_price"].iloc[i]) if "sweep_price" in df.columns else 0
-                    sweeps.append({
-                        "tf": tf,
-                        "index": i,
-                        "bar_count": len(df),
-                        "direction": s,  # -1=sweep lows, 1=sweep highs
-                        "price": sweep_price,
-                        "bars_ago": len(df) - 1 - i,
-                    })
-
-    # Son sweep'leri goster (genis aralik — chart MTF 1h, 200 bar)
-    recent_sweeps = [s for s in sweeps if s["bars_ago"] <= 200]
-    recent_sweeps.sort(key=lambda x: x["bars_ago"])
-
-    print(f"  Toplam sweep: {len(sweeps)}")
-    print(f"  Son 50 barda sweep: {len(recent_sweeps)}")
-    for s in recent_sweeps[:10]:
-        direction = "SELL-SIDE (low sweep)" if s["direction"] == -1 else "BUY-SIDE (high sweep)"
-        print(f"    [{s['tf']}] {direction} @ {s['price']:.2f} ({s['bars_ago']} bar once)")
-
-    # Liquidity pool'lar — both swept and unswept (swept shown dimmer)
-    liq_pools = []
-    for tf, df in df_dict.items():
-        if "liquidity_level" in df.columns and "liquidity_pool" in df.columns:
-            has_swept = "liquidity_swept" in df.columns
-            for i in range(len(df)):
-                pool = int(df["liquidity_pool"].iloc[i]) if not pd.isna(df["liquidity_pool"].iloc[i]) else 0
-                if pool != 0:
-                    swept = has_swept and bool(df["liquidity_swept"].iloc[i])
-                    level = float(df["liquidity_level"].iloc[i])
-                    liq_pools.append({
-                        "tf": tf,
-                        "index": i,
-                        "bar_count": len(df),
-                        "direction": pool,
-                        "level": level,
-                        "swept": swept,
-                    })
-
-    print(f"\n  Liquidity pool sayisi: {len(liq_pools)}")
-
-    # Equal highs/lows (with bar position for chart drawing)
-    eq_levels = []
-    for tf, df in df_dict.items():
-        if "equal_high" in df.columns:
-            for i in range(len(df)):
-                eh = df["equal_high"].iloc[i] if not pd.isna(df["equal_high"].iloc[i]) else 0
-                if eh != 0:
-                    eq_levels.append({"tf": tf, "type": "equal_high", "level": float(df["high"].iloc[i]),
-                                      "index": i, "bar_count": len(df)})
-        if "equal_low" in df.columns:
-            for i in range(len(df)):
-                el = df["equal_low"].iloc[i] if not pd.isna(df["equal_low"].iloc[i]) else 0
-                if el != 0:
-                    eq_levels.append({"tf": tf, "type": "equal_low", "level": float(df["low"].iloc[i]),
-                                      "index": i, "bar_count": len(df)})
-
-    print(f"  Equal H/L sayisi: {len(eq_levels)}")
-
-    # ── 5. PA Engine scan ──────────────────────────────────────
-    print("\n[PA ENGINE] Scan calistiriliyor...")
-    config = {
-        "decision_mode": "pa_engine",
-        "active_concepts": ["sweep_fvg"],
-        "timeframes": {"htf": htf, "mtf": mtf, "ltf": ltf},
-        "current_pair": pair,
-        "market_type": "crypto",
-    }
-    risk_config = {"min_rr": 2.0, "min_risk_reward": 2.0}
-    pa = PAEngine(config, risk_config)
-    pa_result = pa.scan(df_dict, pair, "crypto")
-
-    # Find liq_sweep_reversal matches specifically
-    sweep_matches = [m for m in pa_result.matches if m.concept_name == "liq_sweep_reversal"]
-
-    if sweep_matches:
-        for m in sweep_matches:
-            print(f"\n  [MATCH] {m.concept_name} — {m.direction}")
-            print(f"    Entry: {m.entry_price:.2f}")
-            print(f"    SL:    {m.stop_loss:.2f}")
-            print(f"    TP:    {[f'{tp:.2f}' for tp in m.take_profit]}")
-            print(f"    R:R:   {m.risk_reward:.2f}")
-            print(f"    Score: {m.base_score}")
-            print(f"    Reason: {m.trigger_reason}")
-    else:
-        print("\n  [NO MATCH] Liq Sweep Reversal setup bulunamadi")
-        if pa_result.best_match:
-            print(f"  Best match: {pa_result.best_match.concept_name} ({pa_result.best_match.direction})")
-
-    # ── 6. Chart olustur ───────────────────────────────────────
-    print("\n[CHART] Olusturuluyor...")
-
-    chart_df = mtf_df.copy()
-    last_n = 200
-    if len(chart_df) > last_n:
-        chart_df = chart_df.iloc[-last_n:]
-
-    col_map = {c: c.capitalize() for c in chart_df.columns if c in ("open", "high", "low", "close", "volume")}
-    chart_df = chart_df.rename(columns=col_map)
-
-    fig, axes = mpf.plot(
-        chart_df,
-        type="candle",
-        style=DARK_STYLE,
-        volume=True,
-        returnfig=True,
-        tight_layout=True,
-        warn_too_much_data=9999,
-        figsize=(18, 11),
-        scale_width_adjustment=dict(candle=1.2, volume=0.7),
-    )
-    ax = axes[0]
-    n_bars = len(chart_df)
-    price_min = float(chart_df["Low"].min())
-    price_max = float(chart_df["High"].max())
-
-    # ── Current price ──────────────────────────────────────────
-    ax.axhline(current_price, color=CLR_CURRENT, linestyle="-", linewidth=1.0, alpha=0.6)
-    ax.text(n_bars + 0.5, current_price,
-            f" ${current_price:,.{_decimals(current_price)}f}",
-            color=CLR_CURRENT, fontsize=11, va="center", fontweight="bold")
-
-    chart_tf = mtf  # chart uses MTF
-
-    # ── Sweep markers (from formation bar to right edge) ───────
-    sweep_count = 0
-    for s in recent_sweeps:
-        if s["price"] <= 0:
+    # Find a swing low followed by a sweep where the trade WINS (TP1 hit, SL not hit)
+    best = None
+    for i in range(30, len(df) - 50):
+        window = df.iloc[max(0, i-5):i+6]
+        if df["low"].iloc[i] != window["low"].min():
             continue
-        if not _in_view(s["price"], s["price"], price_min, price_max):
-            continue
+        swing_low = df["low"].iloc[i]
 
-        # Calculate x position on chart (scale to MTF)
-        zone_mins = _TF_MINUTES.get(s["tf"], 60)
-        chart_mins = _TF_MINUTES.get(chart_tf, 60)
-        bars_from_end = s["bars_ago"]
-        if chart_mins > 0 and zone_mins != chart_mins:
-            bars_from_end = int(bars_from_end * zone_mins / chart_mins)
-        x_pos = n_bars - 1 - bars_from_end
-        if x_pos < 0:
-            continue
+        for j in range(i + 5, min(i + 30, len(df) - 30)):
+            if df["low"].iloc[j] < swing_low and df["close"].iloc[j] > swing_low:
+                wick_below = swing_low - df["low"].iloc[j]
+                candle_range = df["high"].iloc[j] - df["low"].iloc[j]
+                if candle_range <= 0 or wick_below / candle_range < 0.15:
+                    continue
+                atr_val = df["atr"].iloc[j]
+                if atr_val is None or np.isnan(atr_val) or atr_val <= 0:
+                    continue
 
-        color = CLR_SELLSIDE if s["direction"] == -1 else CLR_BUYSIDE
-        marker = "v" if s["direction"] == 1 else "^"  # v=sweep highs, ^=sweep lows
-        label_text = "SWEEP LOW" if s["direction"] == -1 else "SWEEP HIGH"
+                # Calculate trade levels
+                _entry = df["close"].iloc[j]
+                _sl = df["low"].iloc[j] - atr_val * 0.3
+                _risk = _entry - _sl
+                if _risk <= 0:
+                    continue
+                _tp1 = _entry + _risk * 2.0
 
-        # Marker at sweep bar
-        ax.plot(x_pos, s["price"], marker=marker, color=CLR_SWEEP, markersize=12, zorder=6)
-        # Line from sweep bar to right edge
-        ax.plot([x_pos, n_bars], [s["price"], s["price"]],
-                color=color, linestyle=":", linewidth=0.8, alpha=0.5, zorder=2)
+                # Verify: TP1 hit BEFORE SL in the next 25 bars
+                hit_tp = False
+                hit_sl = False
+                for k in range(j + 1, min(j + 25, len(df))):
+                    if df["low"].iloc[k] <= _sl:
+                        hit_sl = True
+                        break
+                    if df["high"].iloc[k] >= _tp1:
+                        hit_tp = True
+                        break
+                if hit_tp and not hit_sl:
+                    best = {"swing_idx": i, "sweep_idx": j, "swing_low": swing_low}
+                    break
+        if best:
+            break
 
-        # Label
-        ax.text(x_pos + 1, s["price"],
-                f" {label_text} {s['tf']}",
-                color=CLR_SWEEP, fontsize=8, va="center", fontweight="bold")
-        sweep_count += 1
+    if best is None:
+        print("WARN: Kazanan SFP ornegi bulunamadi, fallback kullaniliyor")
+        # Fallback: en iyi post-move olan sweep
+        best_score = 0
+        for i in range(30, len(df) - 50):
+            window = df.iloc[max(0, i-5):i+6]
+            if df["low"].iloc[i] != window["low"].min():
+                continue
+            swing_low = df["low"].iloc[i]
+            for j in range(i + 5, min(i + 30, len(df) - 30)):
+                if df["low"].iloc[j] < swing_low and df["close"].iloc[j] > swing_low:
+                    post_high = df["high"].iloc[j+1:min(j+20, len(df))].max()
+                    post_low = df["low"].iloc[j+1:min(j+20, len(df))].min()
+                    score = (post_high - df["close"].iloc[j]) - (df["close"].iloc[j] - post_low)
+                    if score > best_score:
+                        best_score = score
+                        best = {"swing_idx": i, "sweep_idx": j, "swing_low": swing_low}
+            if best and best_score > 200:
+                break
 
-    # ── Liquidity levels (from formation bar to right edge) ────
-    liq_count = 0
-    seen_levels = set()
-    for pool in liq_pools[-15:]:
-        level = round(pool["level"], 1)
-        if level in seen_levels:
-            continue
-        seen_levels.add(level)
-        if not _in_view(level, level, price_min, price_max):
-            continue
+    si = best["swing_idx"]
+    swi = best["sweep_idx"]
+    swing_low = best["swing_low"]
 
-        # Calculate x position
-        pool_bars_from_end = pool["bar_count"] - 1 - pool["index"]
-        pool_zone_mins = _TF_MINUTES.get(pool["tf"], 60)
-        pool_chart_mins = _TF_MINUTES.get(chart_tf, 60)
-        if pool_chart_mins > 0 and pool_zone_mins != pool_chart_mins:
-            pool_bars_from_end = int(pool_bars_from_end * pool_zone_mins / pool_chart_mins)
-        x_start = max(0, n_bars - 1 - pool_bars_from_end)
+    chart_start = max(0, si - 10)
+    chart_end = min(len(df), swi + 20)
+    seg = df.iloc[chart_start:chart_end].copy().reset_index(drop=True)
+    si_local = si - chart_start
+    swi_local = swi - chart_start
 
-        is_swept = pool.get("swept", False)
-        color = CLR_BUYSIDE if pool["direction"] == 1 else CLR_SELLSIDE
-        alpha = 0.2 if is_swept else 0.6
-        lw = 0.7 if is_swept else 1.2
-        style_label = "buyside" if pool["direction"] == 1 else "sellside"
-        swept_tag = " [SWEPT]" if is_swept else " $$$"
+    sweep_wick = df["low"].iloc[swi]
+    sweep_close = df["close"].iloc[swi]
+    atr_val = df["atr"].iloc[swi] if not np.isnan(df["atr"].iloc[swi]) else 300
 
-        ax.plot([x_start, n_bars], [level, level],
-                color=color, linestyle="--", linewidth=lw, alpha=alpha, zorder=2)
-        if not is_swept:
-            ax.text(n_bars + 0.5, level,
-                    f" {style_label}{swept_tag} {pool['tf']}",
-                    color=color, fontsize=9, va="center", alpha=0.8)
-        liq_count += 1
+    entry = sweep_close
+    sl = sweep_wick - atr_val * 0.3
+    risk = entry - sl
+    tp1 = entry + risk * 2.0
+    tp2 = entry + risk * 3.5
 
-    # ── Equal Highs/Lows (from formation bar to right edge) ────
-    eq_count = 0
-    for eq in eq_levels[-6:]:
-        level = eq["level"]
-        if not _in_view(level, level, price_min, price_max):
-            continue
-        eq_x = 0
-        if "index" in eq and "bar_count" in eq:
-            eq_bars_from_end = eq["bar_count"] - 1 - eq["index"]
-            eq_zone_mins = _TF_MINUTES.get(eq.get("tf", chart_tf), 60)
-            eq_chart_mins = _TF_MINUTES.get(chart_tf, 60)
-            if eq_chart_mins > 0 and eq_zone_mins != eq_chart_mins:
-                eq_bars_from_end = int(eq_bars_from_end * eq_zone_mins / eq_chart_mins)
-            eq_x = max(0, n_bars - 1 - eq_bars_from_end)
-
-        color = CLR_BUYSIDE if eq["type"] == "equal_high" else CLR_SELLSIDE
-        label = "EQH" if eq["type"] == "equal_high" else "EQL"
-        ax.plot([eq_x, n_bars], [level, level],
-                color=color, linestyle="-.", linewidth=1.2, alpha=0.6, zorder=2)
-        ax.text(n_bars + 0.5, level,
-                f" {label} {eq['tf']}",
-                color=color, fontsize=9, va="center", fontweight="bold", alpha=0.8)
-        eq_count += 1
-
-    # ── PA Engine match — Entry / SL / TP ──────────────────────
-    best_sweep = sweep_matches[0] if sweep_matches else None
-    if best_sweep is None and pa_result.best_match:
-        best_sweep = pa_result.best_match  # show best match even if not sweep
-
-    if best_sweep:
-        m = best_sweep
-        entry = m.entry_price
-        sl = m.stop_loss
-        tps = m.take_profit
-
-        ax.axhline(entry, color=CLR_ENTRY, linestyle="-", linewidth=1.5, alpha=0.9, zorder=5)
-        ax.text(n_bars + 0.5, entry,
-                f" ENTRY ${entry:,.{_decimals(entry)}f}",
-                color=CLR_ENTRY, fontsize=11, va="center", fontweight="bold")
-
-        ax.axhline(sl, color=CLR_SL, linestyle="-", linewidth=1.5, alpha=0.9, zorder=5)
-        ax.text(n_bars + 0.5, sl,
-                f" SL ${sl:,.{_decimals(sl)}f}",
-                color=CLR_SL, fontsize=11, va="center", fontweight="bold")
-
-        for i, tp in enumerate(tps):
-            ax.axhline(tp, color=CLR_TP, linestyle="-", linewidth=1.2, alpha=0.8, zorder=5)
-            ax.text(n_bars + 0.5, tp,
-                    f" TP{i+1} ${tp:,.{_decimals(tp)}f}",
-                    color=CLR_TP, fontsize=10, va="center", fontweight="bold")
-
-        # Risk/Reward zone fill
-        if m.direction == "long":
-            ax.axhspan(sl, entry, alpha=0.08, color=CLR_SL, zorder=2)
-            if tps:
-                ax.axhspan(entry, tps[-1], alpha=0.06, color=CLR_TP, zorder=2)
-        else:
-            ax.axhspan(entry, sl, alpha=0.08, color=CLR_SL, zorder=2)
-            if tps:
-                ax.axhspan(tps[-1], entry, alpha=0.06, color=CLR_TP, zorder=2)
-
-    # ── Title ──────────────────────────────────────────────────
-    match_info = ""
-    if best_sweep:
-        m = best_sweep
-        match_info = f" | {m.concept_name} {m.direction.upper()} R:R={m.risk_reward:.1f}"
-    else:
-        match_info = " | NO ACTIVE SETUP"
-
-    ax.set_title(
-        f"Liq Sweep Reversal — {pair} ({mtf})"
-        f" | Sweeps:{sweep_count} Liq:{liq_count} EQ:{eq_count}"
-        f"{match_info}",
-        color=CLR_TEXT, fontsize=13, fontweight="bold", loc="left",
+    # --- Build Chart ---
+    fig = make_subplots(
+        rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.03,
+        row_heights=[0.8, 0.2],
+        subplot_titles=["Liq Sweep Reversal (SFP) - BTC/USDT 15m", "Volume"]
     )
 
-    # ── Legend ──────────────────────────────────────────────────
-    legend_patches = [
-        mpatches.Patch(color=CLR_SWEEP, alpha=0.8, label=f"Sweep ({sweep_count})"),
-        mpatches.Patch(color=CLR_BUYSIDE, alpha=0.5, label="Buyside Liq"),
-        mpatches.Patch(color=CLR_SELLSIDE, alpha=0.5, label="Sellside Liq"),
-    ]
-    if best_sweep:
-        legend_patches.extend([
-            mpatches.Patch(color=CLR_ENTRY, alpha=0.8, label="Entry"),
-            mpatches.Patch(color=CLR_SL, alpha=0.8, label="Stop Loss"),
-            mpatches.Patch(color=CLR_TP, alpha=0.8, label="Take Profit"),
-        ])
-    ax.legend(handles=legend_patches, loc="upper left", fontsize=9,
-              facecolor="#0d1117", edgecolor="#1e2a3a", labelcolor=CLR_TEXT)
+    fig.add_trace(go.Candlestick(
+        x=seg["timestamp"], open=seg["open"], high=seg["high"],
+        low=seg["low"], close=seg["close"], name="Price",
+        increasing_line_color="#26a69a", decreasing_line_color="#ef5350",
+    ), row=1, col=1)
 
-    # ── Save ───────────────────────────────────────────────────
-    desktop = os.path.join(os.path.expanduser("~"), "Desktop")
-    out_path = os.path.join(desktop, f"liq_sweep_{pair.replace('/', '_')}.png")
-    fig.savefig(out_path, dpi=130, bbox_inches="tight", facecolor="#0d1117")
-    plt.close(fig)
+    colors = ["#26a69a" if c >= o else "#ef5350"
+              for c, o in zip(seg["close"], seg["open"])]
+    fig.add_trace(go.Bar(
+        x=seg["timestamp"], y=seg["volume"], marker_color=colors,
+        opacity=0.5, showlegend=False,
+    ), row=2, col=1)
 
-    print(f"\n[OK] Chart kaydedildi: {out_path}")
+    # --- Liquidity Level (A leg) ---
+    liq_start = seg["timestamp"].iloc[max(0, si_local - 3)]
+    liq_end = seg["timestamp"].iloc[min(len(seg)-1, swi_local + 3)]
+    fig.add_shape(type="line",
+        x0=liq_start, x1=liq_end, y0=swing_low, y1=swing_low,
+        line=dict(color="#FF9800", width=2, dash="dash"), row=1, col=1)
+    fig.add_annotation(
+        x=liq_start, y=swing_low,
+        text="LIQUIDITY LEVEL (A leg)",
+        showarrow=False, font=dict(color="#FF9800", size=11, family="Arial Black"),
+        xanchor="left", yanchor="top", row=1, col=1)
 
-    if sys.platform == "win32":
-        os.startfile(out_path)
+    # A leg marker
+    fig.add_annotation(
+        x=seg["timestamp"].iloc[si_local], y=seg["low"].iloc[si_local],
+        text="A", showarrow=True, arrowhead=2, arrowcolor="#FF9800",
+        font=dict(color="#FF9800", size=14, family="Arial Black"),
+        ax=0, ay=30, row=1, col=1)
+
+    # B leg sweep
+    fig.add_annotation(
+        x=seg["timestamp"].iloc[swi_local], y=seg["low"].iloc[swi_local],
+        text="B (SWEEP)", showarrow=True, arrowhead=2, arrowcolor="#F44336",
+        font=dict(color="#F44336", size=12, family="Arial Black"),
+        ax=0, ay=35, row=1, col=1)
+
+    # Sweep zone highlight
+    fig.add_shape(type="rect",
+        x0=seg["timestamp"].iloc[max(0, swi_local-1)],
+        x1=seg["timestamp"].iloc[min(len(seg)-1, swi_local+1)],
+        y0=sweep_wick, y1=swing_low,
+        fillcolor="rgba(244, 67, 54, 0.25)",
+        line=dict(color="rgba(244, 67, 54, 0.6)", width=2),
+        row=1, col=1)
+    fig.add_annotation(
+        x=seg["timestamp"].iloc[min(len(seg)-1, swi_local+1)],
+        y=(sweep_wick + swing_low) / 2,
+        text="SWEEP ZONE", showarrow=False,
+        font=dict(color="#F44336", size=9, family="Arial Black"),
+        xanchor="left", row=1, col=1)
+
+    # Rejection arrow
+    fig.add_annotation(
+        x=seg["timestamp"].iloc[swi_local],
+        y=seg["close"].iloc[swi_local],
+        text="REJECTION", showarrow=True, arrowhead=2, arrowcolor="#FFEB3B",
+        font=dict(color="#FFEB3B", size=10, family="Arial Black"),
+        ax=-50, ay=-25, row=1, col=1)
+
+    # --- Entry / SL / TP ---
+    entry_time = seg["timestamp"].iloc[min(len(seg)-1, swi_local + 2)]
+    end_time = seg["timestamp"].iloc[-1]
+
+    fig.add_shape(type="line", x0=entry_time, x1=end_time, y0=entry, y1=entry,
+        line=dict(color="#00E676", width=2), row=1, col=1)
+    fig.add_annotation(x=end_time, y=entry,
+        text=f"ENTRY @ {entry:.0f}", showarrow=False,
+        font=dict(color="#00E676", size=10, family="Arial Black"),
+        xanchor="left", row=1, col=1)
+
+    fig.add_shape(type="line", x0=entry_time, x1=end_time, y0=sl, y1=sl,
+        line=dict(color="#FF1744", width=2, dash="dash"), row=1, col=1)
+    fig.add_annotation(x=end_time, y=sl,
+        text=f"SL @ {sl:.0f}", showarrow=False,
+        font=dict(color="#FF1744", size=10, family="Arial Black"),
+        xanchor="left", row=1, col=1)
+
+    fig.add_shape(type="line", x0=entry_time, x1=end_time, y0=tp1, y1=tp1,
+        line=dict(color="#00BFA5", width=1.5, dash="dot"), row=1, col=1)
+    fig.add_annotation(x=end_time, y=tp1,
+        text=f"TP1 (2R) @ {tp1:.0f}", showarrow=False,
+        font=dict(color="#00BFA5", size=9, family="Arial Black"),
+        xanchor="left", row=1, col=1)
+
+    fig.add_shape(type="line", x0=entry_time, x1=end_time, y0=tp2, y1=tp2,
+        line=dict(color="#00BFA5", width=1.5, dash="dot"), row=1, col=1)
+    fig.add_annotation(x=end_time, y=tp2,
+        text=f"TP2 (3.5R) @ {tp2:.0f}", showarrow=False,
+        font=dict(color="#00BFA5", size=9, family="Arial Black"),
+        xanchor="left", row=1, col=1)
+
+    # --- Info box ---
+    fig.add_annotation(
+        x=0.01, y=0.98, xref="paper", yref="paper",
+        text=(
+            "<b>LIQ SWEEP REVERSAL (SFP)</b><br>"
+            "<span style='color:#FF9800'>--</span> Liquidity Level (A leg - swing low)<br>"
+            "<span style='color:#F44336'>||</span> Sweep Zone (B leg wick below A)<br>"
+            "<span style='color:#FFEB3B'>*</span> Rejection (mum govdesi A ustunde kapanir)<br>"
+            "<br>"
+            "<b>Kurallar:</b><br>"
+            "1. A leg: Swing low = likidite havuzu<br>"
+            "2. B leg: Fiyat A'nin altina wick atar (sweep)<br>"
+            "3. B mumu A seviyesi ustunde KAPANIR (SFP)<br>"
+            "4. Sweep sonrasi ters yone reaksiyon (min 0.3 ATR)<br>"
+            "5. LTF onay: rejection/engulfing/pinbar/ltf_bos<br>"
+            "6. SL: B leg wick ucu | TP: 2R ve 3.5R"
+        ),
+        showarrow=False, font=dict(size=10, family="Arial"),
+        align="left", bgcolor="rgba(0,0,0,0.75)",
+        bordercolor="rgba(255,255,255,0.2)", borderwidth=1,
+        xanchor="left", yanchor="top")
+
+    fig.update_layout(
+        template="plotly_dark",
+        title=dict(text="Liq Sweep Reversal (SFP): Swing Failure Pattern",
+                   font=dict(size=18, color="#E0E0E0")),
+        xaxis_rangeslider_visible=False, xaxis2_rangeslider_visible=False,
+        height=700, width=1400, showlegend=False,
+        paper_bgcolor="#121212", plot_bgcolor="#1a1a2e",
+        font=dict(color="#E0E0E0"),
+    )
+    fig.update_xaxes(gridcolor="rgba(255,255,255,0.05)")
+    fig.update_yaxes(gridcolor="rgba(255,255,255,0.05)")
+
+    fig.write_html(f"{output_path}.html")
+    try:
+        fig.write_image(f"{output_path}.png", width=1400, height=700, scale=2)
+        print(f"PNG saved: {output_path}.png")
+    except Exception as e:
+        print(f"PNG failed: {e}")
+    print(f"HTML saved: {output_path}.html")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Liq Sweep Reversal konsept gorsellestime")
-    parser.add_argument("--pair", default="BTC/USDT", help="Trading pair")
-    parser.add_argument("--htf", default="4h")
-    parser.add_argument("--mtf", default="1h")
-    parser.add_argument("--ltf", default="15m")
-    args = parser.parse_args()
-    main(args.pair, args.htf, args.mtf, args.ltf)
+    csv = sys.argv[1] if len(sys.argv) > 1 else "data/BTC_USDT_15m_90d.csv"
+    create_liq_sweep_visual(csv)

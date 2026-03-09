@@ -56,9 +56,15 @@ class Signal:
 
 
 def run_core_analysis(
-    df: pd.DataFrame, swing_length: int = 5
+    df: pd.DataFrame, swing_length: int = 5, timeframe: str | None = None
 ) -> pd.DataFrame:
-    """Run all core analysis modules on a single DataFrame."""
+    """Run all core analysis modules on a single DataFrame.
+
+    Args:
+        timeframe: optional TF label (e.g. "15m", "4h"). When set,
+                   session_tracker is skipped for 4h+ TFs where intraday
+                   session data is meaningless.
+    """
     import logging as _logging
     _log = _logging.getLogger(__name__)
 
@@ -85,11 +91,14 @@ def run_core_analysis(
         except Exception as _e:
             _log.warning("SMC detector '%s' failed: %s", name, _e)
 
-    session_tracker.detect_kill_zones(df)
-    session_tracker.get_session_levels(df)
-    session_tracker.get_daily_bias(df)
-    session_tracker.get_opening_prices(df, interval="1d")
-    session_tracker.get_opening_prices(df, interval="1w")
+    # Session tracker is only meaningful for intraday TFs (< 4h).
+    _htf_set = {"4h", "6h", "12h", "1d", "1w"}
+    if timeframe not in _htf_set:
+        session_tracker.detect_kill_zones(df)
+        session_tracker.get_session_levels(df)
+        session_tracker.get_daily_bias(df)
+        session_tracker.get_opening_prices(df, interval="1d")
+        session_tracker.get_opening_prices(df, interval="1w")
 
     # RSI 14 (Wilder's smoothing)
     delta = df["close"].diff()

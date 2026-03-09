@@ -5,6 +5,7 @@ Shared utility functions for all core modules.
 import json
 import logging
 import os
+import platform
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -88,21 +89,35 @@ def get_logger(name: str) -> logging.Logger:
     logger.addHandler(console)
 
     # File handler — rotating: 10 MB max, keep 5 backups
+    # On Windows use TimedRotatingFileHandler-safe approach to avoid
+    # PermissionError when another process holds the log file open.
     try:
         log_file = os.environ.get("LOG_FILE", "tradeai.log")
         LOG_DIR.mkdir(parents=True, exist_ok=True)
-        file_handler = RotatingFileHandler(
-            LOG_DIR / log_file,
-            maxBytes=10 * 1024 * 1024,  # 10 MB
-            backupCount=5,
-            encoding="utf-8",
-        )
-        file_handler.setLevel(logging.INFO)  # INFO only to file
+        log_path = LOG_DIR / log_file
+
+        if platform.system() == "Windows":
+            # Windows can't rename open files. Use a non-rotating FileHandler
+            # and let the file grow. Truncate manually if >50 MB on startup.
+            if log_path.exists() and log_path.stat().st_size > 50 * 1024 * 1024:
+                try:
+                    log_path.write_text("", encoding="utf-8")
+                except Exception:
+                    pass
+            file_handler = logging.FileHandler(
+                log_path, mode="a", encoding="utf-8"
+            )
+        else:
+            file_handler = RotatingFileHandler(
+                log_path,
+                maxBytes=10 * 1024 * 1024,  # 10 MB
+                backupCount=5,
+                encoding="utf-8",
+            )
+        file_handler.setLevel(logging.INFO)
         file_handler.setFormatter(logging.Formatter(LOG_FORMAT))
         logger.addHandler(file_handler)
     except Exception as e:
-        # If file logging fails (e.g. locked), just log a warning to console and continue
-        # This is critical for local dev on Windows where file locks are common
         console.setFormatter(logging.Formatter(LOG_FORMAT))
         logger.warning(f"Could not initialize file logging: {e}")
 

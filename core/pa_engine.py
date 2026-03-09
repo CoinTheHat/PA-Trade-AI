@@ -125,16 +125,16 @@ class PAEngineResult:
 
 CONCEPT_SCORES = {
     "dragon_fruit":       82,   # T1: OB+FVG overlap = ICT "Unicorn", gold standard
-    "liq_sweep_reversal": 79,   # T1: Sweep + MSB + reversal
+    "liq_sweep_reversal": 78,   # T1: Sweep + MSB + reversal
     "ob_retest":          75,   # T2: Institutional footprint, core ICT
-    "qml_pattern":        74,   # T2: Strong reversal pattern
-    "ote_retest":         73,   # T2: Fibo zone + S&D confluence
-    "breaker_retest":     72,   # T3: Failed OB flip, reversal = riskier
-    "tt3":                71,   # T3: Alfa Crypto specific
-    "ftr_retest":         71,   # T3: Depends on QML quality
-    "failure_swing":      68,   # T4: Conditional HL/LH failure
-    "range_bounce":       67,   # T4: Range-only
-    "po3_amd":            66,   # T4: Timing-dependent
+    "qml_pattern":        74,   # T2: Strong reversal pattern (inactive)
+    "ote_retest":         73,   # T2: Fibo zone + S&D confluence (inactive)
+    "ftr_retest":         73,   # T3: FTR zone retest — needs margin above min_score
+    "breaker_retest":     72,   # T3: Failed OB flip, reversal = riskier (inactive)
+    "range_bounce":       72,   # T3: Range boundary bounce — recalibrated for 5-concept set
+    "tt3":                71,   # T3: Alfa Crypto specific (inactive)
+    "po3_amd":            71,   # T3: AMD timing — recalibrated for 5-concept set
+    "failure_swing":      68,   # T4: Conditional HL/LH failure (inactive)
 }
 
 # Concepts that already include certain features — skip double-counting bonuses
@@ -231,6 +231,10 @@ class PAEngine:
         for m in matches:
             self._score_match(m, context, zones, current_price, atr, market_type, df_dict)
 
+        # DEBUG: show raw matches before filtering
+        if matches:
+            print(f"PA_DBG: raw={len(matches)} | {[(m.concept_name, m.total_score, m.risk_reward) for m in matches]}")
+
         # Filter (relaxed in force mode for /analyze)
         if force:
             valid = [m for m in matches if m.risk_reward >= 1.0 and m.total_score > 0]
@@ -239,6 +243,13 @@ class PAEngine:
                 m for m in matches
                 if m.risk_reward >= self.min_rr and m.total_score >= self.min_score
             ]
+
+        # DEBUG: show what passed
+        if matches and not valid:
+            print(f"PA_DBG: ALL FILTERED — min_rr={self.min_rr}, min_score={self.min_score}")
+        elif valid:
+            print(f"PA_DBG: valid={len(valid)} → {valid[0].concept_name} score={valid[0].total_score} rr={valid[0].risk_reward}")
+
         valid.sort(key=lambda m: -m.total_score)
 
         # ── TP Cap: clamp take-profits to realistic R multiples ──
@@ -264,9 +275,12 @@ class PAEngine:
 
     @staticmethod
     def _cap_take_profits(m: ConceptMatch) -> None:
-        """Clamp TP levels to realistic R multiples.
+        """Cap TP1 at max 1.5R, TP2 = first DOL/S/R beyond TP1.
 
-        TP1 max 1.5R, TP2 max 3.0R.  Recalculates risk_reward after capping.
+        TP1: nearest DOL target, capped at max 1.5R.
+              If DOL < 1.5R → keep DOL. If DOL > 1.5R → cap to 1.5R.
+        TP2: first DOL/S/R beyond TP1, capped at 4.0R max.
+        Recalculates risk_reward after adjustment.
         """
         if not m.take_profit or m.stop_loss == 0 or m.entry_price == 0:
             return
@@ -275,25 +289,51 @@ class PAEngine:
             return
 
         is_long = m.direction == "long"
-        capped = []
-        for i, tp in enumerate(m.take_profit[:2]):
-            if i == 0:
-                # TP1: cap at 1.5R
-                if is_long:
-                    max_tp = m.entry_price + risk * 1.5
-                    capped.append(round(min(tp, max_tp), 8))
-                else:
-                    min_tp = m.entry_price - risk * 1.5
-                    capped.append(round(max(tp, min_tp), 8))
+
+        # TP1: nearest DOL, capped at MAX 1.5R
+        if m.take_profit:
+            raw_tp1 = m.take_profit[0]
+        else:
+            raw_tp1 = m.entry_price + (risk * 1.5 if is_long else -risk * 1.5)
+
+        if is_long:
+            max_tp1 = m.entry_price + risk * 1.5
+            tp1 = round(min(raw_tp1, max_tp1), 8)
+        else:
+            min_tp1 = m.entry_price - risk * 1.5
+            tp1 = round(max(raw_tp1, min_tp1), 8)
+
+        # TP2: first DOL target beyond TP1, capped at 4.0R
+        tp2 = None
+        for tp in m.take_profit:
+            if is_long and tp > tp1 + risk * 0.1:
+                tp2 = tp
+                break
+            elif not is_long and tp < tp1 - risk * 0.1:
+                tp2 = tp
+                break
+
+        if tp2 is None:
+            # No DOL beyond TP1 → next S/R at 2.5R
+            if is_long:
+                tp2 = round(m.entry_price + risk * 2.5, 8)
             else:
-                # TP2: no cap, let DOL target stand (can reach 5R+)
-                capped.append(tp)
-        m.take_profit = capped
+                tp2 = round(m.entry_price - risk * 2.5, 8)
+
+        # Cap TP2 at 4.0R
+        tp2_rr = abs(tp2 - m.entry_price) / risk
+        if tp2_rr > 4.0:
+            if is_long:
+                tp2 = round(m.entry_price + risk * 4.0, 8)
+            else:
+                tp2 = round(m.entry_price - risk * 4.0, 8)
+
+        m.take_profit = [tp1, tp2]
 
         # Recalculate weighted R:R: 50% TP1 + 50% TP2
-        tp1_rr = abs(capped[0] - m.entry_price) / risk
-        tp2_rr = abs(capped[min(1, len(capped) - 1)] - m.entry_price) / risk
-        m.risk_reward = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+        tp1_rr_val = abs(tp1 - m.entry_price) / risk
+        tp2_rr_val = abs(tp2 - m.entry_price) / risk
+        m.risk_reward = round(0.5 * tp1_rr_val + 0.5 * tp2_rr_val, 2)
 
     # ── Limit Zone Collection (for /analyze) ─────────────────────────
 
@@ -324,6 +364,7 @@ class PAEngine:
         _ZONE_QUALITY = {
             "ob": 8, "fvg": 6, "ftr": 7, "breaker": 7,
             "qml": 8, "ote": 7, "sr": 5, "range": 4, "tt3": 6,
+            "po3_box": 6, "sweep": 5, "failure_swing": 6,
         }
 
         ltf_key = context.get("ltf", "15m")
@@ -498,8 +539,11 @@ class PAEngine:
         elif zone.zone_type == "fvg":
             gap_pct = zone.source_data.get("gap_pct", 0.5)
             score += min(gap_pct * 3.0, 3.0)  # bigger gap = stronger
+        elif zone.zone_type == "breaker":
+            br_strength = zone.source_data.get("strength", 0.5)
+            score += min(br_strength * 3.0, 3.0)  # displacement-based 0-3 pts
         else:
-            score += 1.5  # default mid-range for breaker/ftr/qml/sr
+            score += 1.5  # default mid-range for ftr/qml/sr
 
         # 2. HTF weight — higher TF zones are more significant
         score += self._TF_WEIGHT.get(zone.timeframe, 1)  # 0-3 pts
@@ -550,9 +594,14 @@ class PAEngine:
             # Use all available candles for each TF
             n = len(df)
 
-            # Order Blocks
+            # Order Blocks — filter out zones wider than 2x ATR (unusable)
             try:
+                tf_atr = calc_atr(df, 14) if len(df) >= 14 else 0
+                max_ob_width = tf_atr * 2.0 if tf_atr > 0 else float("inf")
                 for ob in get_active_obs(df, lookback=n)[:8]:
+                    ob_width = ob["top"] - ob["bottom"]
+                    if ob_width > max_ob_width:
+                        continue  # OB too wide — skip
                     zones.append(Zone(
                         zone_type="ob",
                         direction=ob["direction"],
@@ -574,7 +623,7 @@ class PAEngine:
                         direction=bb["direction"],
                         top=bb["top"],
                         bottom=bb["bottom"],
-                        strength=1.0,
+                        strength=bb.get("strength", 0.5),
                         age=bb.get("age", 0),
                         timeframe=tf_key,
                         source_data=bb,
@@ -795,6 +844,8 @@ class PAEngine:
                 atr=atr,
                 min_rr=1.0,
             )
+            if not targets:
+                return None  # no real DOL targets
             tp1 = targets[0]
             tp2 = targets[1] if len(targets) > 1 else (
                 entry + risk * 3.0 if direction == "long" else entry - risk * 3.0
@@ -840,6 +891,16 @@ class PAEngine:
         buf = atr * buffer_mult
         return (zone.bottom - buf) <= price <= (zone.top + buf)
 
+    @staticmethod
+    def _bar_touches_zone(
+        bar_high: float, bar_low: float, zone: Zone, atr: float, buffer_mult: float = 0.3,
+    ) -> bool:
+        """Check if a bar's range overlaps with a zone (more accurate than close-only)."""
+        buf = atr * buffer_mult
+        zone_top = zone.top + buf
+        zone_bot = zone.bottom - buf
+        return bar_low <= zone_top and bar_high >= zone_bot
+
     # ── Helper: impulse-away-and-return validation ──────────────────
 
     @staticmethod
@@ -848,27 +909,33 @@ class PAEngine:
     ) -> bool:
         """Verify price moved away from the zone then returned (true retest).
 
-        Looks back over the DataFrame for evidence that:
-        1. Price was inside or beyond the zone at some point (creation)
-        2. Price moved at least `min_away_mult * ATR` away from the zone edge
-        3. Price has now returned to the zone (current candle)
+        Only checks bars AFTER zone formation (uses zone.age) to avoid
+        false positives from all-time highs/lows in the full dataset.
 
         This prevents matching freshly-formed zones that price never left.
         """
         if df is None or len(df) < 5:
             return False
 
+        n = len(df)
         highs = df["high"].values
         lows = df["low"].values
         min_away = atr * min_away_mult
-        zone_mid = (zone.top + zone.bottom) / 2
 
-        if zone.direction == 1:  # bullish zone — price should have moved UP then pulled back
-            # Find max high after zone was formed (skip last 2 candles = current retest)
-            max_high = highs[:-2].max() if len(highs) > 2 else highs.max()
+        # Find zone formation bar from age
+        ob_idx = max(0, n - 1 - zone.age) if zone.age > 0 else 0
+
+        check_start = ob_idx + 1
+        check_end = n - 2  # skip last 2 candles (current retest)
+
+        if check_end <= check_start:
+            return False
+
+        if zone.direction == 1:  # bullish — price should have moved UP then pulled back
+            max_high = highs[check_start:check_end].max()
             away_dist = max_high - zone.top
-        else:  # bearish zone — price should have moved DOWN then pulled back
-            min_low = lows[:-2].min() if len(lows) > 2 else lows.min()
+        else:  # bearish — price should have moved DOWN then pulled back
+            min_low = lows[check_start:check_end].min()
             away_dist = zone.bottom - min_low
 
         return away_dist >= min_away
@@ -883,12 +950,16 @@ class PAEngine:
 
     @staticmethod
     def _get_ltf_confirmation(ltf_df: pd.DataFrame, direction: int) -> str | None:
-        """Check LTF for reversal candle or structure break."""
+        """Check LTF for reversal candle or structure break.
+
+        Only high-quality confirmations: engulfing, pinbar, or LTF BOS/CHoCH.
+        Rejection and inside_bar removed — too noisy for OB retest entries.
+        """
         from core.candle_patterns import get_reversal_confirmation
 
-        # 1) Reversal candle
+        # 1) Reversal candle — only engulfing and pinbar (skip inside_bar)
         conf = get_reversal_confirmation(ltf_df, direction, lookback=3)
-        if conf:
+        if conf and conf != "inside_bar":
             return conf
 
         # 2) Recent BOS/CHoCH in the right direction
@@ -932,14 +1003,12 @@ class PAEngine:
                 level = float(recent["sweep_price"].iloc[i]) if "sweep_price" in recent.columns else 0
                 candle_range = h - l if h > l else 1e-10
 
-                if s == 1:  # buyside sweep — wick went above level
+                if s == 1:  # buyside sweep — upper wick is the rejection
                     wick_extreme = h
-                    wick_beyond = h - level if level > 0 else 0
-                else:  # sellside sweep — wick went below level
+                    rejection_ratio = (h - max(o, c)) / candle_range
+                else:  # sellside sweep — lower wick is the rejection
                     wick_extreme = l
-                    wick_beyond = level - l if level > 0 else 0
-
-                rejection_ratio = wick_beyond / candle_range if candle_range > 0 else 0
+                    rejection_ratio = (min(o, c) - l) / candle_range
                 swp = float(recent["sweep_wick_pct"].iloc[i]) if "sweep_wick_pct" in recent.columns else 0
 
                 return {
@@ -964,7 +1033,15 @@ class PAEngine:
         self, zones: list[Zone], df_dict: dict, ctx: dict,
         price: float, atr: float,
     ) -> list[ConceptMatch]:
-        """Dragon Fruit: OB + FVG overlap — highest reliability."""
+        """Dragon Fruit: OB + FVG overlap — highest reliability.
+
+        Alfa Crypto rules:
+        1. OB and FVG must overlap in price AND be from the same timeframe
+           (same impulsive move creates both)
+        2. A BOS/CHoCH must have occurred in that direction (MSB confirmation)
+        3. Price must have left the zone and returned (impulse-and-retest)
+        4. LTF confirmation (reversal candle or LTF BOS) strengthens the signal
+        """
         matches = []
         obs = [z for z in zones if z.zone_type == "ob"]
         fvgs = [z for z in zones if z.zone_type == "fvg"]
@@ -974,20 +1051,55 @@ class PAEngine:
             for fvg in fvgs:
                 if ob.direction != fvg.direction:
                     continue
-                if not self._zones_overlap(ob, fvg):
+                # Same timeframe only
+                if ob.timeframe != fvg.timeframe:
                     continue
-
-                # Overlap zone
-                overlap_top = min(ob.top, fvg.top)
-                overlap_bot = max(ob.bottom, fvg.bottom)
-                if overlap_top <= overlap_bot:
+                # Temporal proximity (same impulse move)
+                if abs(ob.age - fvg.age) > 5:
+                    continue
+                # Proximity: OB and FVG must overlap or be within 2 ATR
+                gap = 0.0
+                if ob.bottom > fvg.top:
+                    gap = ob.bottom - fvg.top
+                elif fvg.bottom > ob.top:
+                    gap = fvg.bottom - ob.top
+                if gap > atr * 2.0:
                     continue
 
                 direction = "long" if ob.direction == 1 else "short"
-                entry = (overlap_top + overlap_bot) / 2
 
-                if not self._price_in_zone(price, Zone("", ob.direction, overlap_top, overlap_bot, 0, 0, ""), atr, 0.5):
+                # Require BOS/CHoCH (Market Structure Break)
+                tf_df = df_dict.get(ob.timeframe)
+                if tf_df is not None and "bos" in tf_df.columns:
+                    recent = tf_df.iloc[-20:]
+                    has_msb = False
+                    for i in range(len(recent)):
+                        bos_val = int(recent["bos"].values[i]) if "bos" in recent.columns else 0
+                        choch_val = int(recent["choch"].values[i]) if "choch" in recent.columns else 0
+                        if ob.direction == 1 and (bos_val == 1 or choch_val == 1):
+                            has_msb = True
+                            break
+                        if ob.direction == -1 and (bos_val == -1 or choch_val == -1):
+                            has_msb = True
+                            break
+                    if not has_msb:
+                        continue
+
+                # Impulse-and-retest — price must have left zone then returned
+                retest_df = df_dict.get(ob.timeframe, ltf_df)
+                if retest_df is not None:
+                    if not self._has_impulse_and_retest(retest_df, ob, atr, min_away_mult=1.0):
+                        continue
+
+                # Price must be approaching the OB zone (within 2 ATR)
+                if not self._price_in_zone(price, ob, atr, 2.0):
                     continue
+
+                # Entry at the nearest zone edge (limit order logic)
+                if ob.direction == 1:  # bullish — entry at zone top
+                    entry = ob.top
+                else:  # bearish — entry at zone bottom
+                    entry = ob.bottom
 
                 confirm = self._get_ltf_confirmation(ltf_df, ob.direction) if ltf_df is not None else None
 
@@ -1007,21 +1119,63 @@ class PAEngine:
                     take_profit=tps,
                     risk_reward=rr,
                     base_score=CONCEPT_SCORES["dragon_fruit"],
-                    trigger_reason=f"Dragon Fruit: OB+FVG overlap @ {entry:.2f} ({ob.timeframe})",
+                    trigger_reason=f"Dragon Fruit: OB+FVG proximity @ {entry:.2f} ({ob.timeframe})",
                 ))
+
         return matches
 
     def _match_ob_retest(
         self, zones: list[Zone], df_dict: dict, ctx: dict,
         price: float, atr: float,
     ) -> list[ConceptMatch]:
-        """OB Retest: price pulled back to active OB zone after impulse away."""
-        matches = []
-        obs = [z for z in zones if z.zone_type == "ob"]
-        ltf_df = df_dict.get(ctx["ltf"])
+        """OB Retest: price pulled back to active LTF/MTF OB zone.
 
-        for ob in obs:
-            if not self._price_in_zone(price, ob, atr, 0.3):
+        Rules (ICT-aligned):
+        - Only 15m/1h OBs used for entry (HTF OBs = bias/confluence only)
+        - Entry at zone midpoint (OTE-style)
+        - SL just beyond zone outer edge + 0.3 ATR buffer
+        - OB must have quality score >= 0.25 (displacement + body ratio)
+        - Must be a true retest (price moved away then returned)
+        - LTF confirmation required (engulfing, pinbar, or BOS)
+        - Real DOL targets required (min 2), no fallback TPs
+        """
+        matches = []
+        htf = ctx.get("htf", "4h")
+        ltf_df = df_dict.get(ctx["ltf"])
+        if ltf_df is None or len(ltf_df) < 5:
+            return matches
+
+        # Only use LTF/MTF OBs for entry — HTF OBs are bias only
+        entry_obs = [z for z in zones
+                     if z.zone_type == "ob" and z.timeframe != htf]
+
+        # HTF OBs for confluence bonus (tracked separately)
+        htf_obs = [z for z in zones
+                   if z.zone_type == "ob" and z.timeframe == htf]
+
+        bar_high = float(ltf_df["high"].iloc[-1])
+        bar_low = float(ltf_df["low"].iloc[-1])
+
+        # DEBUG: filter breakdown counters (temporary)
+        if not hasattr(self, '_ob_dbg'):
+            self._ob_dbg = {"total": 0, "quality": 0, "width": 0, "touch": 0,
+                            "retest": 0, "confirm": 0, "risk": 0, "dol": 0, "rr": 0, "pass": 0}
+
+        for ob in entry_obs:
+            self._ob_dbg["total"] += 1
+
+            # Quality gate: skip weak OBs
+            if ob.strength < 0.25:
+                self._ob_dbg["quality"] += 1
+                continue
+
+            # Zone width filter: skip OBs wider than 2 ATR
+            if (ob.top - ob.bottom) > atr * 2.0:
+                self._ob_dbg["width"] += 1
+                continue
+
+            if not self._bar_touches_zone(bar_high, bar_low, ob, atr, 0.3):
+                self._ob_dbg["touch"] += 1
                 continue
 
             # Must be a true retest: price moved away then returned
@@ -1029,30 +1183,92 @@ class PAEngine:
             if retest_df is None:
                 retest_df = ltf_df
             if not self._has_impulse_and_retest(retest_df, ob, atr, min_away_mult=1.0):
+                self._ob_dbg["retest"] += 1
                 continue
 
             direction = "long" if ob.direction == 1 else "short"
-            entry = ob.midpoint
 
-            confirm = self._get_ltf_confirmation(ltf_df, ob.direction) if ltf_df is not None else None
+            # Entry at zone MIDPOINT (OTE-style, better average fill)
+            entry = (ob.top + ob.bottom) / 2
 
-            result = self._calc_sl_tp(direction, entry, ob, df_dict, ctx["ltf"], ctx["mtf"], atr, tight_sl=True)
-            if result is None:
+            # LTF confirmation required
+            confirm = self._get_ltf_confirmation(ltf_df, ob.direction)
+            if confirm is None:
+                self._ob_dbg["confirm"] += 1
                 continue
-            sl, tps, rr = result
+
+            # SL: zone outer edge + 0.3 ATR buffer (no cap)
+            if direction == "long":
+                sl = ob.bottom - atr * 0.3
+                risk = entry - sl
+            else:
+                sl = ob.top + atr * 0.3
+                risk = sl - entry
+
+            if risk <= 0 or risk < atr * 0.3:
+                self._ob_dbg["risk"] += 1
+                continue
+            if risk / entry > 0.03:
+                self._ob_dbg["risk"] += 1
+                continue
+
+            # TP from DOL targets — use one-step-down TF for finer S/R
+            # OB 1h'da ise TP'ler 15m'den, OB 15m'de ise TP'ler 5m'den
+            from strategies.base_strategy import BaseStrategy
+            dir_int = 1 if direction == "long" else -1
+            mtf_df = df_dict.get(ctx["mtf"])
+            if mtf_df is None:
+                mtf_df = ltf_df
+            _tp_tf_step = {"4h": "1h", "1h": "15m", "15m": "5m", "30m": "15m"}
+            tp_sub_tf = _tp_tf_step.get(ob.timeframe, "5m")
+            sub_ltf_df = df_dict.get(tp_sub_tf)
+            targets = BaseStrategy.find_dol_targets(
+                direction=dir_int, entry_price=entry, risk=risk,
+                ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
+                sub_ltf_df=sub_ltf_df,
+            )
+            if len(targets) < 2:
+                self._ob_dbg["dol"] += 1
+                continue  # no real DOL targets — skip this OB
+            tp1, tp2 = targets[0], targets[1]
+
+            # No TP cap — DOL targets stay wherever they are
+            tp1_rr = abs(tp1 - entry) / risk
+            tp2_rr = abs(tp2 - entry) / risk
+            rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+            if rr < 2.0:
+                self._ob_dbg["rr"] += 1
+                continue
+
+            self._ob_dbg["pass"] += 1
+
+            # HTF confluence bonus: is this OB inside a HTF OB zone?
+            htf_aligned = any(
+                self._zones_overlap(ob, h) and h.direction == ob.direction
+                for h in htf_obs
+            )
+            trigger = f"OB Retest @ {entry:.2f} ({ob.timeframe})"
+            if htf_aligned:
+                trigger += " [HTF aligned]"
 
             matches.append(ConceptMatch(
                 concept_name="ob_retest",
                 direction=direction,
                 primary_zone=ob,
-                confirmation_type=confirm or "zone_touch",
+                confirmation_type=confirm,
                 entry_price=entry,
                 stop_loss=sl,
-                take_profit=tps,
+                take_profit=[tp1, tp2],
                 risk_reward=rr,
                 base_score=CONCEPT_SCORES["ob_retest"],
-                trigger_reason=f"OB Retest @ {entry:.2f} ({ob.timeframe})",
+                trigger_reason=trigger,
             ))
+
+        # DEBUG: print filter breakdown every 500 calls
+        _total = sum(self._ob_dbg.values()) - self._ob_dbg["pass"]
+        if self._ob_dbg["total"] % 500 < len(entry_obs) + 1:
+            print(f"OB_DBG: {self._ob_dbg}")
+
         return matches
 
     def _match_liq_sweep_reversal(
@@ -1074,14 +1290,14 @@ class PAEngine:
         if ltf_df is None:
             return matches
 
-        sweep = self._recent_sweep(ltf_df, lookback=10)
+        sweep = self._recent_sweep(ltf_df, lookback=20)
         if sweep is None:
             return matches
 
         # ── SFP Quality Filters ──────────────────────────────────────
-        # 1) Rejection ratio: sweep candle wick beyond level must be
-        #    meaningful portion of candle range (min 15%)
-        if sweep["rejection_ratio"] < 0.15:
+        # 1) Rejection ratio: sweep candle wick must be dominant (min 40%)
+        #    Real SFP has strong rejection — not just any long-wick candle
+        if sweep["rejection_ratio"] < 0.40:
             return matches
 
         # 2) Sweep must have minimum penetration beyond level (noise filter)
@@ -1091,8 +1307,8 @@ class PAEngine:
         # 3) Post-sweep reaction: after the sweep candle, price must have
         #    moved away from the sweep level (not lingering around it)
         bars_ago = sweep["bars_ago"]
-        if bars_ago < 1:
-            return matches  # need at least 1 bar after sweep for reaction
+        if bars_ago < 2:
+            return matches  # need at least 2 bars after sweep for reaction
 
         sweep_level = sweep["level"] if sweep["level"] > 0 else price
 
@@ -1102,14 +1318,14 @@ class PAEngine:
             dir_int = 1
             # Post-sweep: price should have moved UP from the sweep low
             post_move = price - sweep["wick_extreme"]
-            if post_move < atr * 0.3:
+            if post_move < atr * 0.5:
                 return matches  # no meaningful reaction away from sweep
         else:
             trade_dir = "short"
             dir_int = -1
             # Post-sweep: price should have moved DOWN from the sweep high
             post_move = sweep["wick_extreme"] - price
-            if post_move < atr * 0.3:
+            if post_move < atr * 0.5:
                 return matches  # no meaningful reaction away from sweep
 
         # ── LTF Confirmation ─────────────────────────────────────────
@@ -1118,35 +1334,46 @@ class PAEngine:
             return matches  # need confirmation after sweep
 
         # ── SL/TP Calculation ────────────────────────────────────────
-        entry = price  # enter at confirmation candle close
+        entry = price  # market order at confirmation candle close
 
-        # SL = B leg wick extreme + small buffer (the SFP wick tip)
+        # SL = B leg wick extreme + buffer (the SFP wick tip)
         sl_buffer = atr * 0.3
         if trade_dir == "long":
             sl = sweep["wick_extreme"] - sl_buffer  # below sweep low
         else:
             sl = sweep["wick_extreme"] + sl_buffer  # above sweep high
 
-        # Build pseudo-zone around sweep level for TP calculation
+        risk = abs(entry - sl)
+        if risk < atr * 0.1:
+            return matches  # SL too tight, skip
+
+        # TP from DOL targets — consistent SL used for RR calc
+        from strategies.base_strategy import BaseStrategy
+        _tp_tf_step = {"4h": "1h", "1h": "15m", "15m": "5m", "30m": "15m"}
+        tp_sub_tf = _tp_tf_step.get(ctx["ltf"], "5m")
+        sub_ltf_df = df_dict.get(tp_sub_tf)
+        targets = BaseStrategy.find_dol_targets(
+            direction=dir_int, entry_price=entry, risk=risk,
+            ltf_df=ltf_df, mtf_df=df_dict.get(ctx["mtf"]),
+            atr=atr, min_rr=2.0, sub_ltf_df=sub_ltf_df,
+        )
+        if len(targets) < 2:
+            return matches  # need real DOL targets
+
+        tps = targets[:2]
+        tp1_rr = abs(tps[0] - entry) / risk
+        tp2_rr = abs(tps[1] - entry) / risk
+        rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+        if rr < 2.0:
+            return matches
+
+        # Pseudo-zone for scoring/metadata
         zone_margin = atr * 0.3
         pseudo_zone = Zone(
             "sweep", dir_int,
             sweep_level + zone_margin, sweep_level - zone_margin,
             1.0, 0, ctx["ltf"],
         )
-
-        result = self._calc_sl_tp(trade_dir, entry, pseudo_zone, df_dict, ctx["ltf"], ctx["mtf"], atr)
-        if result is None:
-            return matches
-        _sl_unused, tps, _ = result
-
-        # Recalc RR with our SFP-based SL
-        risk = abs(entry - sl)
-        if risk < atr * 0.1:
-            return matches  # SL too tight, skip
-        best_rr = abs(tps[0] - entry) / risk if tps and risk > 0 else 0
-        if best_rr < 2.0:
-            return matches  # minimum RR requirement
 
         matches.append(ConceptMatch(
             concept_name="liq_sweep_reversal",
@@ -1156,7 +1383,7 @@ class PAEngine:
             entry_price=entry,
             stop_loss=sl,
             take_profit=tps,
-            risk_reward=best_rr,
+            risk_reward=rr,
             base_score=CONCEPT_SCORES["liq_sweep_reversal"],
             trigger_reason=f"SFP @ {sweep_level:.2f} (wick {sweep['sweep_wick_pct']:.3f}%) + {confirm}",
         ))
@@ -1197,8 +1424,11 @@ class PAEngine:
             msb = qml.source_data.get("msb", 0)
             tp1 = msb if msb > 0 else (entry + risk * 2 if direction == "long" else entry - risk * 2)
 
-            # TP2 = DOL hedefi (TP1 ötesindeki en güçlü likidite hedefi)
+            # TP2 = DOL hedefi — use one-step-down TF for finer S/R
             dir_int = 1 if direction == "long" else -1
+            _tp_tf_step = {"4h": "1h", "1h": "15m", "15m": "5m", "30m": "15m"}
+            tp_sub_tf = _tp_tf_step.get(qml.timeframe, "5m")
+            sub_ltf_df = df_dict.get(tp_sub_tf)
             all_targets = BaseStrategy.find_dol_targets(
                 direction=dir_int,
                 entry_price=entry,
@@ -1207,6 +1437,7 @@ class PAEngine:
                 mtf_df=df_dict.get(ctx["mtf"]),
                 atr=atr,
                 min_rr=1.5,
+                sub_ltf_df=sub_ltf_df,
             )
             if direction == "long":
                 beyond = [t for t in all_targets if t > tp1]
@@ -1238,13 +1469,26 @@ class PAEngine:
         self, zones: list[Zone], df_dict: dict, ctx: dict,
         price: float, atr: float,
     ) -> list[ConceptMatch]:
-        """Breaker Block Retest: price pulled back to breaker zone after impulse."""
+        """Breaker Block Retest: price pulled back to CHoCH-based breaker zone."""
         matches = []
         breakers = [z for z in zones if z.zone_type == "breaker"]
         ltf_df = df_dict.get(ctx["ltf"])
+        if ltf_df is None or len(ltf_df) < 5:
+            return matches
+
+        bar_high = float(ltf_df["high"].iloc[-1])
+        bar_low = float(ltf_df["low"].iloc[-1])
 
         for bb in breakers:
-            if not self._price_in_zone(price, bb, atr, 0.3):
+            # Quality gate: skip weak breakers
+            if bb.strength < 0.25:
+                continue
+
+            # Zone width filter: skip breakers wider than 2 ATR
+            if (bb.top - bb.bottom) > atr * 2.0:
+                continue
+
+            if not self._bar_touches_zone(bar_high, bar_low, bb, atr, 0.3):
                 continue
 
             # Must be a true retest: price moved away then returned
@@ -1255,17 +1499,59 @@ class PAEngine:
                 continue
 
             direction = "long" if bb.direction == 1 else "short"
-            entry = bb.midpoint
+
+            # Entry at zone EDGE (consistent with ob_retest)
+            if direction == "long":
+                entry = bb.top
+            else:
+                entry = bb.bottom
 
             # LTF confirmation REQUIRED (reversal candle or MSB)
-            confirm = self._get_ltf_confirmation(ltf_df, bb.direction) if ltf_df is not None else None
+            confirm = self._get_ltf_confirmation(ltf_df, bb.direction)
             if confirm is None:
-                continue  # need LTF reversal or market structure break
-
-            result = self._calc_sl_tp(direction, entry, bb, df_dict, ctx["ltf"], ctx["mtf"], atr, tight_sl=True)
-            if result is None:
                 continue
-            sl, tps, rr = result
+
+            # SL: zone edge + buffer, capped at 1.5 ATR max risk
+            if direction == "long":
+                zone_sl = bb.bottom - atr * 0.5
+                max_sl = entry - atr * 1.5
+                sl = max(zone_sl, max_sl)
+                risk = entry - sl
+            else:
+                zone_sl = bb.top + atr * 0.5
+                max_sl = entry + atr * 1.5
+                sl = min(zone_sl, max_sl)
+                risk = sl - entry
+
+            if risk <= 0 or risk < atr * 0.3:
+                continue
+            if risk / entry > 0.03:
+                continue
+
+            # TP from DOL targets — use one-step-down TF for finer S/R
+            from strategies.base_strategy import BaseStrategy
+            dir_int = 1 if direction == "long" else -1
+            mtf_df = df_dict.get(ctx["mtf"])
+            if mtf_df is None:
+                mtf_df = ltf_df
+            _tp_tf_step = {"4h": "1h", "1h": "15m", "15m": "5m", "30m": "15m"}
+            tp_sub_tf = _tp_tf_step.get(bb.timeframe, "5m")
+            sub_ltf_df = df_dict.get(tp_sub_tf)
+            targets = BaseStrategy.find_dol_targets(
+                direction=dir_int, entry_price=entry, risk=risk,
+                ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=0.8,
+                sub_ltf_df=sub_ltf_df,
+            )
+            tp1 = targets[0] if targets else (
+                entry + risk * 1.5 if direction == "long" else entry - risk * 1.5)
+            tp2 = targets[1] if len(targets) > 1 else (
+                entry + risk * 2.5 if direction == "long" else entry - risk * 2.5)
+
+            tp1_rr = abs(tp1 - entry) / risk
+            tp2_rr = abs(tp2 - entry) / risk
+            rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+            if rr < 1.5:
+                continue
 
             matches.append(ConceptMatch(
                 concept_name="breaker_retest",
@@ -1274,7 +1560,7 @@ class PAEngine:
                 confirmation_type=confirm,
                 entry_price=entry,
                 stop_loss=sl,
-                take_profit=tps,
+                take_profit=[tp1, tp2],
                 risk_reward=rr,
                 base_score=CONCEPT_SCORES["breaker_retest"],
                 trigger_reason=f"Breaker Retest @ {entry:.2f} ({bb.timeframe})",
@@ -1322,15 +1608,21 @@ class PAEngine:
             if risk <= 0 or risk / entry > 0.03:
                 continue
 
-            # TP from DOL targets
+            # TP from DOL targets — use one-step-down TF for finer S/R
             dir_int = 1 if direction == "long" else -1
             mtf_df = df_dict.get(ctx["mtf"])
             if ltf_df is None or mtf_df is None:
                 continue
+            _tp_tf_step = {"4h": "1h", "1h": "15m", "15m": "5m", "30m": "15m"}
+            tp_sub_tf = _tp_tf_step.get(ftr.timeframe, "5m")
+            sub_ltf_df = df_dict.get(tp_sub_tf)
             targets = BaseStrategy.find_dol_targets(
                 direction=dir_int, entry_price=entry, risk=risk,
                 ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
+                sub_ltf_df=sub_ltf_df,
             )
+            if not targets:
+                continue
             tp1 = targets[0]
             tp2 = targets[1] if len(targets) > 1 else (
                 entry + risk * 3.0 if direction == "long" else entry - risk * 3.0
@@ -1509,14 +1801,19 @@ class PAEngine:
                 sl = r_top + atr * 0.5
 
             risk = abs(entry - sl)
-            if risk <= 0 or risk / entry > 0.08:
+            if risk <= 0 or risk / entry > 0.03:
                 continue
 
             # TP from DOL targets (capped at range boundary as max)
+            # Use one-step-down TF for finer S/R
             ltf_df_rb = df_dict.get(ctx["ltf"])
             mtf_df_rb = df_dict.get(ctx["mtf"])
+            _tp_tf_step = {"4h": "1h", "1h": "15m", "15m": "5m", "30m": "15m"}
+            tp_sub_tf = _tp_tf_step.get(rz.timeframe, "5m")
+            sub_ltf_df_rb = df_dict.get(tp_sub_tf)
             tps_rb = BaseStrategy.find_dol_targets(
                 dir_int, entry, risk, ltf_df_rb, mtf_df_rb, atr,
+                sub_ltf_df=sub_ltf_df_rb,
             )
             tp1 = tps_rb[0] if tps_rb else midpoint
             tp2 = tps_rb[1] if len(tps_rb) > 1 else midpoint
@@ -1813,7 +2110,7 @@ class PAEngine:
         # İstisna: MTF aynı yönde VE LTF konfirmasyon varsa (counter-trend reversal)
         if htf_trend == -dir_int:
             mtf_aligned = (mtf_trend == dir_int)
-            ltf_confirmed = match.confirmation_type in ("engulfing", "pinbar", "ltf_bos")
+            ltf_confirmed = match.confirmation_type in ("engulfing", "pinbar", "ltf_bos", "rejection")
             if not (mtf_aligned and ltf_confirmed):
                 match.total_score = 0
                 match.metadata["score_breakdown"] = {"rejected": "htf_trend_conflict"}
@@ -1881,7 +2178,20 @@ class PAEngine:
                 breakdown["displacement"] = 3
 
         # ── Premium / Discount (swing range based, not RSI) ──
+        # Hard reject: longs in premium, shorts in discount for reversal concepts
         pd_val = ctx.get("premium_discount", 0)
+        _reversal_concepts = {"range_bounce", "po3_amd"}
+        if match.concept_name in _reversal_concepts:
+            if match.direction == "long" and pd_val == -1:
+                # Long in premium — penalty, not hard reject (range bounce at
+                # premium range low is valid)
+                score -= 5
+                breakdown["premium_discount_penalty"] = -5
+            elif match.direction == "short" and pd_val == 1:
+                # Short in discount — penalty, not hard reject
+                score -= 5
+                breakdown["premium_discount_penalty"] = -5
+
         if match.direction == "long" and pd_val == 1:
             score += 2
             breakdown["premium_discount"] = 2
@@ -1897,6 +2207,16 @@ class PAEngine:
         elif zs >= 5:
             score += 2
             breakdown["zone_quality"] = 2
+
+        # ── OB volume strength bonus/penalty ──
+        z = match.primary_zone
+        if z.zone_type == "ob" and hasattr(z, "strength") and z.strength is not None:
+            if z.strength >= 0.7:
+                score += 2
+                breakdown["ob_volume_strong"] = 2
+            elif z.strength < 0.3:
+                score -= 2
+                breakdown["ob_volume_weak"] = -2
 
         # ── HTF zone weight bonus ──
         tf_bonus = self._TF_WEIGHT.get(match.primary_zone.timeframe, 0)
@@ -1926,20 +2246,27 @@ class PAEngine:
             breakdown["bonus_capped"] = _MAX_BONUS
 
         # ── Confirmation type gating + bonus/penalty ──
-        if match.confirmation_type in ("engulfing", "pinbar", "ltf_bos"):
+        if match.confirmation_type in ("engulfing", "pinbar", "ltf_bos", "rejection"):
             pass  # no penalty, good confirmation
         elif match.confirmation_type == "inside_bar":
             score -= 2
             breakdown["weak_confirm"] = -2
         elif match.confirmation_type == "zone_touch":
-            # Dynamic threshold: base_score + 5 (not fixed 78)
-            zt_threshold = match.base_score + 5
+            # Concepts with built-in structural checks (MSB + impulse-retest)
+            # get a lower threshold since their matcher already validates structure
+            structural_concepts = {"dragon_fruit", "liq_sweep_reversal"}
+            if match.concept_name in structural_concepts:
+                zt_threshold = match.base_score + 2
+                zt_penalty = 3
+            else:
+                zt_threshold = match.base_score + 5
+                zt_penalty = 5
             if score < zt_threshold:
                 match.total_score = 0
                 match.metadata["score_breakdown"] = {"rejected": "zone_touch_weak"}
                 return
-            score -= 5
-            breakdown["no_confirm"] = -5
+            score -= zt_penalty
+            breakdown["no_confirm"] = -zt_penalty
 
         # ── Zone age penalty ──
         age = match.primary_zone.age
