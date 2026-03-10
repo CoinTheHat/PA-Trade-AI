@@ -146,6 +146,7 @@ def run_single_backtest(
         max_holding_candles=100,
         spread_bps=2.0,
         trail_only=trail_only,
+        signal_check_every_n=1,  # check every bar for immediate SFP entry
     )
     backtester = SystemBacktester(
         slippage_pct=0.05,
@@ -302,7 +303,7 @@ def main() -> None:
         trail_only = getattr(args, "trail_only", False)
         if trail_only:
             label += " [trail-only]"
-        replay_cfg = SystemBacktestConfig(window_size=220, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only)
+        replay_cfg = SystemBacktestConfig(window_size=220, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1)
         bt = SystemBacktester(slippage_pct=0.05, fee_pct=args.fee_pct, initial_balance=args.balance,
                               risk_per_trade_pct=args.risk_pct, replay_config=replay_cfg, signal_generator=sig_gen)
         df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf)
