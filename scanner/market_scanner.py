@@ -912,6 +912,9 @@ class MarketScanner:
                         "zone_bottom": match.primary_zone.bottom,
                         "bias_alignment": match.metadata.get("bias_alignment", 0),
                         "market_entry": match.metadata.get("market_entry", False),
+                        "scan_htf": htf,
+                        "scan_mtf": mtf,
+                        "scan_ltf": ltf,
                     },
                 )
 
@@ -1288,6 +1291,9 @@ class MarketScanner:
                             "setup_index": idx + 1,
                             "zone_top": match.primary_zone.top,
                             "zone_bottom": match.primary_zone.bottom,
+                            "scan_htf": htf,
+                            "scan_mtf": mtf,
+                            "scan_ltf": ltf,
                         },
                     )
 

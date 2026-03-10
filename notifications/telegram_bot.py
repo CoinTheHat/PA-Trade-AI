@@ -213,7 +213,7 @@ class TelegramBot:
                 chart_data["score"] = signal.confidence_score
                 chart_path = generate_chart(signal.pair, chart_df, chart_data, signal=signal)
         except Exception as e:
-            logger.debug("Signal chart generation failed: %s", e)
+            logger.warning("Signal chart generation failed: %s", e, exc_info=True)
 
         message_text, keyboard = format_signal(signal)
 

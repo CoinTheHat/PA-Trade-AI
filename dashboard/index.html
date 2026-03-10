@@ -409,7 +409,7 @@
                 // After TP1 hit, effective stop is breakeven (entry price) — show that in STOP column
                 const isAfterTp1 = s.status === 'breakeven' || (s.status || '').startsWith('tp');
                 html += `<tr>
-            <td>${idx + 1}</td>
+            <td>${signals.length - idx}</td>
             <td><strong>${(s.pair || '').replace('/USDT', '')}</strong></td>
             <td style="color:var(--text2);font-size:12px">${s.timeframe || '-'}</td>
             <td>${dirBadge(s.direction)}</td>
