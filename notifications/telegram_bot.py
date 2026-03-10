@@ -205,7 +205,11 @@ class TelegramBot:
                 swing_lengths = {"4h": 5, "1h": 3, "15m": 2, "1d": 7, "1w": 10}
                 for tf_name, df_tf in df_dict.items():
                     run_core_analysis(df_tf, swing_lengths.get(tf_name, 5), timeframe=tf_name)
-                chart_df = df_dict.get(chart_tf) or df_dict.get(mtf) or list(df_dict.values())[-1]
+                chart_df = df_dict.get(chart_tf)
+                if chart_df is None or (hasattr(chart_df, 'empty') and chart_df.empty):
+                    chart_df = df_dict.get(mtf)
+                if chart_df is None or (hasattr(chart_df, 'empty') and chart_df.empty):
+                    chart_df = list(df_dict.values())[-1]
                 sig_config = dict(self.config)
                 sig_config["timeframes"] = {"htf": htf, "mtf": mtf, "ltf": ltf}
                 chart_data = extract_analysis_data(signal.pair, df_dict, sig_config, signal)
