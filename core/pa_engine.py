@@ -248,13 +248,17 @@ class PAEngine:
         if matches:
             logger.debug("PA_DBG: raw=%d | %s", len(matches), [(m.concept_name, m.total_score, round(m.risk_reward, 2)) for m in matches])
 
+        # SFP uses its own min_rr (1.0) — opposite level is the natural target
+        _concept_min_rr = {"liq_sweep_reversal": 1.0}
+
         # Filter (relaxed in force mode for /analyze)
         if force:
             valid = [m for m in matches if m.risk_reward >= 1.0 and m.total_score > 0]
         else:
             valid = [
                 m for m in matches
-                if m.risk_reward >= self.min_rr and m.total_score >= self.min_score
+                if m.risk_reward >= _concept_min_rr.get(m.concept_name, self.min_rr)
+                and m.total_score >= self.min_score
             ]
 
         # DEBUG: show what passed/failed for SFP signals
@@ -274,11 +278,11 @@ class PAEngine:
         for m in valid:
             self._cap_take_profits(m)
         # Re-filter: cap may have reduced weighted RR below threshold
-        cap_filtered = [m for m in valid if m.risk_reward < self.min_rr]
+        cap_filtered = [m for m in valid if m.risk_reward < _concept_min_rr.get(m.concept_name, self.min_rr)]
         for m in cap_filtered:
             if m.concept_name == "liq_sweep_reversal":
-                print(f"LSR_CAP_KILL: rr {pre_cap_rrs[id(m)]:.2f} → {m.risk_reward:.2f} (< {self.min_rr})")
-        valid = [m for m in valid if m.risk_reward >= self.min_rr]
+                print(f"LSR_CAP_KILL: rr {pre_cap_rrs[id(m)]:.2f} → {m.risk_reward:.2f}")
+        valid = [m for m in valid if m.risk_reward >= _concept_min_rr.get(m.concept_name, self.min_rr)]
 
         if valid:
             logger.debug("PA_DBG: valid=%d → %s score=%d rr=%.2f", len(valid), valid[0].concept_name, valid[0].total_score, valid[0].risk_reward)
@@ -1344,7 +1348,7 @@ class PAEngine:
 
         SETUP-based entry (like LuxAlgo TradingView):
         1. SFP detected: wick exceeds pivot, body stays inside → ENTER
-        2. SL = SFP wick extreme + 0.15 ATR buffer (tight, near swing)
+        2. SL = SFP wick extreme + 0.2 ATR buffer
         3. TP1 = 1.5R fixed, TP2 = opposite level (neckline) or DOL
         4. Each SFP level traded only once (cooldown/dedup)
 
@@ -1410,12 +1414,12 @@ class PAEngine:
             trade_dir = "short"
             dir_int = -1
 
-        # ── Entry / SL ──
+        # ── Entry / SL / TP — simple like LuxAlgo ──
         entry = price
         if trade_dir == "long":
-            sl = recent.wick_low - atr * 0.15
+            sl = recent.wick_low - atr * 0.2
         else:
-            sl = recent.wick_high + atr * 0.15
+            sl = recent.wick_high + atr * 0.2
         risk = abs(entry - sl)
 
         # SL validation
@@ -1423,45 +1427,24 @@ class PAEngine:
             return matches
         if trade_dir == "short" and sl <= entry:
             return matches
-        if risk < atr * 0.30:
+        if risk < atr * 0.15:
             return matches
-        if risk > atr * 1.5:
-            sl = entry - atr * 1.5 if trade_dir == "long" else entry + atr * 1.5
-            risk = atr * 1.5
 
-        # ── TP: fixed 1.5R for TP1, opposite level (neckline) for TP2 ──
+        # TP1 = 1.5R fixed, TP2 = opposite level or DOL fallback
         tp1 = entry + risk * 1.5 * dir_int
 
-        # TP2: use the SFP opposite level (neckline) as the natural target.
-        # This is where ~75% of SFPs reach per LuxAlgo statistics.
         oppos_rr = abs(entry - recent.oppos_price) / risk if risk > 0 else 0
-        tp2 = None
         if oppos_rr >= 2.0:
             tp2 = recent.oppos_price
         else:
-            # Opposite too close — use DOL target or fallback
-            _tp_tf_step = {"4h": "1h", "1h": "15m", "15m": "5m", "30m": "15m"}
-            tp_sub_tf = _tp_tf_step.get(ctx["ltf"], "5m")
-            sub_ltf_df = df_dict.get(tp_sub_tf)
-            sr_targets = BaseStrategy.find_dol_targets(
-                direction=dir_int, entry_price=entry, risk=risk,
-                ltf_df=ltf_df, mtf_df=df_dict.get(ctx["mtf"]),
-                atr=atr, min_rr=2.0, sub_ltf_df=sub_ltf_df,
-            )
-            if sr_targets:
-                for t in sr_targets:
-                    t_rr = abs(t - entry) / risk
-                    if t_rr >= 2.0:
-                        tp2 = t
-                        break
-        if tp2 is None:
             tp2 = entry + risk * 3.0 * dir_int
 
         tps = [tp1, tp2]
         tp1_rr = abs(tps[0] - entry) / risk
         tp2_rr = abs(tps[1] - entry) / risk
         rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
-        if rr < 1.5:
+
+        if rr < 1.0:
             return matches
 
         bars_since = current_bar - recent.bar_index

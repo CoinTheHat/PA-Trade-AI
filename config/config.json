@@ -72,7 +72,7 @@
     },
     "pair_filter": {
         "auto_fetch": true,
-        "min_daily_volume_usdt": 25000000,
+        "min_daily_volume_usdt": 10000000,
         "max_pairs": 40,
         "blacklist": ["XAUT/USDT"],
         "always_include": [
