@@ -1,5 +1,5 @@
 """
-System Backtester — replay the full signal engine (multi-strategy + AI roles).
+System Backtester -- replay the full signal engine (multi-strategy + AI roles).
 
 This module is intentionally separate from the existing single-strategy
 `Backtester` so the live system code path remains untouched.
@@ -40,6 +40,8 @@ class SystemBacktestConfig:
     use_limit_entries: bool = False  # MVP defaults to market-only execution
     market_entry_only: bool = True
     signal_check_every_n: int = 4  # check for signals every N bars (4 = hourly on 15m)
+    fill_window_bars: int = 6  # check next N bars for limit fill (6 x 15m = 90min)
+    trail_only: bool = False  # after TP1, no TP2 — just trail the remaining half
 
 
 def validate_ohlcv_df(df: pd.DataFrame) -> None:
@@ -121,9 +123,15 @@ class SystemBacktester(Backtester):
         signal_generator: SignalGenerator | None = None,
         **kwargs,
     ):
+        cfg = replay_config or SystemBacktestConfig()
+        # Pass trail_only to parent Backtester
+        kwargs.setdefault("trail_only", cfg.trail_only)
         super().__init__(*args, **kwargs)
-        self.replay_config = replay_config or SystemBacktestConfig()
-        self.signal_generator = signal_generator or generate_signal
+        self.replay_config = cfg
+        if signal_generator is None:
+            from backtest.pa_signal_generator import pa_signal_generator
+            signal_generator = pa_signal_generator
+        self.signal_generator = signal_generator
 
     async def run_async(
         self,
@@ -133,6 +141,7 @@ class SystemBacktester(Backtester):
         ai_config: dict | None = None,
         pair: str = "BTC/USDT",
         result_name: str = "SystemReplay",
+        exit_df: pd.DataFrame | None = None,
     ) -> BacktestResult:
         """Run a system-level replay backtest using `generate_signal()`."""
         tf_cfg = config.get("timeframes", {})
@@ -154,6 +163,16 @@ class SystemBacktester(Backtester):
             df.sort_index(inplace=True)
             df_dict[tf_name] = df
 
+        # Validate and prepare exit_df for sub-bar exit simulation
+        if exit_df is not None:
+            validate_ohlcv_df(exit_df)
+            if exit_df.index.tz is None:
+                exit_df.index = exit_df.index.tz_localize("UTC")
+            else:
+                exit_df.index = exit_df.index.tz_convert("UTC")
+            exit_df.sort_index(inplace=True)
+            print(f"  Exit simulation: {len(exit_df)} sub-bars loaded")
+
         cfg = self.replay_config
         total_bars = len(ltf_df)
         if total_bars < cfg.window_size + cfg.entry_latency_bars + 10:
@@ -173,7 +192,7 @@ class SystemBacktester(Backtester):
             done = i - cfg.window_size
             if done % 500 == 0:
                 pct = done / replay_total * 100
-                print(f"  [{done}/{replay_total}] {pct:.0f}% — trades: {len(trades)}", flush=True)
+                print(f"  [{done}/{replay_total}] {pct:.0f}% -- trades: {len(trades)}", flush=True)
 
             bar = ltf_df.iloc[i]
             bar_time = ltf_df.index[i]
@@ -181,30 +200,36 @@ class SystemBacktester(Backtester):
             # Open trade management
             if current_trade is not None:
                 bars_in_trade += 1
-                self._update_excursions(current_trade, bar)
 
-                # Handle TP1 partial close (half position realized)
-                if current_trade.get("partial_taken") and not current_trade.get("partial_realized"):
-                    tp1 = current_trade["take_profit"][0]
-                    partial_price = self._apply_spread_and_slippage(
-                        tp1, current_trade["direction"], closing=True, spread_bps=cfg.spread_bps
+                # Determine which bars to use for exit checks:
+                # If exit_df is available, use its sub-bars (e.g. 5m within 15m)
+                # for more granular trailing stop updates and exit detection.
+                if exit_df is not None and i > cfg.window_size:
+                    prev_time = ltf_df.index[i - 1]
+                    sub_mask = (exit_df.index > prev_time) & (exit_df.index <= bar_time)
+                    check_bars = exit_df.loc[sub_mask]
+                    if len(check_bars) == 0:
+                        # Fallback to the LTF bar itself
+                        check_bars = ltf_df.iloc[i:i + 1]
+                else:
+                    check_bars = ltf_df.iloc[i:i + 1]
+
+                exited = False
+                exit_bar_time = bar_time
+                for cb_pos in range(len(check_bars)):
+                    cb = check_bars.iloc[cb_pos]
+                    exit_bar_time = check_bars.index[cb_pos]
+                    self._update_excursions(current_trade, cb)
+                    self._realize_partial_close(current_trade, spread_bps=cfg.spread_bps)
+                    exit_price, exit_reason = self._check_exit(
+                        current_trade, cb, bars_in_trade, cfg.max_holding_candles
                     )
-                    half = current_trade["amount"] / 2.0
-                    if current_trade["direction"] == "long":
-                        partial_pnl = (partial_price - current_trade["entry_price"]) * half
-                    else:
-                        partial_pnl = (current_trade["entry_price"] - partial_price) * half
-                    partial_fee = partial_price * half * (self.fee_pct / 100)
-                    partial_pnl -= partial_fee
-                    current_trade["partial_realized"] = True
-                    current_trade["partial_pnl"] = partial_pnl
-                    current_trade["partial_fee"] = partial_fee
-                    current_trade["amount"] = half  # remaining half
+                    if exit_price > 0:
+                        exited = True
+                        break
 
-                exit_price, exit_reason = self._check_exit(
-                    current_trade, bar, bars_in_trade, cfg.max_holding_candles
-                )
-                if exit_price > 0:
+                if exited:
+                    self._realize_partial_close(current_trade, spread_bps=cfg.spread_bps)
                     exit_price = self._apply_spread_and_slippage(
                         exit_price, current_trade["direction"], closing=True, spread_bps=cfg.spread_bps
                     )
@@ -215,16 +240,14 @@ class SystemBacktester(Backtester):
                     else:
                         pnl = (current_trade["entry_price"] - exit_price) * current_trade["amount"]
                     pnl -= fee
-                    # Add partial profit if TP1 was taken earlier
                     pnl += current_trade.get("partial_pnl", 0.0)
                     fee += current_trade.get("partial_fee", 0.0)
                     total_amount = current_trade["amount"] + (current_trade["amount"] if current_trade.get("partial_realized") else 0)
                     pnl_pct = (pnl / (current_trade["entry_price"] * total_amount)) * 100
                     self._finalize_excursion_metrics(current_trade, exit_price)
-
                     trade = BacktestTrade(
                         entry_time=current_trade["entry_time"],
-                        exit_time=bar_time,
+                        exit_time=exit_bar_time,
                         direction=current_trade["direction"],
                         entry_price=current_trade["entry_price"],
                         stop_loss=current_trade["initial_stop_loss"],
@@ -249,7 +272,7 @@ class SystemBacktester(Backtester):
                     balance += pnl
                     equity_curve.append(balance)
                     peak_balance = max(peak_balance, balance)
-                    day_key = bar_time.strftime("%Y-%m-%d")
+                    day_key = exit_bar_time.strftime("%Y-%m-%d")
                     realized_daily_pnl[day_key] = realized_daily_pnl.get(day_key, 0.0) + pnl
                     current_trade = None
                     bars_in_trade = 0
@@ -305,46 +328,109 @@ class SystemBacktester(Backtester):
             if signal is None:
                 continue
 
-            # ── Next-bar fill: signal on bar i close → execute on bar i+1 open ──
-            fill_bar_idx = i + cfg.entry_latency_bars
-            if fill_bar_idx >= total_bars:
+            # ── Fill window: check next N bars for limit entry fill ──
+            first_fill_idx = i + cfg.entry_latency_bars
+            if first_fill_idx >= total_bars:
                 break
-            fill_bar = ltf_df.iloc[fill_bar_idx]
-            fill_time = ltf_df.index[fill_bar_idx]
 
             signal_entry = float(signal.entry_price)
-
-            bar_h = float(fill_bar["high"])
-            bar_l = float(fill_bar["low"])
             meta = signal.metadata or {}
 
             # Market-entry concepts (e.g. liq_sweep): fill at next bar's open
             if meta.get("market_entry", False):
-                entry_price = float(fill_bar["open"])
-                print(f"BT_DBG: MARKET_FILL {signal.direction} open={entry_price:.2f} (signal={signal_entry:.2f})")
-            else:
-                # Limit order: verify next bar enters the zone
-                zone_top = meta.get("zone_top", signal_entry)
-                zone_bottom = meta.get("zone_bottom", signal_entry)
-                if signal.direction == "long" and bar_l > zone_top:
-                    print(f"BT_DBG: FILL_MISS {signal.direction} entry={signal_entry:.2f} zone=[{zone_bottom:.2f}-{zone_top:.2f}] bar_l={bar_l:.2f}")
-                    continue  # next bar never entered zone
-                if signal.direction == "short" and bar_h < zone_bottom:
-                    print(f"BT_DBG: FILL_MISS {signal.direction} entry={signal_entry:.2f} zone=[{zone_bottom:.2f}-{zone_top:.2f}] bar_h={bar_h:.2f}")
-                    continue  # next bar never entered zone
-                # Fill at zone edge (parity with live monitor's current_price fill)
-                if signal.direction == "long":
-                    entry_price = zone_top
+                if exit_df is not None:
+                    # Use first 1m bar AFTER the signal bar closes (not within it).
+                    # bar_time is the signal bar's open timestamp; the bar closes at
+                    # the next LTF bar's timestamp.  Fill from that point onward.
+                    next_bar_time = ltf_df.index[first_fill_idx]
+                    sub_mask = exit_df.index >= next_bar_time
+                    sub_after = exit_df.loc[sub_mask]
+                    if len(sub_after) == 0:
+                        break
+                    fill_time = sub_after.index[0]
+                    entry_price = float(sub_after.iloc[0]["open"])
                 else:
-                    entry_price = zone_bottom
-                # Re-validate R:R at fill price (same as live monitor)
-                tp_list_rv = signal.take_profit[:] if isinstance(signal.take_profit, list) else [signal.take_profit]
-                tp_idx_rv = min(1, len(tp_list_rv) - 1) if tp_list_rv else 0
-                live_rr = calculate_rr(entry_price, signal.stop_loss, tp_list_rv[tp_idx_rv]) if tp_list_rv else 0.0
-                min_rr = (risk_config or {}).get("min_risk_reward", 2.0)
-                if live_rr < min_rr:
-                    print(f"BT_DBG: RR_REJECT {signal.direction} entry={entry_price:.2f} RR={live_rr:.2f} < {min_rr}")
+                    fill_bar = ltf_df.iloc[first_fill_idx]
+                    fill_time = ltf_df.index[first_fill_idx]
+                    entry_price = float(fill_bar["open"])
+                print(f"BT_DBG: MARKET_FILL {signal.direction} open={entry_price:.2f} (signal={signal_entry:.2f})")
+
+                # Max slippage control: reject if fill deviates > 0.75% from signal
+                slippage_pct = abs(entry_price - signal_entry) / signal_entry * 100
+                if slippage_pct > 0.75:
+                    print(f"BT_DBG: MARKET_FILL_REJECT slippage={slippage_pct:.2f}% > 0.75% "
+                          f"(signal={signal_entry:.2f} fill={entry_price:.2f})")
                     continue
+
+                # Validate SL is on correct side after market fill slippage
+                sl_val = float(signal.stop_loss)
+                if signal.direction == "long" and sl_val >= entry_price:
+                    print(f"BT_DBG: MARKET_FILL_REJECT SL={sl_val:.2f} >= entry={entry_price:.2f} for long")
+                    continue
+                if signal.direction == "short" and sl_val <= entry_price:
+                    print(f"BT_DBG: MARKET_FILL_REJECT SL={sl_val:.2f} <= entry={entry_price:.2f} for short")
+                    continue
+
+                # Validate minimum risk after slippage (at least 0.1% of entry)
+                fill_risk = abs(entry_price - sl_val)
+                min_fill_risk = entry_price * 0.001  # 0.1%
+                if fill_risk < min_fill_risk:
+                    print(f"BT_DBG: MARKET_FILL_REJECT risk={fill_risk:.2f} < min {min_fill_risk:.2f}")
+                    continue
+            else:
+                # Limit order: scan fill window for price reaching limit order level
+                # The limit order sits at signal.entry_price (set by PA engine).
+                # For longs: buy limit at entry → fill when bar_low <= entry
+                # For shorts: sell limit at entry → fill when bar_high >= entry
+                limit_price = signal_entry
+                filled = False
+                fill_time = None
+
+                if exit_df is not None:
+                    # Use sub-bar (1m/5m) data for precise fill detection
+                    # Start from next LTF bar (signal bar must close first)
+                    next_bar_time_lim = ltf_df.index[first_fill_idx]
+                    fill_window_end = ltf_df.index[min(first_fill_idx + cfg.fill_window_bars - 1, total_bars - 1)]
+                    sub_mask = (exit_df.index >= next_bar_time_lim) & (exit_df.index <= fill_window_end)
+                    fill_candidates = exit_df.loc[sub_mask]
+                    for fc_i in range(len(fill_candidates)):
+                        fc = fill_candidates.iloc[fc_i]
+                        fc_h = float(fc["high"])
+                        fc_l = float(fc["low"])
+                        if signal.direction == "long" and fc_l <= limit_price:
+                            filled = True
+                            fill_time = fill_candidates.index[fc_i]
+                            break
+                        if signal.direction == "short" and fc_h >= limit_price:
+                            filled = True
+                            fill_time = fill_candidates.index[fc_i]
+                            break
+                else:
+                    # Original LTF fill check
+                    last_fill_idx = min(first_fill_idx + cfg.fill_window_bars, total_bars)
+                    for fi in range(first_fill_idx, last_fill_idx):
+                        fb = ltf_df.iloc[fi]
+                        fb_h = float(fb["high"])
+                        fb_l = float(fb["low"])
+                        if signal.direction == "long" and fb_l <= limit_price:
+                            filled = True
+                            fill_time = ltf_df.index[fi]
+                            break
+                        if signal.direction == "short" and fb_h >= limit_price:
+                            filled = True
+                            fill_time = ltf_df.index[fi]
+                            break
+
+                if not filled:
+                    zone_top = meta.get("zone_top", signal_entry)
+                    zone_bottom = meta.get("zone_bottom", signal_entry)
+                    print(f"BT_DBG: FILL_MISS {signal.direction} entry={signal_entry:.2f} zone=[{zone_bottom:.2f}-{zone_top:.2f}]")
+                    continue
+
+                # Fill at limit order price (= signal.entry_price from PA engine)
+                entry_price = limit_price
+                # RR already validated by PA engine at signal.entry_price.
+                # Since we now fill at signal.entry_price (not zone edge), no re-check needed.
                 print(f"BT_DBG: FILL_OK {signal.direction} entry={entry_price:.2f} sl={signal.stop_loss:.2f} tp={signal.take_profit}")
 
             amount = self._calc_position_size(balance, entry_price, signal.stop_loss)
@@ -383,8 +469,62 @@ class SystemBacktester(Backtester):
             }
             bars_in_trade = 0
 
+            # Immediate post-fill exit check: scan remaining sub-bars
+            # between fill_time and current 15m bar close.
+            if exit_df is not None and fill_time < bar_time:
+                post_fill = exit_df.loc[(exit_df.index > fill_time) & (exit_df.index <= bar_time)]
+                for pf_i in range(len(post_fill)):
+                    pf_bar = post_fill.iloc[pf_i]
+                    self._update_excursions(current_trade, pf_bar)
+                    self._realize_partial_close(current_trade, spread_bps=cfg.spread_bps)
+                    ex_p, ex_r = self._check_exit(current_trade, pf_bar, 1, cfg.max_holding_candles)
+                    if ex_p > 0:
+                        self._realize_partial_close(current_trade, spread_bps=cfg.spread_bps)
+                        ex_p = self._apply_spread_and_slippage(ex_p, current_trade["direction"], closing=True, spread_bps=cfg.spread_bps)
+                        fee2 = ex_p * current_trade["amount"] * (self.fee_pct / 100)
+                        if current_trade["direction"] == "long":
+                            pnl2 = (ex_p - current_trade["entry_price"]) * current_trade["amount"]
+                        else:
+                            pnl2 = (current_trade["entry_price"] - ex_p) * current_trade["amount"]
+                        pnl2 -= fee2
+                        pnl2 += current_trade.get("partial_pnl", 0.0)
+                        fee2 += current_trade.get("partial_fee", 0.0)
+                        ta2 = current_trade["amount"] + (current_trade["amount"] if current_trade.get("partial_realized") else 0)
+                        self._finalize_excursion_metrics(current_trade, ex_p)
+                        trade = BacktestTrade(
+                            entry_time=current_trade["entry_time"],
+                            exit_time=post_fill.index[pf_i],
+                            direction=current_trade["direction"],
+                            entry_price=current_trade["entry_price"],
+                            stop_loss=current_trade["initial_stop_loss"],
+                            take_profit=current_trade["take_profit"],
+                            exit_price=round(ex_p, 8),
+                            exit_reason=ex_r,
+                            pnl=round(pnl2, 4),
+                            pnl_pct=round((pnl2 / (current_trade["entry_price"] * ta2)) * 100, 2),
+                            risk_reward=current_trade.get("rr", 0),
+                            confidence=current_trade.get("confidence", 0),
+                            fees=round(fee2, 4),
+                            bars_held=0,
+                            mae_pct=current_trade.get("mae_pct", 0.0),
+                            mfe_pct=current_trade.get("mfe_pct", 0.0),
+                            mae_r=current_trade.get("mae_r", 0.0),
+                            mfe_r=current_trade.get("mfe_r", 0.0),
+                            mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
+                        )
+                        trades.append(trade)
+                        self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
+                        balance += pnl2
+                        equity_curve.append(balance)
+                        peak_balance = max(peak_balance, balance)
+                        current_trade = None
+                        bars_in_trade = 0
+                        print(f"BT_DBG: FAST_EXIT {ex_r} within fill bar")
+                        break
+
         # EOD close
         if current_trade is not None:
+            self._realize_partial_close(current_trade, spread_bps=cfg.spread_bps)
             last_bar = ltf_df.iloc[-1]
             exit_price = self._apply_spread_and_slippage(
                 float(last_bar["close"]), current_trade["direction"], closing=True, spread_bps=cfg.spread_bps
@@ -393,7 +533,9 @@ class SystemBacktester(Backtester):
                 pnl = (exit_price - current_trade["entry_price"]) * current_trade["amount"]
             else:
                 pnl = (current_trade["entry_price"] - exit_price) * current_trade["amount"]
+            pnl += current_trade.get("partial_pnl", 0.0)
             self._finalize_excursion_metrics(current_trade, exit_price)
+            total_amount = current_trade["amount"] + (current_trade["amount"] if current_trade.get("partial_realized") else 0)
             trade = BacktestTrade(
                 entry_time=current_trade["entry_time"],
                 exit_time=ltf_df.index[-1],
@@ -404,7 +546,7 @@ class SystemBacktester(Backtester):
                 exit_price=round(exit_price, 8),
                 exit_reason="end_of_data",
                 pnl=round(pnl, 4),
-                pnl_pct=round((pnl / (current_trade["entry_price"] * current_trade["amount"])) * 100, 2),
+                pnl_pct=round((pnl / (current_trade["entry_price"] * total_amount)) * 100, 2),
                 risk_reward=current_trade.get("rr", 0),
                 confidence=current_trade.get("confidence", 0),
                 bars_held=bars_in_trade,
@@ -430,6 +572,7 @@ class SystemBacktester(Backtester):
         ai_config: dict | None = None,
         pair: str = "BTC/USDT",
         result_name: str = "SystemReplay",
+        exit_df: pd.DataFrame | None = None,
     ) -> BacktestResult:
         """Sync wrapper for `run_async`."""
         return asyncio.run(
@@ -440,6 +583,7 @@ class SystemBacktester(Backtester):
                 ai_config=ai_config,
                 pair=pair,
                 result_name=result_name,
+                exit_df=exit_df,
             )
         )
 
@@ -454,7 +598,7 @@ class SystemBacktester(Backtester):
         "1d": 90,    # ~90 days
     }
 
-    # Canonical TF ordering (smallest → largest) for explicit LTF detection
+    # Canonical TF ordering (smallest â†' largest) for explicit LTF detection
     TF_ORDER: list[str] = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "1w"]
 
     def _build_windowed_df_dict(

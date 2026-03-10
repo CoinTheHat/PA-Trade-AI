@@ -188,23 +188,30 @@ class TelegramBot:
         try:
             if self.scanner and self.scanner.exchange:
                 from notifications.chart_generator import extract_analysis_data, generate_chart
-                # Use signal's scan hierarchy if available, else config defaults
+                # Use signal's own timeframe for chart candles, while keeping
+                # the scan hierarchy for multi-timeframe context overlays.
                 htf = signal.metadata.get("scan_htf") or self.config.get("timeframes", {}).get("htf", "4h")
                 mtf = signal.metadata.get("scan_mtf") or self.config.get("timeframes", {}).get("mtf", "1h")
                 ltf = signal.metadata.get("scan_ltf") or self.config.get("timeframes", {}).get("ltf", "15m")
+                chart_tf = (signal.timeframe or ltf).lower()
                 df_dict = {}
-                for tf in [htf, mtf, ltf]:
+                fetch_tfs = []
+                for tf in (htf, mtf, ltf, chart_tf):
+                    if tf and tf not in fetch_tfs:
+                        fetch_tfs.append(tf)
+                for tf in fetch_tfs:
                     df_dict[tf] = await self.scanner.exchange.get_ohlcv(signal.pair, tf, limit=500)
                 from core.signal_engine import run_core_analysis
                 swing_lengths = {"4h": 5, "1h": 3, "15m": 2, "1d": 7, "1w": 10}
                 for tf_name, df_tf in df_dict.items():
                     run_core_analysis(df_tf, swing_lengths.get(tf_name, 5), timeframe=tf_name)
-                mtf_df = df_dict.get(mtf, list(df_dict.values())[1] if len(df_dict) > 1 else list(df_dict.values())[-1])
+                chart_df = df_dict.get(chart_tf) or df_dict.get(mtf) or list(df_dict.values())[-1]
                 sig_config = dict(self.config)
                 sig_config["timeframes"] = {"htf": htf, "mtf": mtf, "ltf": ltf}
                 chart_data = extract_analysis_data(signal.pair, df_dict, sig_config, signal)
+                chart_data["timeframe"] = chart_tf.upper()
                 chart_data["score"] = signal.confidence_score
-                chart_path = generate_chart(signal.pair, mtf_df, chart_data, signal=signal)
+                chart_path = generate_chart(signal.pair, chart_df, chart_data, signal=signal)
         except Exception as e:
             logger.debug("Signal chart generation failed: %s", e)
 

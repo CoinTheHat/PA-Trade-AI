@@ -1,5 +1,5 @@
 """
-Backtester — historical strategy testing engine.
+Backtester â€” historical strategy testing engine.
 
 Runs a strategy on historical data, simulates trades with
 slippage + fees, tiered TP, and trailing stops.
@@ -86,12 +86,14 @@ class Backtester:
         initial_balance: float = 10000.0,
         risk_per_trade_pct: float = 1.0,
         leverage: int = 1,
+        trail_only: bool = False,
     ):
         self.slippage_pct = slippage_pct
         self.fee_pct = fee_pct
         self.initial_balance = initial_balance
         self.risk_per_trade_pct = risk_per_trade_pct
         self.leverage = leverage
+        self.trail_only = trail_only
 
     def run(
         self,
@@ -149,11 +151,14 @@ class Backtester:
             if current_trade:
                 bars_in_trade += 1
                 self._update_excursions(current_trade, bar)
+                self._realize_partial_close(current_trade)
                 exit_price, exit_reason = self._check_exit(
                     current_trade, bar, bars_in_trade, max_holding
                 )
 
                 if exit_price > 0:
+                    # TP1 and the final exit can happen on the same bar.
+                    self._realize_partial_close(current_trade)
                     # Apply slippage and fees
                     exit_price = self._apply_slippage(
                         exit_price, current_trade["direction"], closing=True
@@ -167,7 +172,10 @@ class Backtester:
                         pnl = (current_trade["entry_price"] - exit_price) * current_trade["amount"]
 
                     pnl -= fee
-                    pnl_pct = (pnl / (current_trade["entry_price"] * current_trade["amount"])) * 100
+                    pnl += current_trade.get("partial_pnl", 0.0)
+                    fee += current_trade.get("partial_fee", 0.0)
+                    total_amount = current_trade["amount"] + (current_trade["amount"] if current_trade.get("partial_realized") else 0)
+                    pnl_pct = (pnl / (current_trade["entry_price"] * total_amount)) * 100
                     self._finalize_excursion_metrics(current_trade, exit_price)
 
                     trade = BacktestTrade(
@@ -261,14 +269,17 @@ class Backtester:
 
         # Close any remaining open trade at last bar
         if current_trade:
+            self._realize_partial_close(current_trade)
             last_bar = ltf_df.iloc[-1]
             exit_price = float(last_bar["close"])
             if current_trade["direction"] == "long":
                 pnl = (exit_price - current_trade["entry_price"]) * current_trade["amount"]
             else:
                 pnl = (current_trade["entry_price"] - exit_price) * current_trade["amount"]
+            pnl += current_trade.get("partial_pnl", 0.0)
             self._finalize_excursion_metrics(current_trade, exit_price)
 
+            total_amount = current_trade["amount"] + (current_trade["amount"] if current_trade.get("partial_realized") else 0)
             trade = BacktestTrade(
                 entry_time=current_trade["entry_time"],
                 exit_time=ltf_df.index[-1],
@@ -279,7 +290,7 @@ class Backtester:
                 exit_price=exit_price,
                 exit_reason="end_of_data",
                 pnl=round(pnl, 4),
-                pnl_pct=round((pnl / (current_trade["entry_price"] * current_trade["amount"])) * 100, 2),
+                pnl_pct=round((pnl / (current_trade["entry_price"] * total_amount)) * 100, 2),
                 bars_held=bars_in_trade,
                 mae_pct=current_trade.get("mae_pct", 0.0),
                 mfe_pct=current_trade.get("mfe_pct", 0.0),
@@ -293,6 +304,60 @@ class Backtester:
             equity_curve.append(balance)
 
         return self._build_result(strategy, pair, ltf_key, ltf_df, trades, equity_curve, balance)
+
+    def _realize_partial_close(self, trade: dict, spread_bps: float | None = None) -> None:
+        """Realize TP1 on half the position once partial mode is active."""
+        if not trade.get("partial_taken") or trade.get("partial_realized"):
+            return
+
+        tp1 = trade["take_profit"][0]
+        if spread_bps is None:
+            partial_price = self._apply_slippage(tp1, trade["direction"], closing=True)
+        else:
+            partial_price = self._apply_spread_and_slippage(
+                tp1, trade["direction"], closing=True, spread_bps=spread_bps,
+            )
+
+        half = trade["amount"] / 2.0
+        if trade["direction"] == "long":
+            partial_pnl = (partial_price - trade["entry_price"]) * half
+        else:
+            partial_pnl = (trade["entry_price"] - partial_price) * half
+
+        partial_fee = partial_price * half * (self.fee_pct / 100)
+        partial_pnl -= partial_fee
+        trade["partial_realized"] = True
+        trade["partial_pnl"] = partial_pnl
+        trade["partial_fee"] = partial_fee
+        trade["amount"] = half
+
+    def _update_trailing_stop_after_bar(
+        self, trade: dict, bar_high: float, bar_low: float, risk: float,
+    ) -> None:
+        """Update the trailing stop using a closed bar for the next bar only.
+
+        Uses 1.5x risk as trail distance to give TP2 room to breathe.
+        With 1R trailing, most trades get clipped on minor pullbacks after TP1.
+        """
+        if risk <= 0:
+            return
+
+        trail_distance = risk * 1.5  # wider trail → better TP2 capture
+        sl = float(trade["stop_loss"])
+        old_sl = sl
+        if trade["direction"] == "long":
+            trail_sl = bar_high - trail_distance
+            if trail_sl > sl:
+                trade["stop_loss"] = trail_sl
+                sl = trail_sl
+        else:
+            trail_sl = bar_low + trail_distance
+            if trail_sl < sl:
+                trade["stop_loss"] = trail_sl
+                sl = trail_sl
+
+        if sl != old_sl:
+            print(f"BT_DBG: TRAILING_STOP updated SL={sl:.2f} (was {old_sl:.2f})")
 
     def _update_excursions(self, trade: dict, bar) -> None:
         """Track MAE/MFE stats using intrabar high/low."""
@@ -372,51 +437,34 @@ class Backtester:
     def _check_exit(self, trade: dict, bar, bars_in_trade: int, max_holding: int) -> tuple[float, str]:
         """Check if current bar triggers an exit.
 
-        Uses bar open to determine SL/TP priority on ambiguous bars:
-        - Long:  open closer to SL (low)  → SL first; closer to TP (high) → TP first
-        - Short: open closer to SL (high) → SL first; closer to TP (low)  → TP first
-
-        Supports TP1 partial exit + trailing stop after TP1.
+        Uses bar open to determine SL/TP priority on ambiguous bars.
+        TP1 can still be followed by a same-bar breakeven exit, but trailing
+        updates only become active on the next bar once the current bar closes.
 
         Returns:
             (exit_price, reason) or (0, "") if no exit.
         """
         direction = trade["direction"]
-        sl = trade["stop_loss"]
+        sl = float(trade["stop_loss"])
         tp_list = trade["take_profit"]
-        entry = trade["entry_price"]
-        risk = abs(entry - trade.get("initial_stop_loss", sl))
+        entry = float(trade["entry_price"])
+        risk = abs(entry - float(trade.get("initial_stop_loss", sl)))
 
         bar_open = float(bar["open"])
         bar_high = float(bar["high"])
         bar_low = float(bar["low"])
         bar_close = float(bar["close"])
 
-        # Determine which TP to target
         tp1 = tp_list[0] if tp_list else None
         tp2 = tp_list[1] if len(tp_list) > 1 else None
         already_partial = trade.get("partial_taken", False)
-        target_tp = tp2 if (already_partial and tp2) else tp1
 
-        # ── Trailing stop: after TP1, trail SL 1R behind price ──
-        if already_partial and risk > 0:
-            old_sl = sl
-            if direction == "long":
-                trail_sl = bar_high - risk * 1.0
-                if trail_sl > sl:
-                    trade["stop_loss"] = trail_sl
-                    sl = trail_sl
-                    print(f"BT_DBG: TRAILING_STOP updated SL={trail_sl:.2f} (was {old_sl:.2f})")
-            else:
-                trail_sl = bar_low + risk * 1.0
-                if trail_sl < sl:
-                    trade["stop_loss"] = trail_sl
-                    sl = trail_sl
-                    print(f"BT_DBG: TRAILING_STOP updated SL={trail_sl:.2f} (was {old_sl:.2f})")
+        # Trail-only mode: after TP1 partial, no TP2 target — just trail
+        if self.trail_only and already_partial:
+            target_tp = None
+        else:
+            target_tp = tp2 if (already_partial and tp2) else tp1
 
-        # Detect hits
-        sl_hit = False
-        tp_hit = False
         if direction == "long":
             sl_hit = bar_low <= sl
             tp_hit = target_tp is not None and bar_high >= target_tp
@@ -424,48 +472,57 @@ class Backtester:
             sl_hit = bar_high >= sl
             tp_hit = target_tp is not None and bar_low <= target_tp
 
-        # ── Resolve ambiguous bars (both SL and TP hit) ──
         if sl_hit and tp_hit:
-            if direction == "long":
-                dist_to_sl = abs(bar_open - sl)
-                dist_to_tp = abs(bar_open - target_tp)
-            else:
-                dist_to_sl = abs(bar_open - sl)
-                dist_to_tp = abs(bar_open - target_tp)
+            dist_to_sl = abs(bar_open - sl)
+            dist_to_tp = abs(bar_open - target_tp)
             if dist_to_tp <= dist_to_sl:
-                sl_hit = False  # TP was closer → hit first
+                sl_hit = False
             else:
-                tp_hit = False  # SL was closer → hit first
+                tp_hit = False
 
-        # ── Execute exit ──
         if tp_hit:
             if not already_partial and tp2:
-                # TP1 hit: take partial, move SL to breakeven, continue to TP2
                 trade["partial_taken"] = True
                 trade["stop_loss"] = entry
                 trade["breakeven_moved"] = True
-                print(f"BT_DBG: PARTIAL_CLOSE {direction} TP1={tp1:.2f} | SL→BE={entry:.2f}")
-                # Don't exit yet — continue holding for TP2
-            else:
-                # Final TP hit (TP1 if no TP2, or TP2 after partial)
-                tp_label = "take_profit_1" if not already_partial else "take_profit_2"
-                return target_tp, tp_label
+                print(f"BT_DBG: PARTIAL_CLOSE {direction} TP1={tp1:.2f} | SL->BE={entry:.2f}")
+
+                if direction == "long":
+                    same_bar_be_hit = bar_low <= entry
+                    same_bar_tp2_hit = bar_high >= tp2
+                else:
+                    same_bar_be_hit = bar_high >= entry
+                    same_bar_tp2_hit = bar_low <= tp2
+
+                # Conservative: if the bar can tag breakeven after TP1, treat the
+                # remaining half as exited at BE instead of assuming TP2 won.
+                if same_bar_be_hit:
+                    print(f"BT_DBG: BREAKEVEN_HIT {direction} @ {entry:.2f}")
+                    return entry, "breakeven"
+                if same_bar_tp2_hit:
+                    return tp2, "take_profit_2"
+
+                # Do NOT update trailing stop on the TP1 bar itself.
+                # The TP1 bar's range is distorted (it just hit a target),
+                # trailing from it clips the trade on minor pullbacks.
+                # Trail starts from the NEXT bar via the regular path (line 520).
+                return 0.0, ""
+
+            tp_label = "take_profit_1" if not already_partial else "take_profit_2"
+            return target_tp, tp_label
 
         if sl_hit:
-            if trade.get("breakeven_moved") and not already_partial:
-                # Should not happen (BE set when partial_taken=True)
-                return sl, "stop_loss"
             if already_partial:
-                # After TP1: SL is at BE or trailing — determine exit type
                 if abs(sl - entry) < risk * 0.1:
                     print(f"BT_DBG: BREAKEVEN_HIT {direction} @ {sl:.2f}")
                     return sl, "breakeven"
-                else:
-                    print(f"BT_DBG: TRAILING_HIT {direction} @ {sl:.2f} (entry={entry:.2f})")
-                    return sl, "trailing_stop"
+                print(f"BT_DBG: TRAILING_HIT {direction} @ {sl:.2f} (entry={entry:.2f})")
+                return sl, "trailing_stop"
             return sl, "stop_loss"
 
-        # Max holding period
+        if already_partial:
+            self._update_trailing_stop_after_bar(trade, bar_high, bar_low, risk)
+
         if bars_in_trade >= max_holding:
             return bar_close, "max_holding"
 

@@ -26,8 +26,8 @@ def _zone_fingerprint(zone) -> str:
 _ZONE_EXPIRY_CALLS = 150
 
 
-def make_concept_generator(concept: str | None = None):
-    """Return a pa_signal_generator locked to a single concept (or all if None).
+def make_concept_generator(concept: str | list[str] | None = None):
+    """Return a pa_signal_generator locked to concept(s) (or all if None).
 
     Tracks used zones so the same OB/zone is only traded once within the
     expiry window. After _ZONE_EXPIRY_CALLS, stale entries are purged so
@@ -36,6 +36,7 @@ def make_concept_generator(concept: str | None = None):
     used_zones: dict[str, int] = {}  # fingerprint → call_count at insertion
     call_counter: list[int] = [0]    # mutable counter via list
     po3_cooldown: dict[str, int] = {}  # persists across PAEngine instantiations
+    sfp_cooldown: dict = {"pending": [], "used_levels": []}  # SFP state machine
 
     async def _generator(
         df_dict: dict,
@@ -61,6 +62,7 @@ def make_concept_generator(concept: str | None = None):
             used_zones=used_zones,
             call_counter=call_counter[0],
             po3_cooldown=po3_cooldown,
+            sfp_cooldown=sfp_cooldown,
         )
 
     return _generator
@@ -78,6 +80,7 @@ async def pa_signal_generator(
     used_zones: dict | None = None,
     call_counter: int = 0,
     po3_cooldown: dict | None = None,
+    sfp_cooldown: dict | None = None,
 ) -> Optional[Signal]:
     """Generate a signal using PA Engine — same logic as scan_pair().
 
@@ -87,7 +90,10 @@ async def pa_signal_generator(
     """
     config = config or {}
     if concept_filter:
-        config = {**config, "active_concepts": [concept_filter]}
+        if isinstance(concept_filter, list):
+            config = {**config, "active_concepts": concept_filter}
+        else:
+            config = {**config, "active_concepts": [concept_filter]}
     risk_config = risk_config or {}
     pair = config.get("current_pair", "BTC/USDT")
     market_type = config.get("market_type", "crypto")
@@ -113,7 +119,7 @@ async def pa_signal_generator(
                 btc_df = btc_windowed
 
     # PA Engine scan
-    pa_engine = PAEngine(config, risk_config, po3_cooldown=po3_cooldown)
+    pa_engine = PAEngine(config, risk_config, po3_cooldown=po3_cooldown, sfp_cooldown=sfp_cooldown)
     pa_result = pa_engine.scan(df_dict, pair, market_type, btc_df=btc_df)
 
     if not pa_result.best_match:
@@ -154,7 +160,7 @@ async def pa_signal_generator(
             "confluence_count": len(match.confluence_zones),
             "zone_top": match.primary_zone.top,
             "zone_bottom": match.primary_zone.bottom,
-            "market_entry": match.concept_name in ("liq_sweep_reversal",),
+            "market_entry": match.metadata.get("market_entry", False),
         },
     )
 

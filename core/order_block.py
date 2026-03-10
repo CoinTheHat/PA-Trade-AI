@@ -17,16 +17,16 @@ def detect_order_blocks(
 ) -> pd.DataFrame:
     """Detect Order Blocks — ICT methodology (BOS/CHoCH based).
 
-    ICT definition: the last opposite-direction candle before an impulse
-    move that causes a Break of Structure (BOS) or Change of Character (CHoCH).
+    ICT definition: the candle at the impulse origin — the most extreme
+    price point between the swing event and the break bar.
 
-    Algorithm:
+    Algorithm (aligned with smart-money-concepts library):
     1. Get BOS/CHoCH events from smc (cached via market_structure)
     2. For each event at swing bar i (broken at broken_bar):
-       - Bullish: find swing LOW between i..broken_bar (impulse origin),
-         then last bearish candle at/before origin = Bullish OB
-       - Bearish: find swing HIGH between i..broken_bar (impulse origin),
-         then last bullish candle at/before origin = Bearish OB
+       - Bullish: find the candle with the LOWEST LOW between i+1..broken_bar
+         = impulse origin = Bullish OB
+       - Bearish: find the candle with the HIGHEST HIGH between i+1..broken_bar
+         = impulse origin = Bearish OB
     3. Zone = candle body: top=max(open,close), bottom=min(open,close)
     4. Quality scoring: displacement(35%), FVG(25%), body_ratio(20%), volume(20%)
 
@@ -106,40 +106,15 @@ def detect_order_blocks(
         ob_bar = None
 
         if direction == 1:
-            # Bullish BOS: swing HIGH at i broken upward at broken_bar.
-            # Impulse origin = swing LOW between i and broken_bar.
-            # OB = last bearish candle (close < open) at/before origin.
-            origin_bar = None
-            for j in range(search_end - 1, search_start - 1, -1):
-                if swing_vals[j] == -1:
-                    origin_bar = j
-                    break
-            if origin_bar is None:
-                origin_bar = search_start + int(np.argmin(low[search_start:search_end]))
-
-            scan_limit = max(origin_bar - 8, i)
-            for j in range(origin_bar, scan_limit - 1, -1):
-                if close[j] < open_[j]:
-                    ob_bar = j
-                    break
+            # Bullish BOS/CHoCH: OB = candle with the lowest low between
+            # swing bar and break bar (impulse origin).
+            # Aligned with smart-money-concepts library approach.
+            ob_bar = search_start + int(np.argmin(low[search_start:search_end]))
 
         else:
-            # Bearish BOS: swing LOW at i broken downward at broken_bar.
-            # Impulse origin = swing HIGH between i and broken_bar.
-            # OB = last bullish candle (close > open) at/before origin.
-            origin_bar = None
-            for j in range(search_end - 1, search_start - 1, -1):
-                if swing_vals[j] == 1:
-                    origin_bar = j
-                    break
-            if origin_bar is None:
-                origin_bar = search_start + int(np.argmax(high[search_start:search_end]))
-
-            scan_limit = max(origin_bar - 8, i)
-            for j in range(origin_bar, scan_limit - 1, -1):
-                if close[j] > open_[j]:
-                    ob_bar = j
-                    break
+            # Bearish BOS/CHoCH: OB = candle with the highest high between
+            # swing bar and break bar (impulse origin).
+            ob_bar = search_start + int(np.argmax(high[search_start:search_end]))
 
         if ob_bar is None:
             continue
@@ -600,3 +575,4 @@ def get_active_breakers(df: pd.DataFrame, lookback: int = 100) -> list[dict]:
 
     logger.debug("Active Breakers: %d within lookback=%d", len(active), lookback)
     return active
+

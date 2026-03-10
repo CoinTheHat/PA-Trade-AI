@@ -30,7 +30,7 @@ from backtest.system_backtester import (
     build_mtf_from_ltf,
     validate_ohlcv_df,
 )
-from backtest.pa_signal_generator import pa_signal_generator
+from backtest.pa_signal_generator import pa_signal_generator, make_concept_generator
 from backtest.performance_report import generate_text_report, generate_plotly_report
 from core.utils import load_json_config
 
@@ -108,7 +108,110 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--save-data", action="store_true", help="Save fetched OHLCV to CSV")
     p.add_argument("--load-data", default=None, help="Load OHLCV from CSV instead of fetching")
     p.add_argument("--quiet", action="store_true", help="Suppress strategy logs")
+    p.add_argument("--concept", default=None, help="Single concept to test (e.g. ob_retest)")
+    p.add_argument("--all-concepts", action="store_true", help="Run each concept separately + combined")
+    p.add_argument("--concepts", default=None, help="Comma-separated concepts (e.g. ob_retest,po3_amd,ftr_retest)")
+    p.add_argument("--trail-only", action="store_true", help="After TP1, no TP2 -- just trail the remaining half")
+    p.add_argument("--exit-tf", default=None, help="Finer TF for exit simulation (e.g. 5m). Fetches extra data.")
     return p.parse_args()
+
+
+def run_single_backtest(
+    ltf_df: pd.DataFrame,
+    args: argparse.Namespace,
+    config: dict,
+    risk_config: dict,
+    concept: str | None = None,
+    exit_df: pd.DataFrame | None = None,
+) -> dict:
+    """Run a single backtest, optionally filtered to one concept.
+
+    Returns summary dict for comparison table.
+    """
+    df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf)
+
+    if concept:
+        sig_gen = make_concept_generator(concept)
+        label = f"PA ({concept})"
+    else:
+        sig_gen = pa_signal_generator
+        label = "PA (all concepts)"
+
+    trail_only = getattr(args, "trail_only", False)
+    if trail_only:
+        label += " [trail-only]"
+
+    replay_cfg = SystemBacktestConfig(
+        window_size=220,
+        max_holding_candles=100,
+        spread_bps=2.0,
+        trail_only=trail_only,
+    )
+    backtester = SystemBacktester(
+        slippage_pct=0.05,
+        fee_pct=args.fee_pct,
+        initial_balance=args.balance,
+        risk_per_trade_pct=args.risk_pct,
+        replay_config=replay_cfg,
+        signal_generator=sig_gen,
+    )
+
+    result = backtester.run(
+        df_dict=df_dict,
+        config=config,
+        risk_config=risk_config,
+        ai_config={"enabled": False},
+        pair=args.pair,
+        result_name=label,
+        exit_df=exit_df,
+    )
+
+    # Print report
+    print(f"\n{'='*60}")
+    print(f"  {label}")
+    print(f"{'='*60}")
+    print(generate_text_report(result))
+
+    suffix = concept or "all"
+    report_path = generate_plotly_report(
+        result,
+        output_html=f"logs/bt_{suffix}_{args.pair.replace('/', '_')}_{args.days}d.html",
+    )
+    if report_path:
+        print(f"  Report: {report_path}")
+
+    # Summary for comparison table
+    trades = result.trades or []
+    wins = [t for t in trades if t.pnl > 0]
+    losses = [t for t in trades if t.pnl <= 0]
+    total_pnl = sum(t.pnl for t in trades)
+    return {
+        "concept": concept or "ALL",
+        "trades": len(trades),
+        "wins": len(wins),
+        "losses": len(losses),
+        "win_rate": f"{len(wins)/len(trades)*100:.1f}%" if trades else "N/A",
+        "pnl": total_pnl,
+        "pnl_pct": f"{total_pnl/args.balance*100:+.2f}%",
+        "final_bal": args.balance + total_pnl,
+    }
+
+
+def print_comparison_table(summaries: list[dict], balance: float) -> None:
+    """Print a side-by-side comparison of all concept backtests."""
+    print(f"\n{'='*80}")
+    print(f"  COMPARISON TABLE — {len(summaries)} backtests")
+    print(f"{'='*80}")
+    header = f"{'Concept':<22} {'Trades':>6} {'Win':>4} {'Loss':>4} {'WR':>7} {'PnL':>10} {'PnL%':>8} {'Final':>10}"
+    print(header)
+    print("-" * 80)
+    for s in summaries:
+        line = (
+            f"{s['concept']:<22} {s['trades']:>6} {s['wins']:>4} {s['losses']:>4} "
+            f"{s['win_rate']:>7} {s['pnl']:>10.2f} {s['pnl_pct']:>8} {s['final_bal']:>10.2f}"
+        )
+        print(line)
+    print("-" * 80)
 
 
 def main() -> None:
@@ -142,13 +245,7 @@ def main() -> None:
         ltf_df.to_csv(out_path)
         print(f"Data saved to {out_path}")
 
-    # 2. Build multi-TF from LTF
-    print(f"Resampling {args.ltf} -> {args.mtf} + {args.htf}...")
-    df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf)
-    for tf, df in df_dict.items():
-        print(f"  {tf}: {len(df)} bars")
-
-    # 3. Config
+    # 2. Config
     config_path = PROJECT_ROOT / "config" / "config.json"
     risk_config_path = PROJECT_ROOT / "config" / "risk_config.json"
     config = load_json_config(str(config_path))
@@ -156,6 +253,7 @@ def main() -> None:
     config["timeframes"] = {"htf": args.htf, "mtf": args.mtf, "ltf": args.ltf}
     config["market_type"] = "crypto"
     config["decision_mode"] = "pa_engine"
+    config["_backtest_mode"] = True  # skip risk gate for raw strategy measurement
 
     # BTC 4H for altcoin correlation filter (parity with live scan_pair)
     pair_norm = args.pair.replace("/", "").upper()
@@ -165,46 +263,71 @@ def main() -> None:
         config["_btc_4h_df"] = btc_4h_df
         print(f"  BTC 4h: {len(btc_4h_df)} bars")
 
-    # 4. Run backtest
-    print(f"\nRunning PA Engine backtest on {args.pair}...")
-    print(f"  Balance: {args.balance} USDT | Risk: {args.risk_pct}% | Fee: {args.fee_pct}%")
-    print(f"  Hierarchy: {args.htf}/{args.mtf}/{args.ltf}\n")
+    trail_label = " | trail-only" if args.trail_only else ""
+    exit_label = f" | exit-tf: {args.exit_tf}" if args.exit_tf else ""
+    print(f"\n  Pair: {args.pair} | Days: {args.days} | TFs: {args.htf}/{args.mtf}/{args.ltf}{trail_label}{exit_label}")
+    print(f"  Balance: {args.balance} | Risk: {args.risk_pct}% | Fee: {args.fee_pct}%")
 
-    replay_cfg = SystemBacktestConfig(
-        window_size=220,
-        max_holding_candles=100,
-        spread_bps=2.0,
-    )
-    backtester = SystemBacktester(
-        slippage_pct=0.05,
-        fee_pct=args.fee_pct,
-        initial_balance=args.balance,
-        risk_per_trade_pct=args.risk_pct,
-        replay_config=replay_cfg,
-        signal_generator=pa_signal_generator,
-    )
+    # Fetch finer-grained data for exit simulation if requested
+    exit_df = None
+    if args.exit_tf:
+        exit_csv = f"data/{args.pair.replace('/', '_')}_{args.exit_tf}_{args.days}d.csv"
+        if Path(exit_csv).exists():
+            print(f"Loading exit data from {exit_csv}...")
+            from backtest.system_backtester import load_ohlcv_file
+            exit_df = load_ohlcv_file(exit_csv)
+        else:
+            print(f"Fetching {args.exit_tf} data for exit simulation...")
+            exit_df = fetch_ohlcv(
+                pair=args.pair,
+                timeframe=args.exit_tf,
+                days=args.days,
+                exchange_id=args.exchange,
+            )
+            # Auto-save for reuse
+            Path("data").mkdir(exist_ok=True)
+            exit_df.to_csv(exit_csv)
+            print(f"  Exit data saved to {exit_csv}")
+        print(f"  Exit bars: {len(exit_df)} ({args.exit_tf})")
 
-    result = backtester.run(
-        df_dict=df_dict,
-        config=config,
-        risk_config=risk_config,
-        ai_config={"enabled": False},
-        pair=args.pair,
-        result_name="PA Engine Backtest",
-    )
+    # 3. Run backtest(s)
+    ALL_CONCEPTS = ["ob_retest", "liq_sweep_reversal", "ftr_retest", "range_bounce", "po3_amd"]
 
-    # 5. Report
-    print(generate_text_report(result))
+    # --concepts flag: comma-separated list to use as combined active set
+    if args.concepts:
+        concept_list = [c.strip() for c in args.concepts.split(",")]
+        print(f"  Active concepts: {concept_list}")
+        sig_gen = make_concept_generator(concept_list)
+        label = f"PA ({'+'.join(concept_list)})"
+        trail_only = getattr(args, "trail_only", False)
+        if trail_only:
+            label += " [trail-only]"
+        replay_cfg = SystemBacktestConfig(window_size=220, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only)
+        bt = SystemBacktester(slippage_pct=0.05, fee_pct=args.fee_pct, initial_balance=args.balance,
+                              risk_per_trade_pct=args.risk_pct, replay_config=replay_cfg, signal_generator=sig_gen)
+        df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf)
+        result = bt.run(df_dict=df_dict, config=config, risk_config=risk_config,
+                        ai_config={"enabled": False}, pair=args.pair, result_name=label, exit_df=exit_df)
+        print(f"\n{'='*60}\n  {label}\n{'='*60}")
+        print(generate_text_report(result))
+        rp = generate_plotly_report(result, output_html=f"logs/bt_custom_{args.pair.replace('/', '_')}_{args.days}d.html")
+        if rp:
+            print(f"  Report: {rp}")
 
-    report_path = generate_plotly_report(
-        result,
-        output_html=f"logs/backtest_{args.pair.replace('/', '_')}_{args.days}d.html",
-    )
-    if report_path:
-        print(f"\nInteractive report: {report_path}")
+    elif args.all_concepts:
+        summaries = []
+        for c in ALL_CONCEPTS:
+            s = run_single_backtest(ltf_df, args, config, risk_config, concept=c, exit_df=exit_df)
+            summaries.append(s)
+        s = run_single_backtest(ltf_df, args, config, risk_config, concept=None, exit_df=exit_df)
+        summaries.append(s)
+        print_comparison_table(summaries, args.balance)
 
-    if result.trades:
-        print(f"\nTrade log: logs/ai_trade_outcomes.jsonl")
+    elif args.concept:
+        run_single_backtest(ltf_df, args, config, risk_config, concept=args.concept, exit_df=exit_df)
+
+    else:
+        run_single_backtest(ltf_df, args, config, risk_config, concept=None, exit_df=exit_df)
 
 
 if __name__ == "__main__":

@@ -46,8 +46,16 @@ def generate_text_report(result: BacktestResult) -> str:
         lines.extend([
             f"  Best Trade:   {best.pnl:+.2f} ({best.direction} {best.exit_reason})",
             f"  Worst Trade:  {worst.pnl:+.2f} ({worst.direction} {worst.exit_reason})",
-            "=" * 60,
         ])
+        # Exit reason breakdown
+        from collections import Counter
+        reasons = Counter(t.exit_reason for t in result.trades)
+        lines.append("-" * 60)
+        lines.append("  Exit Reasons:")
+        for reason, count in reasons.most_common():
+            pnl_sum = sum(t.pnl for t in result.trades if t.exit_reason == reason)
+            lines.append(f"    {reason:<20} {count:>3} trades  PnL: {pnl_sum:+.2f}")
+        lines.append("=" * 60)
 
     return "\n".join(lines)
 

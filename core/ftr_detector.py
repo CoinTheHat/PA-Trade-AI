@@ -47,6 +47,8 @@ def detect_ftr(
         df["ftr_strength"] = np.nan
         df["ftr_wick_high"] = np.nan
         df["ftr_wick_low"] = np.nan
+        df["ftr_confirm_bar"] = -1
+        df["ftr_wait_candles"] = 0
         if "ftr_mitigated" not in df.columns:
             df["ftr_mitigated"] = False
         return df
@@ -56,7 +58,6 @@ def detect_ftr(
     high = df["high"].values
     low = df["low"].values
 
-    # ATR
     tr = np.maximum(
         high - low,
         np.maximum(
@@ -73,103 +74,111 @@ def detect_ftr(
     ftr_strength = np.full(n, np.nan)
     ftr_wick_high = np.full(n, np.nan)
     ftr_wick_low = np.full(n, np.nan)
+    ftr_confirm_bar = np.full(n, -1, dtype=int)
+    ftr_wait_candles = np.zeros(n, dtype=int)
 
     for i in range(2, n - 2):
         if ftr[i] != 0:
             continue
         local_atr = max(atr[i], 1e-10)
 
-        # Try impulse lengths: 3, 2, or 1
         for imp_len in (3, 2, 1):
             imp_start = i - imp_len
             if imp_start < 0:
                 continue
             min_disp = 2.0 if imp_len == 1 else 1.5
 
-            # --- BULLISH FTR: bullish impulse → small bearish waiting ---
             bull_ok = True
             bull_total = 0.0
             for j in range(imp_start, i):
-                b = close[j] - open_[j]
-                if b <= 0:
+                body = close[j] - open_[j]
+                if body <= 0:
                     bull_ok = False
                     break
-                bull_total += b
+                bull_total += body
 
-            if bull_ok and bull_total >= local_atr * min_disp:
+            if bull_ok and bull_total >= local_atr * min_disp and close[i] < open_[i]:
                 avg_imp = bull_total / imp_len
-                # Waiting candle at [i]: bearish and small body
-                if close[i] < open_[i]:
-                    wait_body = open_[i] - close[i]
-                    if wait_body < avg_imp * 0.5:
-                        # Check for optional 2nd waiting candle or continuation
-                        cont_idx = i + 1
-                        zone_top = open_[i]
-                        zone_bot = close[i]
+                wait_body = open_[i] - close[i]
+                if wait_body < avg_imp * 0.5:
+                    cont_idx = i + 1
+                    zone_top = open_[i]
+                    zone_bot = close[i]
+                    wait_count = 1
 
-                        if cont_idx < n and close[cont_idx] < open_[cont_idx]:
-                            w2 = open_[cont_idx] - close[cont_idx]
-                            if w2 < avg_imp * 0.5:
-                                # 2nd waiting candle, expand zone
-                                zone_top = max(zone_top, open_[cont_idx])
-                                zone_bot = min(zone_bot, close[cont_idx])
-                                cont_idx = i + 2
+                    if cont_idx < n and close[cont_idx] < open_[cont_idx]:
+                        w2 = open_[cont_idx] - close[cont_idx]
+                        if w2 < avg_imp * 0.5:
+                            zone_top = max(zone_top, open_[cont_idx])
+                            zone_bot = min(zone_bot, close[cont_idx])
+                            cont_idx = i + 2
+                            wait_count = 2
 
-                        # Continuation: next candle must be bullish
-                        if cont_idx < n and close[cont_idx] > open_[cont_idx]:
-                            ftr[i] = 1
-                            ftr_top[i] = zone_top
-                            ftr_bottom[i] = zone_bot
-                            ftr_strength[i] = bull_total / local_atr
-                            # Wick = full candle range of waiting candle(s)
-                            if cont_idx == i + 2:  # 2 waiting candles
-                                ftr_wick_high[i] = max(high[i], high[i + 1])
-                                ftr_wick_low[i] = min(low[i], low[i + 1])
-                            else:
-                                ftr_wick_high[i] = high[i]
-                                ftr_wick_low[i] = low[i]
-                            break
+                    if cont_idx < n and close[cont_idx] > open_[cont_idx]:
+                        cont_body = close[cont_idx] - open_[cont_idx]
+                        strength = bull_total / local_atr
+                        strength += min(cont_body / local_atr, 1.0) * 0.25
+                        if wait_count == 1:
+                            strength += 0.15
+                        ftr[i] = 1
+                        ftr_top[i] = zone_top
+                        ftr_bottom[i] = zone_bot
+                        ftr_strength[i] = strength
+                        ftr_confirm_bar[i] = cont_idx
+                        ftr_wait_candles[i] = wait_count
+                        if wait_count == 2:
+                            ftr_wick_high[i] = max(high[i], high[i + 1])
+                            ftr_wick_low[i] = min(low[i], low[i + 1])
+                        else:
+                            ftr_wick_high[i] = high[i]
+                            ftr_wick_low[i] = low[i]
+                        break
 
-            # --- BEARISH FTR: bearish impulse → small bullish waiting ---
             bear_ok = True
             bear_total = 0.0
             for j in range(imp_start, i):
-                b = open_[j] - close[j]
-                if b <= 0:
+                body = open_[j] - close[j]
+                if body <= 0:
                     bear_ok = False
                     break
-                bear_total += b
+                bear_total += body
 
-            if bear_ok and bear_total >= local_atr * min_disp:
+            if bear_ok and bear_total >= local_atr * min_disp and close[i] > open_[i]:
                 avg_imp = bear_total / imp_len
-                # Waiting candle at [i]: bullish and small body
-                if close[i] > open_[i]:
-                    wait_body = close[i] - open_[i]
-                    if wait_body < avg_imp * 0.5:
-                        cont_idx = i + 1
-                        zone_top = close[i]
-                        zone_bot = open_[i]
+                wait_body = close[i] - open_[i]
+                if wait_body < avg_imp * 0.5:
+                    cont_idx = i + 1
+                    zone_top = close[i]
+                    zone_bot = open_[i]
+                    wait_count = 1
 
-                        if cont_idx < n and close[cont_idx] > open_[cont_idx]:
-                            w2 = close[cont_idx] - open_[cont_idx]
-                            if w2 < avg_imp * 0.5:
-                                zone_top = max(zone_top, close[cont_idx])
-                                zone_bot = min(zone_bot, open_[cont_idx])
-                                cont_idx = i + 2
+                    if cont_idx < n and close[cont_idx] > open_[cont_idx]:
+                        w2 = close[cont_idx] - open_[cont_idx]
+                        if w2 < avg_imp * 0.5:
+                            zone_top = max(zone_top, close[cont_idx])
+                            zone_bot = min(zone_bot, open_[cont_idx])
+                            cont_idx = i + 2
+                            wait_count = 2
 
-                        # Continuation: next candle must be bearish
-                        if cont_idx < n and close[cont_idx] < open_[cont_idx]:
-                            ftr[i] = -1
-                            ftr_top[i] = zone_top
-                            ftr_bottom[i] = zone_bot
-                            ftr_strength[i] = bear_total / local_atr
-                            if cont_idx == i + 2:
-                                ftr_wick_high[i] = max(high[i], high[i + 1])
-                                ftr_wick_low[i] = min(low[i], low[i + 1])
-                            else:
-                                ftr_wick_high[i] = high[i]
-                                ftr_wick_low[i] = low[i]
-                            break
+                    if cont_idx < n and close[cont_idx] < open_[cont_idx]:
+                        cont_body = open_[cont_idx] - close[cont_idx]
+                        strength = bear_total / local_atr
+                        strength += min(cont_body / local_atr, 1.0) * 0.25
+                        if wait_count == 1:
+                            strength += 0.15
+                        ftr[i] = -1
+                        ftr_top[i] = zone_top
+                        ftr_bottom[i] = zone_bot
+                        ftr_strength[i] = strength
+                        ftr_confirm_bar[i] = cont_idx
+                        ftr_wait_candles[i] = wait_count
+                        if wait_count == 2:
+                            ftr_wick_high[i] = max(high[i], high[i + 1])
+                            ftr_wick_low[i] = min(low[i], low[i + 1])
+                        else:
+                            ftr_wick_high[i] = high[i]
+                            ftr_wick_low[i] = low[i]
+                        break
 
     df["ftr"] = ftr
     df["ftr_top"] = ftr_top
@@ -177,13 +186,19 @@ def detect_ftr(
     df["ftr_strength"] = ftr_strength
     df["ftr_wick_high"] = ftr_wick_high
     df["ftr_wick_low"] = ftr_wick_low
+    df["ftr_confirm_bar"] = ftr_confirm_bar
+    df["ftr_wait_candles"] = ftr_wait_candles
     if "ftr_mitigated" not in df.columns:
         df["ftr_mitigated"] = False
 
     detected = int(np.sum(ftr != 0))
     if detected > 0:
-        logger.debug("FTR zones detected: %d (bullish=%d, bearish=%d)",
-                      detected, int(np.sum(ftr == 1)), int(np.sum(ftr == -1)))
+        logger.debug(
+            "FTR zones detected: %d (bullish=%d, bearish=%d)",
+            detected,
+            int(np.sum(ftr == 1)),
+            int(np.sum(ftr == -1)),
+        )
 
     return df
 
@@ -209,13 +224,9 @@ def check_ftr_mitigation(df: pd.DataFrame) -> pd.DataFrame:
     active = []  # (idx, direction, top, bottom)
 
     for i in range(n):
-        # Register new FTR zones
         if ftr_vals[i] != 0 and not mitigated[i]:
-            active.append((i, int(ftr_vals[i]),
-                           float(ftr_top_vals[i]),
-                           float(ftr_bottom_vals[i])))
+            active.append((i, int(ftr_vals[i]), float(ftr_top_vals[i]), float(ftr_bottom_vals[i])))
 
-        # Check mitigation for all active zones at current bar
         remaining = []
         for idx, direction, top, bottom in active:
             if direction == 1 and close[i] < bottom:
@@ -234,7 +245,7 @@ def get_active_ftrs(df: pd.DataFrame, lookback: int = 150) -> list[dict]:
     """Return list of unmitigated FTR zones within the last lookback candles.
 
     Returns list of dicts sorted by proximity to current price (closest first):
-        {index, direction, top, bottom, strength, age}
+        {index, direction, top, bottom, strength, age, touches}
     """
     if "ftr" not in df.columns:
         detect_ftr(df)
@@ -242,6 +253,8 @@ def get_active_ftrs(df: pd.DataFrame, lookback: int = 150) -> list[dict]:
         check_ftr_mitigation(df)
 
     close_vals = df["close"].values
+    high_vals = df["high"].values
+    low_vals = df["low"].values
     current_price = float(close_vals[-1])
     start_idx = max(0, len(df) - lookback)
     active = []
@@ -253,6 +266,8 @@ def get_active_ftrs(df: pd.DataFrame, lookback: int = 150) -> list[dict]:
     ftr_strength_vals = df["ftr_strength"].values
     ftr_wh = df["ftr_wick_high"].values if "ftr_wick_high" in df.columns else np.full(len(df), np.nan)
     ftr_wl = df["ftr_wick_low"].values if "ftr_wick_low" in df.columns else np.full(len(df), np.nan)
+    ftr_confirm = df["ftr_confirm_bar"].values if "ftr_confirm_bar" in df.columns else np.full(len(df), -1)
+    ftr_wait = df["ftr_wait_candles"].values if "ftr_wait_candles" in df.columns else np.zeros(len(df), dtype=int)
     n = len(df)
 
     for i in range(start_idx, n):
@@ -263,6 +278,22 @@ def get_active_ftrs(df: pd.DataFrame, lookback: int = 150) -> list[dict]:
             strength = float(str_val) if not np.isnan(str_val) else 0.0
             wh = float(ftr_wh[i]) if not np.isnan(ftr_wh[i]) else top
             wl = float(ftr_wl[i]) if not np.isnan(ftr_wl[i]) else bottom
+            confirm_bar = int(ftr_confirm[i]) if not np.isnan(ftr_confirm[i]) else -1
+            wait_candles = int(ftr_wait[i]) if not np.isnan(ftr_wait[i]) else 0
+
+            touches = 0
+            j = confirm_bar + 1 if confirm_bar >= 0 else i + 2
+            while j < n:
+                bar_h = high_vals[j]
+                bar_l = low_vals[j]
+                if bar_l <= top and bar_h >= bottom:
+                    touches += 1
+                    while j + 1 < n and low_vals[j + 1] <= top and high_vals[j + 1] >= bottom:
+                        j += 1
+                j += 1
+
+            if touches >= 3:
+                continue
 
             active.append({
                 "index": i,
@@ -272,10 +303,12 @@ def get_active_ftrs(df: pd.DataFrame, lookback: int = 150) -> list[dict]:
                 "strength": strength,
                 "wick_high": wh,
                 "wick_low": wl,
+                "confirm_bar": confirm_bar,
+                "wait_candles": wait_candles,
+                "touches": touches,
                 "age": n - 1 - i,
             })
 
-    # Sort by proximity to current price
     active.sort(key=lambda x: abs((x["top"] + x["bottom"]) / 2 - current_price))
 
     logger.debug("Active FTR zones: %d within lookback=%d", len(active), lookback)

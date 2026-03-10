@@ -189,6 +189,8 @@ class MarketScanner:
 
         # PO3 cooldown: persists across PAEngine instantiations
         self._po3_cooldown: dict[str, int] = {}
+        # SFP state machine: pending setups + used levels
+        self._sfp_cooldown: dict = {"pending": [], "used_levels": []}
 
         # AI Stateful Memory: {pair: "saved note"}
         self.ai_memory: dict[str, str] = {}
@@ -883,7 +885,7 @@ class MarketScanner:
                     except Exception:
                         pass
 
-            pa_engine = PAEngine(config, self.risk_config, po3_cooldown=self._po3_cooldown)
+            pa_engine = PAEngine(config, self.risk_config, po3_cooldown=self._po3_cooldown, sfp_cooldown=self._sfp_cooldown)
             pa_result = pa_engine.scan(df_dict, pair, config.get("market_type", "crypto"), btc_df=btc_df)
 
             if pa_result.best_match:
@@ -909,7 +911,7 @@ class MarketScanner:
                         "zone_top": match.primary_zone.top,
                         "zone_bottom": match.primary_zone.bottom,
                         "bias_alignment": match.metadata.get("bias_alignment", 0),
-                        "market_entry": match.concept_name in ("liq_sweep_reversal",),
+                        "market_entry": match.metadata.get("market_entry", False),
                     },
                 )
 

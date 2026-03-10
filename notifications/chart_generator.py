@@ -81,6 +81,9 @@ CLR_SR = "#78909C"  # Blue-grey — S/R channel zones
 
 # Max levels to draw (prevent clutter)
 MAX_LEVELS = 4
+MAX_RIGHT_LABELS = 12
+RIGHT_LABEL_MARGIN_BARS = 26
+RIGHT_LABEL_MIN_GAP_FRAC = 0.038  # wider gap prevents label overlap on tight charts
 
 
 def generate_chart(
@@ -631,8 +634,9 @@ def generate_chart(
             ax.set_ylim(new_min - padding, new_max + padding)
 
         # ── Expand right margin for labels ───────────────────────────
-        x_max = n_bars + 18
+        x_max = n_bars + RIGHT_LABEL_MARGIN_BARS
         ax.set_xlim(right=x_max)
+        _relayout_right_edge_labels(ax, n_bars)
 
         # ── Save ─────────────────────────────────────────────────────
         safe_pair = pair.replace("/", "").replace(":", "")
@@ -654,6 +658,152 @@ def generate_chart(
 
 # ── Helper functions ──────────────────────────────────────────────────────
 
+def _normalize_right_label_text(text: str) -> str:
+    """Shorten noisy right-edge labels before layout."""
+    cleaned = " ".join((text or "").split())
+    upper = cleaned.upper()
+    if not cleaned:
+        return cleaned
+    if cleaned.startswith("$"):
+        return f"PX {cleaned}"
+
+    tagged_tokens = ("STOP", "TP", "S2", "S:", "R:", "RANGE", "OB", "FVG", "FTR", "S/R")
+    if "$" in cleaned and not any(token in upper for token in tagged_tokens):
+        return f"ENTRY {cleaned[cleaned.index('$') :]}"
+    if upper.startswith("S:"):
+        return cleaned.replace("S:", "S", 1)
+    if upper.startswith("R:"):
+        return cleaned.replace("R:", "R", 1)
+    return cleaned
+
+
+def _right_label_priority(text: str) -> int:
+    """Rank labels so trade-critical levels survive when the rail is crowded."""
+    label = _normalize_right_label_text(text).upper()
+    if label.startswith("ENTRY"):
+        return 130
+    if label.startswith("STOP"):
+        return 129
+    if label.startswith("TP"):
+        return 128
+    if label.startswith("S2 SL"):
+        return 117
+    if label.startswith("S2 TP"):
+        return 116
+    if label.startswith("S2"):
+        return 118
+    if label.startswith("PX"):
+        return 90
+    if label.startswith("S ") or label.startswith("R "):
+        return 78
+    if label.startswith("RANGE"):
+        return 55
+    if label.startswith("FTR"):
+        return 32
+    if label.startswith("FVG"):
+        return 30
+    if label.startswith("OB"):
+        return 28
+    if label.startswith("S/R"):
+        return 26
+    return 20
+
+
+def _relayout_right_edge_labels(ax, n_bars: int) -> None:
+    """Move right-edge price labels onto a spaced rail with connectors."""
+    right_texts = []
+    for seq, text_obj in enumerate(list(ax.texts)):
+        x_pos, y_pos = text_obj.get_position()
+        if not isinstance(x_pos, (int, float)) or not isinstance(y_pos, (int, float)):
+            continue
+        if x_pos < n_bars:
+            continue
+
+        cleaned = _normalize_right_label_text(text_obj.get_text())
+        text_obj.set_text(cleaned)
+        right_texts.append({
+            "text_obj": text_obj,
+            "source_y": float(y_pos),
+            "color": text_obj.get_color(),
+            "priority": _right_label_priority(cleaned),
+            "seq": seq,
+        })
+
+    if not right_texts:
+        return
+
+    y_min, y_max = ax.get_ylim()
+    y_span = max(y_max - y_min, 1e-9)
+    min_gap = y_span * RIGHT_LABEL_MIN_GAP_FRAC
+    lower = y_min + (y_span * 0.02)
+    upper = y_max - (y_span * 0.02)
+
+    selected = []
+    for item in sorted(right_texts, key=lambda label: (-label["priority"], label["source_y"], label["seq"])):
+        if any(
+            abs(item["source_y"] - kept["source_y"]) < (min_gap * 0.6)
+            and kept["priority"] >= item["priority"]
+            for kept in selected
+        ):
+            item["text_obj"].set_visible(False)
+            continue
+        selected.append(item)
+
+    if len(selected) > MAX_RIGHT_LABELS:
+        for item in selected[MAX_RIGHT_LABELS:]:
+            item["text_obj"].set_visible(False)
+        selected = selected[:MAX_RIGHT_LABELS]
+
+    selected.sort(key=lambda label: label["source_y"])
+    laid_out_y = []
+    for item in selected:
+        target_y = min(max(item["source_y"], lower), upper)
+        if laid_out_y:
+            target_y = max(target_y, laid_out_y[-1] + min_gap)
+        laid_out_y.append(target_y)
+
+    if laid_out_y:
+        if laid_out_y[-1] > upper:
+            laid_out_y[-1] = upper
+            for idx in range(len(laid_out_y) - 2, -1, -1):
+                laid_out_y[idx] = min(laid_out_y[idx], laid_out_y[idx + 1] - min_gap)
+        if laid_out_y[0] < lower:
+            laid_out_y[0] = lower
+            for idx in range(1, len(laid_out_y)):
+                laid_out_y[idx] = max(laid_out_y[idx], laid_out_y[idx - 1] + min_gap)
+
+    line_start_x = n_bars - 0.4
+    elbow_x = n_bars + 1.4
+    text_x = n_bars + 2.2
+
+    for item, label_y in zip(selected, laid_out_y):
+        text_obj = item["text_obj"]
+        source_y = item["source_y"]
+        text_obj.set_visible(True)
+        text_obj.set_position((text_x, label_y))
+        text_obj.set_ha("left")
+        text_obj.set_va("center")
+        text_obj.set_clip_on(False)
+        text_obj.set_zorder(7)
+
+        # Trade labels (Entry/SL/TP) get opaque background for visibility
+        is_trade_label = item["priority"] >= 128
+        text_obj.set_bbox({
+            "boxstyle": "round,pad=0.22",
+            "facecolor": "#0d1117",
+            "edgecolor": item["color"],
+            "linewidth": 1.2 if is_trade_label else 0.8,
+            "alpha": 0.85 if is_trade_label else 0.18,
+        })
+        ax.plot(
+            [line_start_x, elbow_x, text_x - 0.15],
+            [source_y, source_y, label_y],
+            color=item["color"],
+            linewidth=1.2 if is_trade_label else 0.85,
+            alpha=0.7 if is_trade_label else 0.35,
+            zorder=6,
+            clip_on=False,
+        )
 
 _TF_MINUTES = {
     "1m": 1, "5m": 5, "15m": 15, "30m": 30,
