@@ -113,6 +113,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--concepts", default=None, help="Comma-separated concepts (e.g. ob_retest,po3_amd,ftr_retest)")
     p.add_argument("--trail-only", action="store_true", help="After TP1, no TP2 -- just trail the remaining half")
     p.add_argument("--exit-tf", default=None, help="Finer TF for exit simulation (e.g. 5m). Fetches extra data.")
+    p.add_argument("--debug-log", action="store_true", help="Save all BT_DBG + PA debug output to logs/bt_debug_<concept>_<pair>_<days>d.log")
     return p.parse_args()
 
 
@@ -227,6 +228,40 @@ def main() -> None:
         ]:
             logging.getLogger(name).setLevel(logging.WARNING)
 
+    # --debug-log: tee all print + PA debug output to file
+    _debug_log_file = None
+    if getattr(args, "debug_log", False):
+        concept_tag = args.concepts or args.concept or "all"
+        if concept_tag and "," in str(concept_tag):
+            concept_tag = concept_tag.replace(",", "+")
+        pair_tag = args.pair.replace("/", "_")
+        log_path = f"logs/bt_debug_{concept_tag}_{pair_tag}_{args.days}d.log"
+        Path("logs").mkdir(exist_ok=True)
+        _debug_log_file = open(log_path, "w", encoding="utf-8")
+
+        # Redirect print to both stdout and file
+        import builtins
+        _orig_print = builtins.print
+        def _tee_print(*a, **kw):
+            _orig_print(*a, **kw)
+            kw_file = {k: v for k, v in kw.items() if k != "file"}
+            _orig_print(*a, file=_debug_log_file, flush=True, **kw_file)
+        builtins.print = _tee_print
+
+        # Also capture PA engine / signal_validator debug logs to file
+        file_handler = logging.FileHandler(log_path, mode="a", encoding="utf-8")
+        file_handler.setLevel(logging.DEBUG)
+        file_handler.setFormatter(logging.Formatter("%(name)s: %(message)s"))
+        for name in [
+            "core.pa_engine", "core.signal_validator",
+            "backtest.system_backtester", "backtest.backtester",
+        ]:
+            lg = logging.getLogger(name)
+            lg.addHandler(file_handler)
+            lg.setLevel(logging.DEBUG)
+
+        _orig_print(f"  Debug log: {log_path}")
+
     # 1. Get data
     if args.load_data:
         print(f"Loading data from {args.load_data}...")
@@ -329,6 +364,14 @@ def main() -> None:
 
     else:
         run_single_backtest(ltf_df, args, config, risk_config, concept=None, exit_df=exit_df)
+
+
+    # Close debug log file
+    if _debug_log_file is not None:
+        import builtins
+        builtins.print = _orig_print  # noqa: F821
+        _debug_log_file.close()
+        print(f"  Debug log saved: {log_path}")
 
 
 if __name__ == "__main__":
