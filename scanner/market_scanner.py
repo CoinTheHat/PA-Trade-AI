@@ -1496,7 +1496,9 @@ class MarketScanner:
             for s_idx, s in enumerate(setups[:2], 1):
                 _sig = s["signal"]
                 _conf = s["confidence"]
-                _concept = s.get("concept_name", f"setup_{s_idx}")
+                from notifications.signal_formatter import CONCEPT_DISPLAY
+                _concept_raw = s.get("concept_name", f"setup_{s_idx}")
+                _concept = CONCEPT_DISPLAY.get(_concept_raw, _concept_raw.replace("_", " ").title())
                 _analysis = s.get("analysis", "")[:300]
                 _dir_emoji = "\U0001f7e2" if _sig.direction == "long" else "\U0001f534"
                 _dir_text = "LONG (Al\u0131\u015f)" if _sig.direction == "long" else "SHORT (Sat\u0131\u015f)"
@@ -1622,12 +1624,17 @@ class MarketScanner:
                 lines.append(f"\U0001f4cd <b>Limit Giri\u015f B\u00f6lgeleri:</b>")
                 for lz in limit_zones[:4]:
                     _lz_dir = "\U0001f7e2 LONG" if lz.direction == "long" else "\U0001f534 SHORT"
+                    _lz_tp_str = ""
+                    if lz.take_profit:
+                        _lz_tp_str = f"TP1: {_fmt_price(lz.take_profit[0])}"
+                        if len(lz.take_profit) > 1:
+                            _lz_tp_str += f" | TP2: {_fmt_price(lz.take_profit[1])}"
                     lines.append(
                         f"\u2022 {lz.label} | {_lz_dir} | "
                         f"Giri\u015f: {_fmt_price(lz.entry_price)} | "
                         f"SL: {_fmt_price(lz.stop_loss)} | "
+                        f"{_lz_tp_str} | "
                         f"R:R: {lz.risk_reward:.1f} | "
-                        f"Skor: {lz.score} | "
                         f"Uzakl\u0131k: %{lz.distance_pct:.1f}"
                     )
         elif has_setup and signal:
@@ -1710,12 +1717,17 @@ class MarketScanner:
                 lines.append(f"\U0001f4cd <b>Limit Giri\u015f B\u00f6lgeleri:</b>")
                 for lz in limit_zones[:4]:
                     _lz_dir = "\U0001f7e2 LONG" if lz.direction == "long" else "\U0001f534 SHORT"
+                    _lz_tp_str = ""
+                    if lz.take_profit:
+                        _lz_tp_str = f"TP1: {_fmt_price(lz.take_profit[0])}"
+                        if len(lz.take_profit) > 1:
+                            _lz_tp_str += f" | TP2: {_fmt_price(lz.take_profit[1])}"
                     lines.append(
                         f"\u2022 {lz.label} | {_lz_dir} | "
                         f"Giri\u015f: {_fmt_price(lz.entry_price)} | "
                         f"SL: {_fmt_price(lz.stop_loss)} | "
+                        f"{_lz_tp_str} | "
                         f"R:R: {lz.risk_reward:.1f} | "
-                        f"Skor: {lz.score} | "
                         f"Uzakl\u0131k: %{lz.distance_pct:.1f}"
                     )
 

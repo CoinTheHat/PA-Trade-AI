@@ -31,6 +31,7 @@ from notifications.signal_formatter import (
     format_leverage_keyboard,
     format_amount_keyboard,
     format_confirmation,
+    CONCEPT_DISPLAY,
 )
 from notifications.approval_handler import ApprovalHandler
 
@@ -560,7 +561,8 @@ class TelegramBot:
         for i, s in enumerate(setups[:2], 1):
             sig = s.get("signal")
             if sig:
-                concept = s.get("concept_name", f"s{i}")
+                _concept_raw = s.get("concept_name", f"s{i}")
+                concept = CONCEPT_DISPLAY.get(_concept_raw, _concept_raw.replace("_", " ").title())
                 conf = s.get("confidence", 0)
                 rows.append([
                     InlineKeyboardButton(
