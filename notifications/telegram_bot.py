@@ -69,12 +69,11 @@ class TelegramBot:
         # expected Conflict errors.  Suppress ALL internal telegram loggers that
         # might print these tracebacks.
         for _nl in (
-            "telegram.ext._utils.networkloop",
-            "telegram.ext._updater",
-            "telegram._bot",
-            "telegram.ext._extbot",
-            "telegram.request._baserequest",
-            "telegram.request._httpxrequest",
+            "telegram.ext.Updater",           # default_error_callback traceback
+            "telegram.Bot",
+            "telegram.ext.Extbot",
+            "telegram.request.Baserequest",
+            "telegram.request.Httpxrequest",
         ):
             _l = logging.getLogger(_nl)
             _l.setLevel(logging.CRITICAL)
