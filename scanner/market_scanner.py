@@ -422,6 +422,7 @@ class MarketScanner:
 
         self.approval_handler = ApprovalHandler(
             order_manager=self.order_manager,
+            position_manager=self.position_manager,
             journal=self.journal,
             timeout_minutes=tg_config.get("approval_timeout_minutes", 30),
         )
@@ -2364,6 +2365,12 @@ class MarketScanner:
                         leverage=auto_max_lev,
                         amount_usdt=amount_usdt,
                     )
+
+                    # Register TP2 + original amount for PositionManager lifecycle
+                    if result and result.status != "failed" and self.position_manager:
+                        tp2 = result.raw.get("_tp2")
+                        orig_amt = result.raw.get("_original_amount", 0.0)
+                        self.position_manager.register_trade(signal.pair, tp2=tp2, original_amount=orig_amt)
 
                     if self.telegram and result:
                         await self.telegram.send_message(

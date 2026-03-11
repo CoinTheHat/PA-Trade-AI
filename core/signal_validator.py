@@ -232,10 +232,14 @@ def check_commission_slippage(
     if effective_risk <= 0:
         return False, {"reason": "slippage_eliminates_risk"}
 
-    # Calculate net RR using TP1 (conservative)
+    # Calculate net RR using weighted TP1+TP2 (33% partial at TP1, 67% at TP2)
     if tps:
         tp1_dist = abs(tps[0] - effective_entry) - commission_cost
-        net_rr = tp1_dist / effective_risk if effective_risk > 0 else 0
+        if len(tps) >= 2:
+            tp2_dist = abs(tps[1] - effective_entry) - commission_cost
+            net_rr = (0.33 * max(tp1_dist, 0) + 0.67 * max(tp2_dist, 0)) / effective_risk
+        else:
+            net_rr = tp1_dist / effective_risk if effective_risk > 0 else 0
     else:
         net_rr = 0
 

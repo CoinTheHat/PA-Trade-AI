@@ -243,7 +243,7 @@ class SystemBacktester(Backtester):
                     pnl -= fee
                     pnl += current_trade.get("partial_pnl", 0.0)
                     fee += current_trade.get("partial_fee", 0.0)
-                    total_amount = current_trade["amount"] + (current_trade["amount"] if current_trade.get("partial_realized") else 0)
+                    total_amount = current_trade.get("original_amount", current_trade["amount"] * 2 if current_trade.get("partial_realized") else current_trade["amount"])
                     pnl_pct = (pnl / (current_trade["entry_price"] * total_amount)) * 100
                     self._finalize_excursion_metrics(current_trade, exit_price)
                     trade = BacktestTrade(
@@ -266,15 +266,38 @@ class SystemBacktester(Backtester):
                         mae_r=current_trade.get("mae_r", 0.0),
                         mfe_r=current_trade.get("mfe_r", 0.0),
                         mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
+                        concept=current_trade.get("concept", ""),
+                        tp1_taken=bool(current_trade.get("tp1_taken")),
+                        be_moved=bool(current_trade.get("be_moved")),
+                        trail_updates=current_trade.get("trail_updates", 0),
                     )
                     trades.append(trade)
                     self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
-                    # Enhanced exit debug
+                    # Enhanced exit debug with trade lifecycle
+                    init_sl = current_trade.get("initial_stop_loss", 0)
+                    final_sl = float(current_trade.get("stop_loss", init_sl))
+                    entry_p = current_trade["entry_price"]
+                    risk_abs = abs(entry_p - init_sl)
+                    sl_moved_r = abs(final_sl - init_sl) / risk_abs if risk_abs > 0 else 0
+                    partial_pnl_val = current_trade.get("partial_pnl", 0.0)
+                    remaining_pnl = pnl - partial_pnl_val
+                    tp1_flag = "Y" if current_trade.get("tp1_taken") else "N"
+                    be_flag = "Y" if current_trade.get("be_moved") else "N"
+                    trail_n = current_trade.get("trail_updates", 0)
+                    mfe_r = current_trade.get("mfe_r", 0)
+                    mae_r = current_trade.get("mae_r", 0)
+                    mfe_cap = current_trade.get("mfe_capture_pct", 0)
+                    # MFE waste: how much R was left on the table
+                    realized_r = (pnl / (risk_abs * total_amount)) if (risk_abs > 0 and total_amount > 0) else 0
+                    mfe_waste = mfe_r - realized_r if mfe_r > realized_r else 0
+
                     print(f"  <<< EXIT #{len(trades)} @ {exit_bar_time} | {exit_reason} "
                           f"| exit={exit_price:.2f} PnL={pnl:+.2f} ({pnl_pct:+.2f}%) "
-                          f"| bars={bars_in_trade} MFE={current_trade.get('mfe_r', 0):.2f}R "
-                          f"MAE={current_trade.get('mae_r', 0):.2f}R "
-                          f"| MFE_cap={current_trade.get('mfe_capture_pct', 0):.0f}%")
+                          f"| bars={bars_in_trade}")
+                    print(f"      SL: {init_sl:.2f} → {final_sl:.2f} (moved {sl_moved_r:.1f}R) "
+                          f"| TP1={tp1_flag} BE={be_flag} trail_updates={trail_n}")
+                    print(f"      MFE={mfe_r:.2f}R MAE={mae_r:.2f}R capture={mfe_cap:.0f}% waste={mfe_waste:.2f}R "
+                          f"| partial_pnl={partial_pnl_val:+.2f} remaining={remaining_pnl:+.2f}")
 
                     balance += pnl
                     equity_curve.append(balance)
@@ -491,6 +514,7 @@ class SystemBacktester(Backtester):
                 "initial_stop_loss": float(signal.stop_loss),
                 "take_profit": [float(tp) for tp in tp_list],
                 "amount": amount,
+                "original_amount": amount,
                 "entry_time": fill_time,
                 "rr": round(rr, 2),
                 "confidence": int(signal.confidence_score),
@@ -498,6 +522,8 @@ class SystemBacktester(Backtester):
                 "strategy_name": signal.strategy_name,
                 "max_favorable_abs": 0.0,
                 "max_adverse_abs": 0.0,
+                "trail_updates": 0,
+                "concept": concept,
             }
             bars_in_trade = 0
 
@@ -521,7 +547,7 @@ class SystemBacktester(Backtester):
                         pnl2 -= fee2
                         pnl2 += current_trade.get("partial_pnl", 0.0)
                         fee2 += current_trade.get("partial_fee", 0.0)
-                        ta2 = current_trade["amount"] + (current_trade["amount"] if current_trade.get("partial_realized") else 0)
+                        ta2 = current_trade.get("original_amount", current_trade["amount"] * 2 if current_trade.get("partial_realized") else current_trade["amount"])
                         self._finalize_excursion_metrics(current_trade, ex_p)
                         trade = BacktestTrade(
                             entry_time=current_trade["entry_time"],
@@ -543,6 +569,10 @@ class SystemBacktester(Backtester):
                             mae_r=current_trade.get("mae_r", 0.0),
                             mfe_r=current_trade.get("mfe_r", 0.0),
                             mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
+                            concept=current_trade.get("concept", ""),
+                            tp1_taken=bool(current_trade.get("tp1_taken")),
+                            be_moved=bool(current_trade.get("be_moved")),
+                            trail_updates=current_trade.get("trail_updates", 0),
                         )
                         trades.append(trade)
                         self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
@@ -567,7 +597,7 @@ class SystemBacktester(Backtester):
                 pnl = (current_trade["entry_price"] - exit_price) * current_trade["amount"]
             pnl += current_trade.get("partial_pnl", 0.0)
             self._finalize_excursion_metrics(current_trade, exit_price)
-            total_amount = current_trade["amount"] + (current_trade["amount"] if current_trade.get("partial_realized") else 0)
+            total_amount = current_trade.get("original_amount", current_trade["amount"] * 2 if current_trade.get("partial_realized") else current_trade["amount"])
             trade = BacktestTrade(
                 entry_time=current_trade["entry_time"],
                 exit_time=ltf_df.index[-1],
@@ -587,6 +617,10 @@ class SystemBacktester(Backtester):
                 mae_r=current_trade.get("mae_r", 0.0),
                 mfe_r=current_trade.get("mfe_r", 0.0),
                 mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
+                concept=current_trade.get("concept", ""),
+                tp1_taken=bool(current_trade.get("tp1_taken")),
+                be_moved=bool(current_trade.get("be_moved")),
+                trail_updates=current_trade.get("trail_updates", 0),
             )
             trades.append(trade)
             self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)

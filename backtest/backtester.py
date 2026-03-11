@@ -45,6 +45,10 @@ class BacktestTrade:
     mae_r: float = 0.0
     mfe_r: float = 0.0
     mfe_capture_pct: float = 0.0
+    concept: str = ""
+    tp1_taken: bool = False
+    be_moved: bool = False
+    trail_updates: int = 0
 
 
 @dataclass
@@ -174,7 +178,7 @@ class Backtester:
                     pnl -= fee
                     pnl += current_trade.get("partial_pnl", 0.0)
                     fee += current_trade.get("partial_fee", 0.0)
-                    total_amount = current_trade["amount"] + (current_trade["amount"] if current_trade.get("partial_realized") else 0)
+                    total_amount = current_trade.get("original_amount", current_trade["amount"] * 2 if current_trade.get("partial_realized") else current_trade["amount"])
                     pnl_pct = (pnl / (current_trade["entry_price"] * total_amount)) * 100
                     self._finalize_excursion_metrics(current_trade, exit_price)
 
@@ -198,6 +202,10 @@ class Backtester:
                         mae_r=current_trade.get("mae_r", 0.0),
                         mfe_r=current_trade.get("mfe_r", 0.0),
                         mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
+                        concept=current_trade.get("concept", ""),
+                        tp1_taken=bool(current_trade.get("tp1_taken")),
+                        be_moved=bool(current_trade.get("be_moved")),
+                        trail_updates=current_trade.get("trail_updates", 0),
                     )
                     trades.append(trade)
                     self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", strategy.name), pair=pair)
@@ -252,6 +260,7 @@ class Backtester:
                         "initial_stop_loss": entry_setup.stop_loss,
                         "take_profit": tp_list,
                         "amount": amount,
+                        "original_amount": amount,
                         "entry_time": bar_time,
                         "rr": round(rr, 2),
                         "confidence": 0,
@@ -259,6 +268,7 @@ class Backtester:
                         "strategy_name": strategy.name,
                         "max_favorable_abs": 0.0,
                         "max_adverse_abs": 0.0,
+                        "trail_updates": 0,
                     }
                     bars_in_trade = 0
                     balance -= fee
@@ -279,7 +289,7 @@ class Backtester:
             pnl += current_trade.get("partial_pnl", 0.0)
             self._finalize_excursion_metrics(current_trade, exit_price)
 
-            total_amount = current_trade["amount"] + (current_trade["amount"] if current_trade.get("partial_realized") else 0)
+            total_amount = current_trade.get("original_amount", current_trade["amount"] * 2 if current_trade.get("partial_realized") else current_trade["amount"])
             trade = BacktestTrade(
                 entry_time=current_trade["entry_time"],
                 exit_time=ltf_df.index[-1],
@@ -297,6 +307,10 @@ class Backtester:
                 mae_r=current_trade.get("mae_r", 0.0),
                 mfe_r=current_trade.get("mfe_r", 0.0),
                 mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
+                concept=current_trade.get("concept", ""),
+                tp1_taken=bool(current_trade.get("tp1_taken")),
+                be_moved=bool(current_trade.get("be_moved")),
+                trail_updates=current_trade.get("trail_updates", 0),
             )
             trades.append(trade)
             self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", strategy.name), pair=pair)
@@ -306,7 +320,7 @@ class Backtester:
         return self._build_result(strategy, pair, ltf_key, ltf_df, trades, equity_curve, balance)
 
     def _realize_partial_close(self, trade: dict, spread_bps: float | None = None) -> None:
-        """Realize TP1 on half the position once partial mode is active."""
+        """Realize TP1 on 1/3 of the position once partial mode is active."""
         if not trade.get("partial_taken") or trade.get("partial_realized"):
             return
 
@@ -318,18 +332,18 @@ class Backtester:
                 tp1, trade["direction"], closing=True, spread_bps=spread_bps,
             )
 
-        half = trade["amount"] / 2.0
+        partial_amount = trade["amount"] / 3.0
         if trade["direction"] == "long":
-            partial_pnl = (partial_price - trade["entry_price"]) * half
+            partial_pnl = (partial_price - trade["entry_price"]) * partial_amount
         else:
-            partial_pnl = (trade["entry_price"] - partial_price) * half
+            partial_pnl = (trade["entry_price"] - partial_price) * partial_amount
 
-        partial_fee = partial_price * half * (self.fee_pct / 100)
+        partial_fee = partial_price * partial_amount * (self.fee_pct / 100)
         partial_pnl -= partial_fee
         trade["partial_realized"] = True
         trade["partial_pnl"] = partial_pnl
         trade["partial_fee"] = partial_fee
-        trade["amount"] = half
+        trade["amount"] = trade["amount"] - partial_amount  # remaining 2/3
 
     def _update_trailing_stop_after_bar(
         self, trade: dict, bar_high: float, bar_low: float, risk: float,
@@ -342,7 +356,7 @@ class Backtester:
         if risk <= 0:
             return
 
-        trail_distance = risk * 2.5  # wide trail → better TP2 capture (was 1.5)
+        trail_distance = risk * 2.0  # tighter trail for better MFE capture (was 2.5)
         sl = float(trade["stop_loss"])
         old_sl = sl
         if trade["direction"] == "long":
@@ -357,7 +371,8 @@ class Backtester:
                 sl = trail_sl
 
         if sl != old_sl:
-            print(f"BT_DBG: TRAILING_STOP updated SL={sl:.2f} (was {old_sl:.2f})")
+            trade["trail_updates"] = trade.get("trail_updates", 0) + 1
+            print(f"BT_DBG: TRAILING_STOP #{trade['trail_updates']} SL={sl:.2f} (was {old_sl:.2f})")
 
     def _update_excursions(self, trade: dict, bar) -> None:
         """Track MAE/MFE stats using intrabar high/low."""
@@ -426,6 +441,10 @@ class Backtester:
             "mfe_r": trade.mfe_r,
             "mae_r": trade.mae_r,
             "mfe_capture_pct": trade.mfe_capture_pct,
+            "concept": trade.concept,
+            "tp1_taken": trade.tp1_taken,
+            "be_moved": trade.be_moved,
+            "trail_updates": trade.trail_updates,
         }
         try:
             os.makedirs("logs", exist_ok=True)
@@ -483,33 +502,37 @@ class Backtester:
         if tp_hit:
             if not already_partial and tp2:
                 trade["partial_taken"] = True
-                trade["stop_loss"] = entry
-                trade["breakeven_moved"] = True
-                print(f"BT_DBG: PARTIAL_CLOSE {direction} TP1={tp1:.2f} | SL->BE={entry:.2f}")
+                trade["tp1_taken"] = True
+                # Deferred BE: keep original SL, don't move to entry yet
+                print(f"BT_DBG: PARTIAL_CLOSE {direction} TP1={tp1:.2f} | SL stays={sl:.2f} (deferred BE)")
 
                 if direction == "long":
-                    same_bar_be_hit = bar_low <= entry
                     same_bar_tp2_hit = bar_high >= tp2
                 else:
-                    same_bar_be_hit = bar_high >= entry
                     same_bar_tp2_hit = bar_low <= tp2
 
-                # Conservative: if the bar can tag breakeven after TP1, treat the
-                # remaining half as exited at BE instead of assuming TP2 won.
-                if same_bar_be_hit:
-                    print(f"BT_DBG: BREAKEVEN_HIT {direction} @ {entry:.2f}")
-                    return entry, "breakeven"
                 if same_bar_tp2_hit:
                     return tp2, "take_profit_2"
 
                 # Do NOT update trailing stop on the TP1 bar itself.
-                # The TP1 bar's range is distorted (it just hit a target),
-                # trailing from it clips the trade on minor pullbacks.
-                # Trail starts from the NEXT bar via the regular path (line 520).
+                # Trail starts from the NEXT bar via the regular path.
                 return 0.0, ""
 
             tp_label = "take_profit_1" if not already_partial else "take_profit_2"
             return target_tp, tp_label
+
+        # Buffered BE activation at 1.5R from entry
+        if trade.get("tp1_taken") and not trade.get("be_moved"):
+            if direction == "long":
+                be_reached = bar_high >= entry + risk * 1.5
+            else:
+                be_reached = bar_low <= entry - risk * 1.5
+            if be_reached:
+                be_sl = entry + risk * 0.25 if direction == "long" else entry - risk * 0.25
+                trade["stop_loss"] = be_sl
+                trade["be_moved"] = True
+                trade["breakeven_moved"] = True
+                print(f"BT_DBG: BUFFERED_BE {direction} SL->{be_sl:.2f} (1.5R reached)")
 
         if sl_hit:
             if already_partial:
@@ -520,7 +543,7 @@ class Backtester:
                 return sl, "trailing_stop"
             return sl, "stop_loss"
 
-        if already_partial:
+        if already_partial and trade.get("be_moved"):
             self._update_trailing_stop_after_bar(trade, bar_high, bar_low, risk)
 
         if bars_in_trade >= max_holding:

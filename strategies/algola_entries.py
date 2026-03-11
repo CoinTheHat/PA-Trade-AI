@@ -114,7 +114,7 @@ def match_fvg_poi_anchored(
             # 2/3 market entry conditions
             first_return = int(poi.source_data.get("touches", 0) if isinstance(poi.source_data, dict) else 0) <= 1
             htf_obs = [z for z in zones if z.zone_type == "ob" and z.timeframe == ctx.get("htf") and z.direction == poi.direction]
-            conds = [first_return and poi.strength >= 0.4, bool(htf_obs), bool(fvg_zones)]
+            conds = [first_return and poi.strength >= 0.4, bool(htf_obs), fvg.strength >= 0.3]
             if confirm is None and sum(conds) < 2:
                 continue
             if confirm is None:
@@ -686,7 +686,7 @@ def match_poi_edge(
     htf_obs = [z for z in zones if z.zone_type == "ob" and z.timeframe == htf]
 
     for poi in entry_zones:
-        if poi.strength < 0.25:
+        if poi.strength < 0.40:
             continue
         if (poi.top - poi.bottom) > atr * 2.0:
             continue

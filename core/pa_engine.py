@@ -250,13 +250,14 @@ class PAEngine:
         }
 
         # Filter (relaxed in force mode for /analyze)
+        _concept_min_score = {"poi_edge": 78}
         if force:
             valid = [m for m in matches if m.risk_reward >= 1.0 and m.total_score > 0]
         else:
             valid = [
                 m for m in matches
                 if m.risk_reward >= _concept_min_rr.get(m.concept_name, self.min_rr)
-                and m.total_score >= self.min_score
+                and m.total_score >= _concept_min_score.get(m.concept_name, self.min_score)
             ]
 
         if matches and not valid:
@@ -280,9 +281,10 @@ class PAEngine:
             logger.debug("PA_DBG: valid=%d → %s score=%d rr=%.2f", len(valid), valid[0].concept_name, valid[0].total_score, valid[0].risk_reward)
 
         # ── Signal Validation: TP1 Collapse + Commission/Slippage check ──
-        # Tight SL strategies: skip min SL distance & commission checks
-        # (all strategies now use zone-edge SL which can be tight)
-        _skip_sl_commission = {"displacement_ob", "ob_retest", "poi_edge", "fvg_poi_anchored", "fvg_retrace"}
+        # Tight SL strategies: skip min SL distance check only
+        # (all strategies use zone-edge SL which can be < 0.5%)
+        # R016/R017 now use weighted TP1+TP2 net_rr, no longer need blanket skip
+        _skip_sl_distance = {"displacement_ob", "ob_retest", "poi_edge", "fvg_poi_anchored", "fvg_retrace"}
         validated = []
         for m in valid:
             vr = validate_signal(
@@ -295,11 +297,11 @@ class PAEngine:
                 commission_rate=self._commission_rate,
                 slippage_pct=self._slippage_pct,
             )
-            # Relax SL distance & commission rules for tight-SL concepts
-            if m.concept_name in _skip_sl_commission and not vr.passed:
+            # Relax only SL distance rule for tight-SL concepts
+            if m.concept_name in _skip_sl_distance and not vr.passed:
                 vr.rejections = [
                     r for r in vr.rejections
-                    if r not in (RejectionCode.SL_MIN_DISTANCE, RejectionCode.COMMISSION_EXCEEDS_SL)
+                    if r != RejectionCode.SL_MIN_DISTANCE
                 ]
                 if not vr.rejections:
                     vr.passed = True
@@ -1187,8 +1189,9 @@ class PAEngine:
 
         # ── Range-bound penalty for non-range concepts ──
         if ctx.get("is_ranging") and match.concept_name not in ("range_bounce", "po3_amd"):
-            score -= 5
-            breakdown["range_bound_penalty"] = -5
+            penalty = 12 if match.concept_name == "poi_edge" else 5
+            score -= penalty
+            breakdown["range_bound_penalty"] = -penalty
 
         # ── BTC correlation — HARD FILTER for crypto altcoins only ──
         pair = ctx.get("pair", "")

@@ -47,15 +47,92 @@ def generate_text_report(result: BacktestResult) -> str:
             f"  Best Trade:   {best.pnl:+.2f} ({best.direction} {best.exit_reason})",
             f"  Worst Trade:  {worst.pnl:+.2f} ({worst.direction} {worst.exit_reason})",
         ])
+
         # Exit reason breakdown
-        from collections import Counter
+        from collections import Counter, defaultdict
         reasons = Counter(t.exit_reason for t in result.trades)
         lines.append("-" * 60)
         lines.append("  Exit Reasons:")
         for reason, count in reasons.most_common():
-            pnl_sum = sum(t.pnl for t in result.trades if t.exit_reason == reason)
-            lines.append(f"    {reason:<20} {count:>3} trades  PnL: {pnl_sum:+.2f}")
+            reason_trades = [t for t in result.trades if t.exit_reason == reason]
+            pnl_sum = sum(t.pnl for t in reason_trades)
+            avg_mfe = sum(t.mfe_r for t in reason_trades) / len(reason_trades) if reason_trades else 0
+            avg_cap = sum(t.mfe_capture_pct for t in reason_trades) / len(reason_trades) if reason_trades else 0
+            lines.append(f"    {reason:<20} {count:>3} trades  PnL: {pnl_sum:>+8.2f}  avgMFE: {avg_mfe:.1f}R  cap: {avg_cap:.0f}%")
+
+        # ── Concept breakdown ──
+        concepts = defaultdict(list)
+        for t in result.trades:
+            c = getattr(t, "concept", "") or "unknown"
+            concepts[c].append(t)
+        if len(concepts) > 1 or (len(concepts) == 1 and list(concepts.keys())[0] != "unknown"):
+            lines.append("-" * 60)
+            lines.append("  Concept Breakdown:")
+            lines.append(f"    {'Concept':<22} {'#':>3} {'Win':>4} {'WR':>6} {'PnL':>9} {'PF':>6} {'avgMFE':>7} {'cap%':>5}")
+            for c_name in sorted(concepts.keys()):
+                c_trades = concepts[c_name]
+                c_wins = [t for t in c_trades if t.pnl > 0]
+                c_losses = [t for t in c_trades if t.pnl <= 0]
+                c_pnl = sum(t.pnl for t in c_trades)
+                c_wr = len(c_wins) / len(c_trades) * 100 if c_trades else 0
+                c_gross_p = sum(t.pnl for t in c_wins) if c_wins else 0
+                c_gross_l = abs(sum(t.pnl for t in c_losses)) if c_losses else 0
+                c_pf = c_gross_p / c_gross_l if c_gross_l > 0 else float("inf")
+                c_avg_mfe = sum(t.mfe_r for t in c_trades) / len(c_trades) if c_trades else 0
+                c_avg_cap = sum(t.mfe_capture_pct for t in c_trades) / len(c_trades) if c_trades else 0
+                pf_str = f"{c_pf:.2f}" if c_pf < 100 else "inf"
+                lines.append(f"    {c_name:<22} {len(c_trades):>3} {len(c_wins):>4} {c_wr:>5.1f}% {c_pnl:>+8.2f} {pf_str:>6} {c_avg_mfe:>6.1f}R {c_avg_cap:>4.0f}%")
+
+        # ── BE Trap Analysis ──
+        tp1_taken = [t for t in result.trades if getattr(t, "tp1_taken", False)]
+        be_exits = [t for t in result.trades if t.exit_reason == "breakeven"]
+        be_after_tp1 = [t for t in be_exits if getattr(t, "tp1_taken", False)]
+        trailing_exits = [t for t in result.trades if t.exit_reason == "trailing_stop"]
+        tp2_exits = [t for t in result.trades if t.exit_reason == "take_profit_2"]
+
+        if tp1_taken:
+            lines.append("-" * 60)
+            lines.append("  Trade Lifecycle (TP1+ trades):")
+            lines.append(f"    TP1 taken:       {len(tp1_taken)}/{len(result.trades)} trades")
+            be_moved = [t for t in result.trades if getattr(t, "be_moved", False)]
+            lines.append(f"    BE activated:    {len(be_moved)}")
+            lines.append(f"    BE exits:        {len(be_exits)} (trap rate: {len(be_exits)/len(tp1_taken)*100:.0f}% of TP1)")
+            lines.append(f"    Trailing exits:  {len(trailing_exits)}")
+            lines.append(f"    TP2 exits:       {len(tp2_exits)}")
+            avg_trail = sum(getattr(t, "trail_updates", 0) for t in tp1_taken) / len(tp1_taken) if tp1_taken else 0
+            lines.append(f"    Avg trail updates: {avg_trail:.1f}")
+
+        # ── MFE Waste by exit type ──
+        mfe_trades = [t for t in result.trades if t.mfe_r > 0]
+        if mfe_trades:
+            lines.append("-" * 60)
+            lines.append("  MFE Waste by Exit Type:")
+            for reason, count in reasons.most_common():
+                r_trades = [t for t in mfe_trades if t.exit_reason == reason]
+                if not r_trades:
+                    continue
+                avg_mfe = sum(t.mfe_r for t in r_trades) / len(r_trades)
+                avg_cap = sum(t.mfe_capture_pct for t in r_trades) / len(r_trades)
+                avg_waste = avg_mfe * (1 - avg_cap / 100)
+                lines.append(f"    {reason:<20} avgMFE={avg_mfe:.2f}R  cap={avg_cap:.0f}%  waste={avg_waste:.2f}R")
+
         lines.append("=" * 60)
+
+        # ── Trade List ──
+        lines.append("  TRADE LIST:")
+        lines.append(f"  {'#':>3} {'Dir':>5} {'Entry':>10} {'Exit':>10} {'PnL%':>7} {'Exit Reason':<18} {'MFE':>5} {'MAE':>5} {'Cap%':>5} {'TP1':>3} {'BE':>3} {'Trail':>5} {'Concept'}")
+        lines.append("  " + "-" * 110)
+        for i, t in enumerate(result.trades, 1):
+            tp1_flag = "Y" if getattr(t, "tp1_taken", False) else ""
+            be_flag = "Y" if getattr(t, "be_moved", False) else ""
+            trail_n = getattr(t, "trail_updates", 0)
+            trail_str = str(trail_n) if trail_n > 0 else ""
+            concept_str = getattr(t, "concept", "") or ""
+            lines.append(
+                f"  {i:>3} {t.direction:>5} {t.entry_price:>10.2f} {t.exit_price:>10.2f} "
+                f"{t.pnl_pct:>+6.2f}% {t.exit_reason:<18} {t.mfe_r:>4.1f}R {t.mae_r:>4.1f}R {t.mfe_capture_pct:>4.0f}% "
+                f"{tp1_flag:>3} {be_flag:>3} {trail_str:>5} {concept_str}"
+            )
 
     return "\n".join(lines)
 

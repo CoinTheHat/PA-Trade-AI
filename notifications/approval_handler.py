@@ -47,16 +47,19 @@ class ApprovalHandler:
     def __init__(
         self,
         order_manager=None,
+        position_manager=None,
         journal=None,
         timeout_minutes: int = 30,
     ):
         """
         Args:
             order_manager: OrderManager instance for execution
+            position_manager: PositionManager instance for lifecycle tracking
             journal: TradeJournal instance
             timeout_minutes: Auto-cancel after this many minutes
         """
         self.order_manager = order_manager
+        self.position_manager = position_manager
         self.journal = journal
         self.timeout_minutes = timeout_minutes
 
@@ -223,6 +226,12 @@ class ApprovalHandler:
                 leverage=ps.leverage or 1,
                 amount_usdt=amount_usdt,
             )
+
+            # Register TP2 + original amount for PositionManager lifecycle
+            if result and result.status != "failed" and self.position_manager:
+                tp2 = result.raw.get("_tp2")
+                orig_amt = result.raw.get("_original_amount", 0.0)
+                self.position_manager.register_trade(pair, tp2=tp2, original_amount=orig_amt)
 
             ps.state = "executed"
 
