@@ -413,11 +413,11 @@ class PAEngine:
 
         # TF weight for scoring
         _TF_WEIGHT = {"1w": 5, "1d": 4, "4h": 3, "1h": 2, "15m": 1, "5m": 0}
+        # Only zone types used by active Algola strategies
+        _ALLOWED_ZONES = {"ob", "fvg", "ftr", "breaker"}
         # Zone type base quality
         _ZONE_QUALITY = {
             "ob": 8, "fvg": 6, "ftr": 7, "breaker": 7,
-            "qml": 8, "ote": 7, "sr": 5, "range": 4, "tt3": 6,
-            "po3_box": 6, "sweep": 5, "failure_swing": 6,
         }
 
         ltf_key = context.get("ltf", "15m")
@@ -427,6 +427,8 @@ class PAEngine:
 
         for z in zones:
             if id(z) in matched_zone_ids:
+                continue
+            if z.zone_type not in _ALLOWED_ZONES:
                 continue
 
             # Determine trade direction from zone
@@ -510,9 +512,8 @@ class PAEngine:
 
             # Label
             _type_labels = {
-                "ob": "Order Block", "fvg": "FVG", "ftr": "FTR",
-                "breaker": "Breaker", "qml": "QML", "ote": "OTE",
-                "sr": "S/R", "range": "Range", "tt3": "TT3",
+                "ob": "Order Block", "fvg": "FVG",
+                "ftr": "FTR", "breaker": "Breaker",
             }
             label = f"{_type_labels.get(z.zone_type, z.zone_type)} {z.timeframe}"
 
