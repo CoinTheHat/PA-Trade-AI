@@ -281,10 +281,10 @@ class PAEngine:
             logger.debug("PA_DBG: valid=%d → %s score=%d rr=%.2f", len(valid), valid[0].concept_name, valid[0].total_score, valid[0].risk_reward)
 
         # ── Signal Validation: TP1 Collapse + Commission/Slippage check ──
-        # Tight SL strategies: skip min SL distance check only
-        # (all strategies use zone-edge SL which can be < 0.5%)
-        # R016/R017 now use weighted TP1+TP2 net_rr, no longer need blanket skip
-        _skip_sl_distance = {"displacement_ob", "ob_retest", "poi_edge", "fvg_poi_anchored", "fvg_retrace"}
+        # Tight SL strategies: skip R010 (min SL distance) + R016 (commission vs SL)
+        # R016 is too blunt for crypto tight-SL setups (0.5-1.0% SL → 25-50% cost ratio)
+        # R017 (weighted net_rr with 0.33*TP1 + 0.67*TP2) is the real profitability guard
+        _skip_sl_commission = {"displacement_ob", "ob_retest", "poi_edge", "fvg_poi_anchored", "fvg_retrace"}
         validated = []
         for m in valid:
             vr = validate_signal(
@@ -297,11 +297,11 @@ class PAEngine:
                 commission_rate=self._commission_rate,
                 slippage_pct=self._slippage_pct,
             )
-            # Relax only SL distance rule for tight-SL concepts
-            if m.concept_name in _skip_sl_distance and not vr.passed:
+            # Skip R010 + R016 for tight-SL concepts; R017 weighted check is sufficient
+            if m.concept_name in _skip_sl_commission and not vr.passed:
                 vr.rejections = [
                     r for r in vr.rejections
-                    if r != RejectionCode.SL_MIN_DISTANCE
+                    if r not in (RejectionCode.SL_MIN_DISTANCE, RejectionCode.COMMISSION_EXCEEDS_SL)
                 ]
                 if not vr.rejections:
                     vr.passed = True

@@ -209,20 +209,7 @@ def check_commission_slippage(
 
     total_cost = commission_cost + slippage_cost
 
-    # Check 1: Commission < 25% of SL distance
-    commission_vs_sl = total_cost / risk if risk > 0 else float("inf")
-    if commission_vs_sl > max_commission_vs_sl:
-        return False, {
-            "reason": "commission_exceeds_sl",
-            "commission_cost": round(commission_cost, 4),
-            "slippage_cost": round(slippage_cost, 4),
-            "total_cost": round(total_cost, 4),
-            "risk": round(risk, 4),
-            "cost_vs_sl_pct": round(commission_vs_sl * 100, 2),
-        }
-
-    # Check 2: Net RR after costs >= min_net_rr
-    # Adjust entry by slippage (worse entry)
+    # Calculate net RR first (needed by both R016 and R017 checks)
     if direction == "long":
         effective_entry = entry + slippage_cost
     else:
@@ -232,7 +219,7 @@ def check_commission_slippage(
     if effective_risk <= 0:
         return False, {"reason": "slippage_eliminates_risk"}
 
-    # Calculate net RR using weighted TP1+TP2 (33% partial at TP1, 67% at TP2)
+    # Weighted net RR: 33% partial at TP1, 67% at TP2
     if tps:
         tp1_dist = abs(tps[0] - effective_entry) - commission_cost
         if len(tps) >= 2:
@@ -243,23 +230,35 @@ def check_commission_slippage(
     else:
         net_rr = 0
 
-    if net_rr < min_net_rr:
-        return False, {
-            "reason": "net_rr_too_low",
-            "gross_rr": round(abs(tps[0] - entry) / risk if tps and risk > 0 else 0, 2),
-            "net_rr": round(net_rr, 2),
-            "total_cost": round(total_cost, 4),
-            "effective_entry": round(effective_entry, 4),
-        }
+    rejections = []
+    commission_vs_sl = total_cost / risk if risk > 0 else float("inf")
 
-    return True, {
-        "feasible": True,
+    # Check 1: Commission < 25% of SL distance (R016)
+    if commission_vs_sl > max_commission_vs_sl:
+        rejections.append("commission_exceeds_sl")
+
+    # Check 2: Net RR after costs >= min_net_rr (R017)
+    if net_rr < min_net_rr:
+        rejections.append("net_rr_too_low")
+
+    details = {
         "commission_cost": round(commission_cost, 4),
         "slippage_cost": round(slippage_cost, 4),
         "total_cost": round(total_cost, 4),
-        "net_rr": round(net_rr, 2),
+        "risk": round(risk, 4),
         "cost_vs_sl_pct": round(commission_vs_sl * 100, 2),
+        "net_rr": round(net_rr, 2),
+        "effective_entry": round(effective_entry, 4),
     }
+
+    if rejections:
+        details["reason"] = rejections[0]  # primary reason
+        if "net_rr_too_low" in rejections:
+            details["gross_rr"] = round(abs(tps[0] - entry) / risk if tps and risk > 0 else 0, 2)
+        return False, details
+
+    details["feasible"] = True
+    return True, details
 
 
 # ── Minimum SL Distance Check ───────────────────────────────────────
