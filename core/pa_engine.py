@@ -259,7 +259,11 @@ class PAEngine:
         for m in valid:
             self._cap_take_profits(m)
         # Re-filter: cap may have reduced weighted RR below threshold
-        valid = [m for m in valid if m.risk_reward >= _concept_min_rr.get(m.concept_name, self.min_rr)]
+        _post_cap_rr = 1.0 if force else None
+        valid = [
+            m for m in valid
+            if m.risk_reward >= (_post_cap_rr or _concept_min_rr.get(m.concept_name, self.min_rr))
+        ]
 
         if valid:
             logger.debug("PA_DBG: valid=%d → %s score=%d rr=%.2f", len(valid), valid[0].concept_name, valid[0].total_score, valid[0].risk_reward)
@@ -302,7 +306,7 @@ class PAEngine:
         # Re-filter by min RR after validation changes
         valid = [
             m for m in validated
-            if m.risk_reward >= _concept_min_rr.get(m.concept_name, self.min_rr)
+            if m.risk_reward >= (_post_cap_rr or _concept_min_rr.get(m.concept_name, self.min_rr))
         ]
 
         # Collect pending limit zones in force (analyze) mode
