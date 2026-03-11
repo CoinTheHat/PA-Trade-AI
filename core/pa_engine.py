@@ -7,9 +7,10 @@ commentary text AFTER the signal is generated.
 
 Active entry strategies (Algola-style):
   1. FVG + POI Anchored  (FVG+POI overlap, entry at overlap edge)
-  2. FVG Retrace          (FVG CE midpoint entry, requires BOS/CHoCH)
-  3. Displacement OB      (displacement candle open retest)
-  4. POI Edge             (POI proximal edge, conservative)
+  2. OB Retest            (Order Block proximal edge, classic ICT)
+  3. FVG Retrace          (FVG CE midpoint entry, requires BOS/CHoCH)
+  4. Displacement OB      (displacement candle open retest)
+  5. POI Edge             (POI proximal edge, conservative)
 
 NOTE: PA Engine scoring (_score_match) is independent of confidence_scorer.py.
 confidence_scorer.py handles the Strategy pipeline (strategies/*.py).
@@ -33,6 +34,7 @@ from strategies.algola_entries import (
     match_fvg_poi_anchored,
     match_fvg_retrace,
     match_displacement_ob,
+    match_ob_retest,
     match_poi_edge,
 )
 
@@ -126,6 +128,7 @@ class PAEngineResult:
 
 CONCEPT_SCORES = {
     "fvg_poi_anchored":   80,   # FVG+POI overlap — dual institutional footprint
+    "ob_retest":          77,   # Order Block proximal edge retest — classic ICT
     "fvg_retrace":        76,   # FVG CE midpoint — imbalance fill
     "displacement_ob":    74,   # Displacement candle open retest — aggressive
     "poi_edge":           73,   # POI proximal edge — conservative, highest fill
@@ -186,6 +189,7 @@ class PAEngine:
         _self = self  # capture for lambdas
         _all_matchers = {
             "fvg_poi_anchored": lambda z, d, c, p, a: match_fvg_poi_anchored(z, d, c, p, a, _self),
+            "ob_retest": lambda z, d, c, p, a: match_ob_retest(z, d, c, p, a, _self),
             "fvg_retrace": lambda z, d, c, p, a: match_fvg_retrace(z, d, c, p, a, _self),
             "displacement_ob": lambda z, d, c, p, a: match_displacement_ob(z, d, c, p, a, _self),
             "poi_edge": lambda z, d, c, p, a: match_poi_edge(z, d, c, p, a, _self),
@@ -196,7 +200,6 @@ class PAEngine:
             "po3_crypto": "displacement_ob",
             "breakout_retest": "poi_edge",
             # Legacy → Algola mapping
-            "ob_retest": "poi_edge",
             "ftr_retest": "poi_edge",
             "liq_sweep_reversal": "fvg_retrace",
             "range_bounce": "poi_edge",

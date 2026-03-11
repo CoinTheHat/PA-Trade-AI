@@ -1,14 +1,15 @@
 """
-Algola-style Entry Strategies — 4 independent concept matchers.
+Algola-style Entry Strategies — 5 independent concept matchers.
 
 Each strategy finds its own setup and generates a ConceptMatch.
-These replace the existing concept matchers (ob_retest, ftr_retest, etc.)
-with a unified entry model based on 4 techniques:
+These replace the existing concept matchers with a unified entry model
+based on 5 techniques:
 
   1. FVG_POI_ANCHORED  — FVG + POI zone overlap, entry at overlap edge
   2. FVG_RETRACE        — FVG retracement to Consequent Encroachment (midpoint)
   3. DISPLACEMENT_OB    — Entry at displacement candle open on retest
-  4. POI_EDGE           — Entry at POI zone proximal edge (nearest to price)
+  4. OB_RETEST           — Order Block proximal edge retest (classic ICT)
+  5. POI_EDGE           — Entry at POI zone proximal edge (nearest to price)
 
 Each strategy independently:
   - Finds qualifying zones (OB, FVG, Breaker, FTR)
@@ -476,6 +477,173 @@ def match_displacement_ob(
                     "has_fvg": has_fvg,
                 },
             ))
+
+    return matches
+
+
+def match_ob_retest(
+    zones: list, df_dict: dict, ctx: dict,
+    price: float, atr: float,
+    pa_engine,
+) -> list:
+    """OB_RETEST: Entry at Order Block proximal edge on first retest.
+
+    Setup conditions:
+      1. An active Order Block exists (not FTR, not Breaker)
+      2. BOS/CHoCH or trend alignment must confirm direction
+      3. OB is fresh — max 2 prior touches
+      4. Zone width <= 1.5 ATR
+      5. Price must have moved away significantly (1.5x ATR) and returned
+      6. LTF confirmation or 2/3 market entry conditions
+      7. Entry at proximal edge of OB
+
+    Includes HTF OBs (unlike poi_edge). The classic ICT OB retest setup.
+    """
+    from core.pa_engine import ConceptMatch, CONCEPT_SCORES
+
+    matches = []
+    htf = ctx.get("htf", "4h")
+    ltf_df = df_dict.get(ctx["ltf"])
+    if ltf_df is None or len(ltf_df) < 5:
+        return matches
+
+    bar_high = float(ltf_df["high"].iloc[-1])
+    bar_low = float(ltf_df["low"].iloc[-1])
+
+    # OB zones only — including HTF (unlike poi_edge which excludes HTF)
+    ob_zones = [z for z in zones if z.zone_type == "ob"]
+
+    for ob in ob_zones:
+        # Quality: strength >= 0.3
+        if ob.strength < 0.3:
+            continue
+        # Width: max 1.5 ATR (tighter than poi_edge 2.0)
+        if (ob.top - ob.bottom) > atr * 1.5:
+            continue
+        # Freshness: skip stale OBs
+        if ob.age > 100:
+            continue
+
+        # First return emphasis — OBs weaken after multiple touches
+        touches = 0
+        if isinstance(ob.source_data, dict):
+            touches = int(ob.source_data.get("touches", 0))
+        if touches > 2:
+            continue
+
+        # Bar must touch zone
+        if not pa_engine._bar_touches_zone(bar_high, bar_low, ob, atr, 0.3):
+            continue
+
+        # BOS/CHoCH validation — structure must have broken
+        tf_df = df_dict.get(ob.timeframe, ltf_df)
+        has_msb = False
+        if tf_df is not None and "bos" in tf_df.columns:
+            recent = tf_df.iloc[-30:]
+            for i in range(len(recent)):
+                bos_val = int(recent["bos"].values[i]) if "bos" in recent.columns else 0
+                choch_val = int(recent["choch"].values[i]) if "choch" in recent.columns else 0
+                if ob.direction == 1 and (bos_val == 1 or choch_val == 1):
+                    has_msb = True
+                    break
+                if ob.direction == -1 and (bos_val == -1 or choch_val == -1):
+                    has_msb = True
+                    break
+        # Tier 2 fallback: trend alignment
+        if not has_msb and tf_df is not None and "trend" in tf_df.columns:
+            current_trend = int(tf_df["trend"].values[-1])
+            if current_trend == ob.direction:
+                has_msb = True
+        if not has_msb:
+            continue
+
+        # Impulse-retest: price must have moved away 1.5x ATR and returned
+        retest_df = df_dict.get(ob.timeframe, ltf_df)
+        if not pa_engine._has_impulse_and_retest(retest_df, ob, atr, min_away_mult=1.5):
+            continue
+
+        direction = "long" if ob.direction == 1 else "short"
+
+        # Entry at proximal edge
+        entry = ob.top if direction == "long" else ob.bottom
+
+        # LTF confirmation or 2/3 market conditions
+        confirm = pa_engine._get_ltf_confirmation(ltf_df, ob.direction)
+
+        # Confluence checks
+        fvg_conf = [
+            z for z in zones
+            if z.zone_type == "fvg" and z.direction == ob.direction
+            and _zones_overlap(ob, z)
+        ]
+        htf_obs = [
+            z for z in zones
+            if z.zone_type == "ob" and z.timeframe == htf
+            and z.direction == ob.direction and z is not ob
+        ]
+        first_return = touches <= 1
+
+        market_conds = [
+            first_return and ob.strength >= 0.4,
+            bool(htf_obs) or ob.timeframe == htf,  # HTF OB or IS HTF
+            bool(fvg_conf),
+        ]
+        if confirm is None and sum(market_conds) < 2:
+            continue
+        if confirm is None:
+            confirm = "zone_touch"
+
+        # Structural SL
+        sl = pa_engine._structural_sl(direction, entry, ob, df_dict, ctx, atr)
+        risk = abs(entry - sl)
+        if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.03:
+            continue
+
+        # DOL targets
+        dir_int = 1 if direction == "long" else -1
+        mtf_df = df_dict.get(ctx["mtf"])
+        htf_df = df_dict.get(ctx.get("htf"))
+        targets = BaseStrategy.find_dol_targets(
+            direction=dir_int, entry_price=entry, risk=risk,
+            ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
+            htf_df=htf_df,
+        )
+        if len(targets) < 2:
+            continue
+        tp1, tp2 = targets[0], targets[1]
+        tp1_rr = abs(tp1 - entry) / risk
+        tp2_rr = abs(tp2 - entry) / risk
+        rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+        if rr < 2.0:
+            continue
+
+        trigger = f"OB Retest: {ob.timeframe} OB @ {entry:.2f} [{confirm}]"
+        if ob.timeframe == htf:
+            trigger += " [HTF]"
+        if first_return:
+            trigger += " [1st touch]"
+
+        matches.append(ConceptMatch(
+            concept_name="ob_retest",
+            direction=direction,
+            primary_zone=ob,
+            confluence_zones=fvg_conf,
+            confirmation_type=confirm,
+            entry_price=entry,
+            stop_loss=sl,
+            take_profit=[tp1, tp2],
+            risk_reward=rr,
+            base_score=CONCEPT_SCORES.get("ob_retest", 77),
+            trigger_reason=trigger,
+            metadata={
+                "entry_method": "OB_RETEST",
+                "ob_timeframe": ob.timeframe,
+                "ob_strength": ob.strength,
+                "first_return": first_return,
+                "has_msb": has_msb,
+                "touches": touches,
+            },
+        ))
 
     return matches
 

@@ -29,6 +29,7 @@ STRATEGY_DISPLAY = {
 CONCEPT_DISPLAY = {
     # Algola entry strategies (active)
     "fvg_poi_anchored": "FVG+POI Anchored",
+    "ob_retest": "OB Retest",
     "fvg_retrace": "FVG Retrace (CE)",
     "displacement_ob": "Displacement OB",
     "poi_edge": "POI Edge",
@@ -55,6 +56,7 @@ _BONUS_LABELS = {
 CONCEPT_TYPE_MAP = {
     # Algola entry strategies (active)
     "fvg_poi_anchored": "Devam (FVG+POI)",
+    "ob_retest": "Devam (OB Retest)",
     "fvg_retrace": "Devam (FVG Retrace)",
     "displacement_ob": "Devam (Displacement)",
     "poi_edge": "Devam (POI Edge)",
