@@ -1783,13 +1783,15 @@ class MarketScanner:
             if pair_exchange is None:
                 return 0
 
-            # Fetch all unique TFs once per pair
+            # Fetch all unique TFs once per pair (skip failures gracefully)
             all_data = {}
-            try:
-                for tf in scan_tfs:
+            for tf in scan_tfs:
+                try:
                     all_data[tf] = await pair_exchange.get_ohlcv(pair, tf)
-            except Exception as e:
-                logger.error("Failed to fetch multi-TF data for %s: %s", pair, e)
+                except Exception as e:
+                    logger.warning("Failed to fetch %s %s — skipping TF: %s", pair, tf, e)
+            if not all_data:
+                logger.error("No TF data at all for %s", pair)
                 return 0
 
             # Try only the active (due) hierarchies, stop at first signal
