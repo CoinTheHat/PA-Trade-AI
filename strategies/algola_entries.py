@@ -413,20 +413,19 @@ def match_displacement_ob(
             if confirm is None:
                 confirm = "zone_touch"  # displacement itself is strong confirmation
 
-            # SL: below/above displacement candle extreme
-            if direction == "long":
-                sl = disp["low"] - atr * 0.3
-            else:
-                sl = disp["high"] + atr * 0.3
-
-            # Enforce min 0.5% distance
-            if direction == "long" and sl > entry * 0.995:
-                sl = entry * 0.995
-            elif direction == "short" and sl < entry * 1.005:
-                sl = entry * 1.005
-
+            # SL: structural (1H/4H swing) like other strategies
+            # Create a temporary zone object for _structural_sl
+            disp_zone = type("Zone", (), {
+                "zone_type": "displacement_ob",
+                "direction": dir_int,
+                "top": max(disp["open"], disp["close"]),
+                "bottom": min(disp["open"], disp["close"]),
+                "midpoint": (disp["open"] + disp["close"]) / 2,
+                "timeframe": tf_key,
+            })()
+            sl = pa_engine._structural_sl(direction, entry, disp_zone, df_dict, ctx, atr)
             risk = abs(entry - sl)
-            if risk <= 0 or risk / entry > 0.03:
+            if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.03:
                 continue
 
             # DOL targets

@@ -220,7 +220,7 @@ class PAEngine:
                 matches.extend(results)
             except Exception as e:
                 fn_name = getattr(fn, "__name__", str(fn))
-                logger.debug("Concept matcher %s failed for %s: %s", fn_name, pair, e)
+                logger.warning("Concept matcher %s failed for %s: %s", fn_name, pair, e, exc_info=True)
 
         # Score all matches
         for m in matches:
@@ -262,6 +262,8 @@ class PAEngine:
             logger.debug("PA_DBG: valid=%d → %s score=%d rr=%.2f", len(valid), valid[0].concept_name, valid[0].total_score, valid[0].risk_reward)
 
         # ── Signal Validation: TP1 Collapse + Commission/Slippage check ──
+        # displacement_ob uses tight SL by nature — skip min SL distance & commission checks
+        _skip_sl_commission = {"displacement_ob"}
         validated = []
         for m in valid:
             vr = validate_signal(
@@ -274,6 +276,14 @@ class PAEngine:
                 commission_rate=self._commission_rate,
                 slippage_pct=self._slippage_pct,
             )
+            # Relax SL distance & commission rules for tight-SL concepts
+            if m.concept_name in _skip_sl_commission and not vr.passed:
+                vr.rejections = [
+                    r for r in vr.rejections
+                    if r not in (RejectionCode.SL_MIN_DISTANCE, RejectionCode.COMMISSION_EXCEEDS_SL)
+                ]
+                if not vr.rejections:
+                    vr.passed = True
             if vr.modified:
                 m.take_profit = vr.take_profit
                 m.risk_reward = vr.risk_reward
