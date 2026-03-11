@@ -329,49 +329,50 @@ def main() -> None:
     # 3. Run backtest(s)
     ALL_CONCEPTS = ["ob_retest", "liq_sweep_reversal", "ftr_retest", "range_bounce", "po3_amd"]
 
-    # --concepts flag: comma-separated list to use as combined active set
-    if args.concepts:
-        concept_list = [c.strip() for c in args.concepts.split(",")]
-        print(f"  Active concepts: {concept_list}")
-        sig_gen = make_concept_generator(concept_list)
-        label = f"PA ({'+'.join(concept_list)})"
-        trail_only = getattr(args, "trail_only", False)
-        if trail_only:
-            label += " [trail-only]"
-        replay_cfg = SystemBacktestConfig(window_size=220, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1)
-        bt = SystemBacktester(slippage_pct=0.05, fee_pct=args.fee_pct, initial_balance=args.balance,
-                              risk_per_trade_pct=args.risk_pct, replay_config=replay_cfg, signal_generator=sig_gen)
-        df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf)
-        result = bt.run(df_dict=df_dict, config=config, risk_config=risk_config,
-                        ai_config={"enabled": False}, pair=args.pair, result_name=label, exit_df=exit_df)
-        print(f"\n{'='*60}\n  {label}\n{'='*60}")
-        print(generate_text_report(result))
-        rp = generate_plotly_report(result, output_html=f"logs/bt_custom_{args.pair.replace('/', '_')}_{args.days}d.html")
-        if rp:
-            print(f"  Report: {rp}")
+    try:
+        # --concepts flag: comma-separated list to use as combined active set
+        if args.concepts:
+            concept_list = [c.strip() for c in args.concepts.split(",")]
+            print(f"  Active concepts: {concept_list}")
+            sig_gen = make_concept_generator(concept_list)
+            label = f"PA ({'+'.join(concept_list)})"
+            trail_only = getattr(args, "trail_only", False)
+            if trail_only:
+                label += " [trail-only]"
+            replay_cfg = SystemBacktestConfig(window_size=220, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1)
+            bt = SystemBacktester(slippage_pct=0.05, fee_pct=args.fee_pct, initial_balance=args.balance,
+                                  risk_per_trade_pct=args.risk_pct, replay_config=replay_cfg, signal_generator=sig_gen)
+            df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf)
+            result = bt.run(df_dict=df_dict, config=config, risk_config=risk_config,
+                            ai_config={"enabled": False}, pair=args.pair, result_name=label, exit_df=exit_df)
+            print(f"\n{'='*60}\n  {label}\n{'='*60}")
+            print(generate_text_report(result))
+            rp = generate_plotly_report(result, output_html=f"logs/bt_custom_{args.pair.replace('/', '_')}_{args.days}d.html")
+            if rp:
+                print(f"  Report: {rp}")
 
-    elif args.all_concepts:
-        summaries = []
-        for c in ALL_CONCEPTS:
-            s = run_single_backtest(ltf_df, args, config, risk_config, concept=c, exit_df=exit_df)
+        elif args.all_concepts:
+            summaries = []
+            for c in ALL_CONCEPTS:
+                s = run_single_backtest(ltf_df, args, config, risk_config, concept=c, exit_df=exit_df)
+                summaries.append(s)
+            s = run_single_backtest(ltf_df, args, config, risk_config, concept=None, exit_df=exit_df)
             summaries.append(s)
-        s = run_single_backtest(ltf_df, args, config, risk_config, concept=None, exit_df=exit_df)
-        summaries.append(s)
-        print_comparison_table(summaries, args.balance)
+            print_comparison_table(summaries, args.balance)
 
-    elif args.concept:
-        run_single_backtest(ltf_df, args, config, risk_config, concept=args.concept, exit_df=exit_df)
+        elif args.concept:
+            run_single_backtest(ltf_df, args, config, risk_config, concept=args.concept, exit_df=exit_df)
 
-    else:
-        run_single_backtest(ltf_df, args, config, risk_config, concept=None, exit_df=exit_df)
+        else:
+            run_single_backtest(ltf_df, args, config, risk_config, concept=None, exit_df=exit_df)
 
-
-    # Close debug log file
-    if _debug_log_file is not None:
-        import builtins
-        builtins.print = _orig_print  # noqa: F821
-        _debug_log_file.close()
-        print(f"  Debug log saved: {log_path}")
+    finally:
+        # Close debug log file
+        if _debug_log_file is not None:
+            import builtins
+            builtins.print = _orig_print  # noqa: F821
+            _debug_log_file.close()
+            print(f"  Debug log saved: {log_path}")
 
 
 if __name__ == "__main__":
