@@ -1319,14 +1319,58 @@ class MarketScanner:
                         "trigger_conditions": [match.trigger_reason] if match.trigger_reason else [],
                     })
 
+                # Always capture limit zones for /analyze display
+                limit_zones = pa_result.limit_zones
+
+                # Promote best limit zones to KOŞULLU setups (fill remaining slots)
+                if len(setups) < 2 and limit_zones:
+                    for lz in limit_zones:
+                        if len(setups) >= 2:
+                            break
+                        lz_sig = Signal(
+                            pair=pair,
+                            direction=lz.direction,
+                            entry_price=current_price,
+                            stop_loss=lz.stop_loss,
+                            take_profit=lz.take_profit,
+                            risk_reward=lz.risk_reward,
+                            confidence_score=lz.score,
+                            confidence_breakdown={},
+                            strategy_name=f"PA ({lz.zone_type}_retest)",
+                            trigger_reason=f"Fiyatın {lz.label} bölgesine gelmesini bekleyin",
+                            timeframe=lz.timeframe,
+                            timestamp=datetime.now(timezone.utc),
+                            limit_entry_price=lz.entry_price,
+                            metadata={
+                                "pa_engine": True,
+                                "concept": f"{lz.zone_type}_retest",
+                                "confirmation": "limit_zone",
+                                "confluence_count": 0,
+                                "setup_index": len(setups) + 1,
+                                "zone_top": lz.entry_price,
+                                "zone_bottom": lz.stop_loss,
+                                "scan_htf": htf,
+                                "scan_mtf": mtf,
+                                "scan_ltf": ltf,
+                                "is_limit_zone": True,
+                            },
+                        )
+                        setups.append({
+                            "signal": lz_sig,
+                            "confidence": lz.score,
+                            "concept_name": lz.label,
+                            "concept_score": lz.score,
+                            "analysis": "",
+                            "risk_assessment": f"R:R {lz.risk_reward:.1f}, limit zone",
+                            "red_flags": [],
+                            "trigger_conditions": [f"Fiyatın {lz.label} bölgesine gelmesini bekleyin"],
+                        })
+
                 if setups:
                     has_setup = True
                     signal = setups[0]["signal"]
                     score = setups[0]["confidence"]
                     ai_commentary = setups[0].get("analysis", "")
-
-                # Always capture limit zones for /analyze display
-                limit_zones = pa_result.limit_zones
 
             except Exception as e:
                 logger.error("PA Engine analyze failed for %s: %s", pair, e)
@@ -1505,7 +1549,8 @@ class MarketScanner:
                 _entry_risk = abs(_sig.entry_price - _sig.stop_loss)
 
                 # KOŞULLU / HAZIR
-                _is_cond = bool(_sig.limit_entry_price and abs(_sig.limit_entry_price - _sig.entry_price) / _sig.entry_price > 0.001)
+                _is_limit_zone = _sig.metadata.get("is_limit_zone", False)
+                _is_cond = _is_limit_zone or bool(_sig.limit_entry_price and abs(_sig.limit_entry_price - _sig.entry_price) / _sig.entry_price > 0.001)
                 _status_emoji = "\U0001f7e1" if _is_cond else "\U0001f7e2"
                 _status_text = "KO\u015eULLU" if _is_cond else "HAZIR"
 
@@ -1533,8 +1578,12 @@ class MarketScanner:
                 _bar_filled = round(_conf / 100 * 10)
                 _bar = "\u2593" * _bar_filled + "\u2591" * (10 - _bar_filled)
 
-                # Entry zone
-                if _is_cond:
+                # Entry zone — limit zone uses zone price, not current price
+                _display_entry = _sig.limit_entry_price if _is_limit_zone else _sig.entry_price
+                _display_risk = abs(_display_entry - _sig.stop_loss)
+                if _is_limit_zone:
+                    _entry_zone = f"{_fmt_price(_sig.limit_entry_price)}"
+                elif _is_cond and _sig.limit_entry_price:
                     _entry_zone = f"{_fmt_price(_sig.limit_entry_price)} \u2014 {_fmt_price(_sig.entry_price)}"
                 else:
                     _entry_zone = f"{_fmt_price(_sig.entry_price)} \u2014 {_fmt_price(_sig.entry_price)}"
@@ -1542,8 +1591,8 @@ class MarketScanner:
                 # TP lines
                 _tp_lines = []
                 for i, tp in enumerate(_sig.take_profit[:2], 1):
-                    _tp_r = abs(tp - _sig.entry_price) / _entry_risk if _entry_risk > 0 else 0
-                    _tp_pct = abs(tp - _sig.entry_price) / _sig.entry_price * 100
+                    _tp_r = abs(tp - _display_entry) / _display_risk if _display_risk > 0 else 0
+                    _tp_pct = abs(tp - _display_entry) / _display_entry * 100 if _display_entry > 0 else 0
                     _tp_lines.append(f"\u2022 Hedef {i}: {_fmt_price(tp)} ({_tp_r:.1f}R %{_tp_pct:.2f})")
 
                 # Trigger conditions (prefer structured list from AI)
@@ -1600,11 +1649,12 @@ class MarketScanner:
 
             # Example account calculation ($100 / 3x)
             _s1 = setups[0]["signal"]
-            _s1_risk_pct = abs(_s1.entry_price - _s1.stop_loss) / _s1.entry_price * 100 if _s1.entry_price > 0 else 0
+            _s1_entry = _s1.limit_entry_price if _s1.metadata.get("is_limit_zone") else _s1.entry_price
+            _s1_risk_pct = abs(_s1_entry - _s1.stop_loss) / _s1_entry * 100 if _s1_entry > 0 else 0
             _pos_size = 300.0
             _loss_amt = _pos_size * (_s1_risk_pct / 100)
-            _tp1_pct = abs(_s1.take_profit[0] - _s1.entry_price) / _s1.entry_price * 100 if _s1.take_profit else 0
-            _tp2_pct = abs(_s1.take_profit[1] - _s1.entry_price) / _s1.entry_price * 100 if len(_s1.take_profit) > 1 else 0
+            _tp1_pct = abs(_s1.take_profit[0] - _s1_entry) / _s1_entry * 100 if _s1.take_profit else 0
+            _tp2_pct = abs(_s1.take_profit[1] - _s1_entry) / _s1_entry * 100 if len(_s1.take_profit) > 1 else 0
 
             lines.extend([
                 f"\U0001f4b0 <b>\u00d6rnek Hesap ($100 / 3x kald\u0131ra\u00e7):</b>",
