@@ -75,9 +75,8 @@ CLR_TP = "#4CAF50"
 CLR_TEXT = "#d1d4dc"
 CLR_CURRENT = "#888888"
 CLR_RANGE = "#607D8B"
-CLR_FTR = "#E91E63"  # Pink — distinct from OB(orange), FVG(blue)
-CLR_BREAKER = "#00BCD4"  # Cyan — distinct from OB, FVG, FTR
 CLR_SR = "#78909C"  # Blue-grey — S/R channel zones
+CLR_CHOCH = "#AB47BC"  # Purple — CHoCH markers
 
 # Max levels to draw (prevent clutter)
 MAX_LEVELS = 4
@@ -127,61 +126,21 @@ def generate_chart(
         if col_map:
             df = df.rename(columns=col_map)
 
-        # ── RSI sub-panel (if rsi column exists with valid data) ─────
-        rsi_addplots = []
-        has_rsi_panel = False
-        rsi_aligned = None
-        if "rsi" in df_ltf.columns:
-            rsi_series = df_ltf["rsi"].iloc[-last_n:] if len(df_ltf) > last_n else df_ltf["rsi"]
-            rsi_aligned = rsi_series.reindex(df.index)
-            valid_rsi = rsi_aligned.dropna()
-            if len(valid_rsi) >= 5:
-                n_pts = len(df)
-                rsi_addplots.append(mpf.make_addplot(
-                    rsi_aligned, panel=2, color="#9C27B0", width=1.2, ylabel="RSI",
-                ))
-                # Reference lines as constant series (avoids axes indexing issues)
-                rsi_addplots.append(mpf.make_addplot(
-                    pd.Series([70] * n_pts, index=df.index), panel=2,
-                    color="#f44336", linestyle="--", width=0.7,
-                ))
-                rsi_addplots.append(mpf.make_addplot(
-                    pd.Series([50] * n_pts, index=df.index), panel=2,
-                    color="#9E9E9E", linestyle="--", width=0.7,
-                ))
-                rsi_addplots.append(mpf.make_addplot(
-                    pd.Series([30] * n_pts, index=df.index), panel=2,
-                    color="#4CAF50", linestyle="--", width=0.7,
-                ))
-                has_rsi_panel = True
-
         # ── Build the chart ──────────────────────────────────────────
         plot_kwargs = dict(
             type="candle",
             style=DARK_STYLE,
-            volume=True,
+            volume=False,
             returnfig=True,
             tight_layout=True,
             warn_too_much_data=9999,
-            scale_width_adjustment=dict(candle=1.2, volume=0.7),
+            scale_width_adjustment=dict(candle=1.2),
+            figsize=(16, 9),
         )
-        if has_rsi_panel:
-            plot_kwargs["figsize"] = (16, 10)
-            plot_kwargs["panel_ratios"] = (4, 1, 1)
-            plot_kwargs["addplot"] = rsi_addplots
-        else:
-            plot_kwargs["figsize"] = (16, 9)
 
         fig, axes = mpf.plot(df, **plot_kwargs)
 
         ax = axes[0]  # price axis
-
-        # ── RSI panel ylim fix ────────────────────────────────────────
-        if has_rsi_panel:
-            # Find the RSI axis: bottom-most axis in the figure
-            rsi_ax = min(fig.axes, key=lambda a: a.get_position().y0)
-            rsi_ax.set_ylim(0, 100)
-            rsi_ax.set_ylabel("RSI", color="#9C27B0", fontsize=8)
 
         n_bars = len(df)
         price_min = float(df["Low"].min())
@@ -294,31 +253,30 @@ def generate_chart(
                     color=CLR_FVG, fontsize=10, va="center", alpha=0.9, fontweight="bold",
                 )
 
-        # ── 4b. FTR zones ────────────────────────────────────────────
-        ftrs = analysis_data.get("ftrs", [])
-        for ftr in ftrs[:MAX_LEVELS]:
-            bottom = ftr.get("bottom", 0)
-            top = ftr.get("top", 0)
-            if bottom > 0 and top > 0 and _in_view(bottom, top, price_min, price_max):
-                x_start = _zone_x_start(ftr, n_bars, chart_tf)
-                width = n_bars - x_start
-                rect = mpatches.FancyBboxPatch(
-                    (x_start, bottom), width, top - bottom,
-                    boxstyle="square,pad=0", alpha=0.15, color=CLR_FTR, zorder=1,
-                )
-                ax.add_patch(rect)
-                # Left edge marker
+        # ── 4b. CHoCH markers ──────────────────────────────────────────
+        choch_data = analysis_data.get("chochs", [])
+        for ch in choch_data[:6]:
+            ch_price = ch.get("price", 0)
+            ch_bar = ch.get("bar_index")
+            ch_dir = ch.get("direction", 0)
+            if ch_price > 0 and ch_bar is not None and _in_view(ch_price, ch_price, price_min, price_max):
+                # Map bar_index from source df to chart x position
+                x_pos = ch_bar - ch.get("bar_offset", 0)
+                if x_pos < 0 or x_pos >= n_bars:
+                    continue
+                marker = "^" if ch_dir == 1 else "v"
+                color = "#26a69a" if ch_dir == 1 else "#ef5350"
                 ax.plot(
-                    [x_start, x_start], [bottom, top],
-                    color=CLR_FTR, linewidth=2.0, alpha=0.7, zorder=2,
+                    x_pos, ch_price, marker=marker, color=color,
+                    markersize=10, alpha=0.9, zorder=5,
                 )
-                mid = (bottom + top) / 2
-                _ftr_tf = ftr.get("tf", "").upper()
-                _ftr_dir = "Bull" if ftr.get("direction", 0) == 1 else "Bear"
-                ax.text(
-                    n_bars + 0.5, mid,
-                    f" FTR {_ftr_tf} {_ftr_dir}",
-                    color=CLR_FTR, fontsize=10, va="center", alpha=0.9, fontweight="bold",
+                label = "CHoCH" if ch_dir == 1 else "CHoCH"
+                ax.annotate(
+                    label, (x_pos, ch_price),
+                    textcoords="offset points",
+                    xytext=(0, 14 if ch_dir == 1 else -14),
+                    fontsize=8, color=CLR_CHOCH, fontweight="bold",
+                    ha="center", va="bottom" if ch_dir == 1 else "top",
                 )
 
         # ── 4c. S/R Channel zones ─────────────────────────────────────
@@ -597,6 +555,8 @@ def generate_chart(
             legend_patches.append(mpatches.Patch(color=CLR_FVG, alpha=0.3, label="FVG"))
         if sr_channels_data:
             legend_patches.append(mpatches.Patch(color=CLR_SR, alpha=0.3, label="S/R"))
+        if choch_data:
+            legend_patches.append(mpatches.Patch(color=CLR_CHOCH, alpha=0.7, label="CHoCH"))
         if supports:
             legend_patches.append(mpatches.Patch(color=CLR_SUPPORT, alpha=0.7, label="Destek"))
         if resistances:
@@ -920,8 +880,7 @@ def extract_analysis_data(
         "range_low": range_low,
         "fvgs": [],
         "obs": [],
-        "ftrs": [],
-        "breakers": [],
+        "chochs": [],
         "sr_channels": [],
         "supports": [],
         "resistances": [],
@@ -967,38 +926,26 @@ def extract_analysis_data(
             logger.debug("OB collection failed for %s: %s", search_tf, e)
     data["obs"] = data["obs"][:MAX_LEVELS]
 
-    # ── Collect FTRs (all TFs — HTF first for chart priority) ────
-    for search_tf, search_df in [(htf, htf_df), (mtf, mtf_df), (ltf, ltf_df)]:
-        try:
-            from core import ftr_detector
-            ftrs = ftr_detector.get_active_ftrs(search_df, lookback=150)
-            for ftr in ftrs[:3]:
-                data["ftrs"].append({
-                    "bottom": ftr["bottom"],
-                    "top": ftr["top"],
-                    "direction": ftr["direction"],
-                    "tf": search_tf,
-                    "bar_index": ftr.get("index"),
-                    "bar_count": len(search_df),
-                })
-        except Exception as e:
-            logger.debug("FTR collection failed for %s: %s", search_tf, e)
-    data["ftrs"] = data["ftrs"][:MAX_LEVELS]
-
-    # ── Collect Breaker Blocks (all TFs) ───────────────────────────
-    for search_tf, search_df in [(htf, htf_df), (mtf, mtf_df), (ltf, ltf_df)]:
-        try:
-            breakers = order_block.get_active_breakers(search_df, lookback=100)
-            for br in breakers[:3]:
-                data["breakers"].append({
-                    "bottom": br["bottom"],
-                    "top": br["top"],
-                    "direction": br["direction"],
-                    "tf": search_tf,
-                })
-        except Exception as e:
-            logger.debug("Breaker collection failed for %s: %s", search_tf, e)
-    data["breakers"] = data["breakers"][:MAX_LEVELS]
+    # ── Collect CHoCH markers (LTF — most relevant for entries) ──
+    try:
+        chart_df = ltf_df
+        if "choch" in chart_df.columns:
+            start_iloc = max(0, len(chart_df) - 200)
+            recent = chart_df.iloc[start_iloc:]
+            for i in range(len(recent)):
+                ch_val = int(recent["choch"].values[i])
+                if ch_val != 0:
+                    ch_price = float(recent["choch_level"].values[i]) if "choch_level" in recent.columns and not np.isnan(recent["choch_level"].values[i]) else (
+                        float(recent["high"].values[i]) if ch_val == 1 else float(recent["low"].values[i])
+                    )
+                    data["chochs"].append({
+                        "price": ch_price,
+                        "direction": ch_val,
+                        "bar_index": i,
+                        "bar_offset": 0,
+                    })
+    except Exception as e:
+        logger.debug("CHoCH collection failed: %s", e)
 
     # ── Supports & Resistances ────────────────────────────────────
 
@@ -1009,30 +956,6 @@ def extract_analysis_data(
             "label": f"OB ({ob.get('tf', '')})",
         }
         if ob["direction"] == 1:
-            data["supports"].append(level_entry)
-        else:
-            data["resistances"].append(level_entry)
-
-    # From FTRs (act as S/R levels too)
-    for ftr in data["ftrs"]:
-        mid = (ftr["bottom"] + ftr["top"]) / 2
-        level_entry = {
-            "price": mid,
-            "label": f"FTR ({ftr.get('tf', '')})",
-        }
-        if ftr["direction"] == 1:
-            data["supports"].append(level_entry)
-        else:
-            data["resistances"].append(level_entry)
-
-    # From Breaker Blocks (act as S/R — bullish breaker=support, bearish=resistance)
-    for br in data["breakers"]:
-        mid = (br["bottom"] + br["top"]) / 2
-        level_entry = {
-            "price": mid,
-            "label": f"Breaker ({br.get('tf', '')})",
-        }
-        if br["direction"] == 1:
             data["supports"].append(level_entry)
         else:
             data["resistances"].append(level_entry)
