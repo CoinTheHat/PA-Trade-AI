@@ -16,7 +16,7 @@ from typing import Optional
 import pandas as pd
 
 from core.utils import get_logger
-from core import market_structure, fvg_detector, order_block, liquidity, session_tracker, ftr_detector
+from core import market_structure, fvg_detector, order_block, liquidity, ftr_detector
 
 logger = get_logger(__name__)
 
@@ -58,13 +58,7 @@ class Signal:
 def run_core_analysis(
     df: pd.DataFrame, swing_length: int = 5, timeframe: str | None = None
 ) -> pd.DataFrame:
-    """Run all core analysis modules on a single DataFrame.
-
-    Args:
-        timeframe: optional TF label (e.g. "15m", "4h"). When set,
-                   session_tracker is skipped for 4h+ TFs where intraday
-                   session data is meaningless.
-    """
+    """Run all core analysis modules on a single DataFrame."""
     import logging as _logging
     _log = _logging.getLogger(__name__)
 
@@ -90,15 +84,6 @@ def run_core_analysis(
             fn()
         except Exception as _e:
             _log.warning("SMC detector '%s' failed: %s", name, _e)
-
-    # Session tracker is only meaningful for intraday TFs (< 4h).
-    _htf_set = {"4h", "6h", "12h", "1d", "1w"}
-    if timeframe not in _htf_set:
-        session_tracker.detect_kill_zones(df)
-        session_tracker.get_session_levels(df)
-        session_tracker.get_daily_bias(df)
-        session_tracker.get_opening_prices(df, interval="1d")
-        session_tracker.get_opening_prices(df, interval="1w")
 
     # RSI 14 (Wilder's smoothing)
     delta = df["close"].diff()
@@ -156,23 +141,7 @@ def load_strategy(strategy_name: str):
     Used by position_manager for exit logic (get_exit method).
     """
     strategy_map = {
-        "pa_fakey": ("strategies.pa_fakey", "PaFakey"),
-        "pa_pullback_confirmation": ("strategies.pa_pullback_confirmation", "PaPullbackConfirmation"),
         "pa_breakout_retest": ("strategies.pa_breakout_retest", "PaBreakoutRetest"),
-        "pa_fvg_continuation": ("strategies.pa_fvg_continuation", "PaFvgContinuation"),
-        "pa_qml": ("strategies.pa_qml", "PaQml"),
-        "po3_forex": ("strategies.po3_forex", "Po3Forex"),
-        "po3_crypto": ("strategies.po3_crypto", "Po3Crypto"),
-        "sweep_mss_fvg": ("strategies.sweep_mss_fvg", "SweepMssFvg"),
-        "unicorn_model": ("strategies.unicorn_model", "UnicornModel"),
-        "silver_bullet": ("strategies.silver_bullet", "SilverBullet"),
-        "ob_fvg_confluence": ("strategies.ob_fvg_confluence", "ObFvgConfluence"),
-        "trend_pullback": ("strategies.trend_pullback", "TrendPullback"),
-        "vpoc_fvg_confluence": ("strategies.vpoc_fvg_confluence", "VpocFvgConfluence"),
-        "funding_rate_squeeze": ("strategies.funding_rate_squeeze", "FundingRateSqueeze"),
-        "oi_divergence": ("strategies.oi_divergence", "OiDivergence"),
-        # Legacy alias
-        "liquidity_sweep_bos_fvg": ("strategies.sweep_mss_fvg", "SweepMssFvg"),
     }
 
     # PA engine signals use "PA (concept_name)" format — map to pa_breakout_retest

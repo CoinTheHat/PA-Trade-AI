@@ -27,32 +27,13 @@ STRATEGY_DISPLAY = {
 
 # AI concept display names (for ai_only mode)
 CONCEPT_DISPLAY = {
-    "sweep_fvg": "Sweep+FVG",
-    "po3_crypto": "PO3 Crypto",
-    "trend_pullback": "Trend Pullback",
-    "fvg_continuation": "FVG Continuation",
-    "fakey_reversal": "Fakey Reversal",
-    "breakout_retest": "Breakout+Retest",
-    "oi_divergence": "OI Divergence",
-    "unicorn": "Unicorn",
-    "pa_qml": "QML",
-    "pa_fakey": "PA Fakey",
+    # Algola entry strategies (active)
+    "fvg_poi_anchored": "FVG+POI Anchored",
+    "fvg_retrace": "FVG Retrace (CE)",
+    "displacement_ob": "Displacement OB",
+    "poi_edge": "POI Edge",
+    # Legacy aliases (for backtest replay of old signals)
     "pa_breakout_retest": "PA Breakout+Retest",
-    "pa_fvg_continuation": "PA FVG Cont.",
-    "pa_pullback_confirmation": "PA Pullback",
-    # PA Engine concept names
-    "dragon_fruit": "Dragon Fruit",
-    "liq_sweep_reversal": "Liq Sweep+Reversal",
-    "ob_retest": "OB Retest",
-    "qml_pattern": "QML Pattern",
-    "breaker_retest": "Breaker Retest",
-    "ftr_retest": "FTR Retest",
-    "ote_retest": "OTE Retest",
-    "tt3": "TT3 (Triple Tap)",
-    "range_bounce": "Range Bounce",
-    "failure_swing": "Failure Swing",
-    "po3_amd": "PO3 (AMD)",
-    "fvg_continuation": "FVG Continuation",
 }
 
 # Bonus labels for confidence breakdown display
@@ -72,38 +53,13 @@ _BONUS_LABELS = {
 
 # Concept → Trade type mapping (Algola-style "Tip" field)
 CONCEPT_TYPE_MAP = {
-    "sweep_fvg": "D\u00f6n\u00fc\u015f (Reversal)",
-    "sweep_mss_fvg": "D\u00f6n\u00fc\u015f (Reversal)",
-    "fakey_reversal": "D\u00f6n\u00fc\u015f (Reversal)",
-    "pa_fakey": "D\u00f6n\u00fc\u015f (Reversal)",
-    "pa_qml": "D\u00f6n\u00fc\u015f (Reversal)",
-    "unicorn": "D\u00f6n\u00fc\u015f (Reversal)",
-    "unicorn_model": "D\u00f6n\u00fc\u015f (Reversal)",
-    "trend_pullback": "Devam (Continuation)",
-    "ftr_continuation": "Devam (FTR)",
-    "fvg_continuation": "Devam (Continuation)",
-    "pa_fvg_continuation": "Devam (Continuation)",
-    "pa_pullback_confirmation": "Devam (Continuation)",
-    "breakout_retest": "K\u0131r\u0131l\u0131m (Breakout)",
+    # Algola entry strategies (active)
+    "fvg_poi_anchored": "Devam (FVG+POI)",
+    "fvg_retrace": "Devam (FVG Retrace)",
+    "displacement_ob": "Devam (Displacement)",
+    "poi_edge": "Devam (POI Edge)",
+    # Legacy alias
     "pa_breakout_retest": "K\u0131r\u0131l\u0131m (Breakout)",
-    "po3_crypto": "PO3 (AMD)",
-    "po3_forex": "PO3 (AMD)",
-    "ob_fvg_confluence": "OB+FVG",
-    "oi_divergence": "OI Diverjans",
-    "vpoc_fvg_confluence": "VPOC+FVG",
-    "funding_rate_squeeze": "Funding Squeeze",
-    # PA Engine concepts
-    "dragon_fruit": "D\u00f6n\u00fc\u015f (Dragon Fruit)",
-    "liq_sweep_reversal": "D\u00f6n\u00fc\u015f (Sweep)",
-    "ob_retest": "Devam (OB Retest)",
-    "qml_pattern": "D\u00f6n\u00fc\u015f (QML)",
-    "breaker_retest": "D\u00f6n\u00fc\u015f (Breaker)",
-    "ftr_retest": "Devam (FTR)",
-    "ote_retest": "Devam (OTE)",
-    "tt3": "Dönüş (TT3)",
-    "range_bounce": "Range (Bounce)",
-    "failure_swing": "Dönüş (FS)",
-    "po3_amd": "PO3 (AMD)",
 }
 
 

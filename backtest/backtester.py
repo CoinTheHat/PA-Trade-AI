@@ -342,7 +342,7 @@ class Backtester:
         if risk <= 0:
             return
 
-        trail_distance = risk * 1.5  # wider trail → better TP2 capture
+        trail_distance = risk * 2.5  # wide trail → better TP2 capture (was 1.5)
         sl = float(trade["stop_loss"])
         old_sl = sl
         if trade["direction"] == "long":

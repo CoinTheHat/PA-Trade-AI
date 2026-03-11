@@ -1,0 +1,617 @@
+"""
+Algola-style Entry Strategies — 4 independent concept matchers.
+
+Each strategy finds its own setup and generates a ConceptMatch.
+These replace the existing concept matchers (ob_retest, ftr_retest, etc.)
+with a unified entry model based on 4 techniques:
+
+  1. FVG_POI_ANCHORED  — FVG + POI zone overlap, entry at overlap edge
+  2. FVG_RETRACE        — FVG retracement to Consequent Encroachment (midpoint)
+  3. DISPLACEMENT_OB    — Entry at displacement candle open on retest
+  4. POI_EDGE           — Entry at POI zone proximal edge (nearest to price)
+
+Each strategy independently:
+  - Finds qualifying zones (OB, FVG, Breaker, FTR)
+  - Validates setup (BOS/CHoCH, impulse-retest, zone quality)
+  - Calculates entry, SL (structural 1H/4H swing), TP (DOL targets)
+  - Returns ConceptMatch for scoring by PA Engine
+"""
+
+from __future__ import annotations
+
+from typing import Optional
+
+import numpy as np
+import pandas as pd
+
+from core.utils import get_logger
+from core.entry_optimizer import _find_displacement_candle, _zones_overlap
+from strategies.base_strategy import calc_atr, BaseStrategy
+
+logger = get_logger(__name__)
+
+
+def match_fvg_poi_anchored(
+    zones: list, df_dict: dict, ctx: dict,
+    price: float, atr: float,
+    pa_engine,  # PAEngine instance for helpers
+) -> list:
+    """FVG_POI_ANCHORED: FVG + POI overlap zone, entry at overlap edge.
+
+    Setup conditions:
+      1. An active POI zone (OB, FTR, Breaker) exists
+      2. An unmitigated FVG overlaps with the POI (same direction, same TF)
+      3. Overlap region is meaningful (>= 20% of smaller zone)
+      4. BOS/CHoCH must have occurred
+      5. Price must have left zone and returned (impulse-retest)
+      6. Entry at the overlap region's proximal edge
+
+    This is the highest-reliability entry — dual institutional footprint.
+    """
+    from core.pa_engine import ConceptMatch, CONCEPT_SCORES
+
+
+    matches = []
+    ltf_df = df_dict.get(ctx["ltf"])
+    if ltf_df is None or len(ltf_df) < 5:
+        return matches
+
+    bar_high = float(ltf_df["high"].iloc[-1])
+    bar_low = float(ltf_df["low"].iloc[-1])
+
+    # POI zones: OB, FTR, Breaker (not FVG itself)
+    poi_zones = [z for z in zones if z.zone_type in ("ob", "ftr", "breaker")]
+    fvg_zones = [z for z in zones if z.zone_type == "fvg"]
+
+    for poi in poi_zones:
+        if poi.strength < 0.25:
+            continue
+        if (poi.top - poi.bottom) > atr * 2.5:
+            continue
+
+        for fvg in fvg_zones:
+            if fvg.direction != poi.direction:
+                continue
+            if abs(fvg.age - poi.age) > 8:
+                continue
+            if not _zones_overlap(poi, fvg):
+                continue
+
+            # Calculate overlap
+            overlap_bottom = max(poi.bottom, fvg.bottom)
+            overlap_top = min(poi.top, fvg.top)
+            if overlap_top <= overlap_bottom:
+                continue
+
+            # Overlap must be meaningful
+            poi_range = poi.top - poi.bottom
+            fvg_range = fvg.top - fvg.bottom
+            overlap_range = overlap_top - overlap_bottom
+            min_range = min(poi_range, fvg_range)
+            if min_range > 0 and (overlap_range / min_range) < 0.2:
+                continue
+
+            direction = "long" if poi.direction == 1 else "short"
+
+            # Zone touch check
+            if not pa_engine._bar_touches_zone(bar_high, bar_low, poi, atr, 0.5):
+                continue
+
+            # Impulse-retest check
+            retest_df = df_dict.get(poi.timeframe, ltf_df)
+            if not pa_engine._has_impulse_and_retest(retest_df, poi, atr, min_away_mult=1.0):
+                continue
+
+            # Entry at overlap proximal edge
+            if direction == "long":
+                entry = overlap_top
+            else:
+                entry = overlap_bottom
+
+            # LTF confirmation
+            confirm = pa_engine._get_ltf_confirmation(ltf_df, poi.direction)
+            # 2/3 market entry conditions
+            first_return = int(poi.source_data.get("touches", 0) if isinstance(poi.source_data, dict) else 0) <= 1
+            htf_obs = [z for z in zones if z.zone_type == "ob" and z.timeframe == ctx.get("htf") and z.direction == poi.direction]
+            conds = [first_return and poi.strength >= 0.4, bool(htf_obs), bool(fvg_zones)]
+            if confirm is None and sum(conds) < 2:
+                continue
+            if confirm is None:
+                confirm = "zone_touch"
+
+            # Structural SL
+            sl = pa_engine._structural_sl(direction, entry, poi, df_dict, ctx, atr)
+            risk = abs(entry - sl)
+            if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.03:
+                continue
+
+            # DOL targets
+            dir_int = 1 if direction == "long" else -1
+            mtf_df = df_dict.get(ctx["mtf"])
+            htf_df = df_dict.get(ctx.get("htf"))
+            targets = BaseStrategy.find_dol_targets(
+                direction=dir_int, entry_price=entry, risk=risk,
+                ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
+                htf_df=htf_df,
+            )
+            if len(targets) < 2:
+                continue
+            tp1, tp2 = targets[0], targets[1]
+            tp1_rr = abs(tp1 - entry) / risk
+            tp2_rr = abs(tp2 - entry) / risk
+            rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+            if rr < 2.0:
+                continue
+
+            matches.append(ConceptMatch(
+                concept_name="fvg_poi_anchored",
+                direction=direction,
+                primary_zone=poi,
+                confluence_zones=[fvg],
+                confirmation_type=confirm,
+                entry_price=entry,
+                stop_loss=sl,
+                take_profit=[tp1, tp2],
+                risk_reward=rr,
+                base_score=CONCEPT_SCORES.get("fvg_poi_anchored", 80),
+                trigger_reason=f"FVG+POI Anchored: {poi.zone_type.upper()}+FVG overlap @ {entry:.2f} ({poi.timeframe}) [{confirm}]",
+                metadata={
+                    "entry_method": "FVG_POI_ANCHORED",
+                    "overlap_pct": round(overlap_range / min_range * 100, 1) if min_range > 0 else 0,
+                    "poi_type": poi.zone_type,
+                },
+            ))
+            break  # one FVG match per POI is enough
+
+    return matches
+
+
+def match_fvg_retrace(
+    zones: list, df_dict: dict, ctx: dict,
+    price: float, atr: float,
+    pa_engine,
+) -> list:
+    """FVG_RETRACE: Enter at FVG midpoint (Consequent Encroachment) on retrace.
+
+    Setup conditions:
+      1. An unmitigated FVG exists (bullish or bearish)
+      2. BOS/CHoCH must have occurred in that direction
+      3. Price has moved away from FVG and is now retracing back
+      4. FVG ideally in premium/discount zone (OTE alignment)
+      5. Entry at CE (50% midpoint of FVG)
+      6. SL beyond opposite edge of FVG
+
+    This is a pure imbalance fill trade — institutional rebalancing.
+    """
+    from core.pa_engine import ConceptMatch, CONCEPT_SCORES
+
+
+    matches = []
+    ltf_df = df_dict.get(ctx["ltf"])
+    if ltf_df is None or len(ltf_df) < 5:
+        return matches
+
+    bar_high = float(ltf_df["high"].iloc[-1])
+    bar_low = float(ltf_df["low"].iloc[-1])
+
+    fvg_zones = [z for z in zones if z.zone_type == "fvg"]
+
+    for fvg in fvg_zones:
+        fvg_range = fvg.top - fvg.bottom
+        if fvg_range < atr * 0.3:
+            continue  # too thin
+        if fvg_range > atr * 3.0:
+            continue  # too wide
+
+        # Reject stale FVGs — old gaps are unreliable
+        if fvg.age > 50:
+            continue
+
+        direction = "long" if fvg.direction == 1 else "short"
+
+        # Price must be approaching FVG (within 1.0 ATR — tighter proximity)
+        if not pa_engine._price_in_zone(price, fvg, atr, 1.0):
+            continue
+
+        # BOS/CHoCH confirmation
+        tf_df = df_dict.get(fvg.timeframe, ltf_df)
+        has_msb = False
+        if tf_df is not None and "bos" in tf_df.columns:
+            recent = tf_df.iloc[-20:]
+            for i in range(len(recent)):
+                bos_val = int(recent["bos"].values[i]) if "bos" in recent.columns else 0
+                choch_val = int(recent["choch"].values[i]) if "choch" in recent.columns else 0
+                if fvg.direction == 1 and (bos_val == 1 or choch_val == 1):
+                    has_msb = True
+                    break
+                if fvg.direction == -1 and (bos_val == -1 or choch_val == -1):
+                    has_msb = True
+                    break
+        if not has_msb:
+            continue
+
+        # Entry at CE (Consequent Encroachment = 50% of FVG)
+        entry = fvg.midpoint
+
+        # Impulse-retest check — price must have left FVG and returned
+        retest_df = df_dict.get(fvg.timeframe, ltf_df)
+        if not pa_engine._has_impulse_and_retest(retest_df, fvg, atr, min_away_mult=1.0):
+            continue
+
+        # LTF confirmation
+        confirm = pa_engine._get_ltf_confirmation(ltf_df, fvg.direction)
+        if confirm is None:
+            # Allow zone_touch if FVG has confluence with OB/SR with min overlap
+            nearby_confluence = [
+                z for z in zones
+                if z is not fvg and z.direction == fvg.direction
+                and z.zone_type in ("ob", "sr", "ftr")
+                and _zones_overlap(fvg, z)
+            ]
+            # Check minimum overlap ratio >= 15%
+            valid_confluence = []
+            for z in nearby_confluence:
+                ov_bot = max(fvg.bottom, z.bottom)
+                ov_top = min(fvg.top, z.top)
+                if ov_top > ov_bot:
+                    smaller = min(fvg_range, z.top - z.bottom)
+                    if smaller > 0 and (ov_top - ov_bot) / smaller >= 0.15:
+                        valid_confluence.append(z)
+            if valid_confluence:
+                confirm = "zone_touch"
+            else:
+                continue
+        if confirm is None:
+            continue
+
+        # SL: beyond opposite edge of FVG + structural
+        sl = pa_engine._structural_sl(direction, entry, fvg, df_dict, ctx, atr)
+        risk = abs(entry - sl)
+        if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.03:
+            continue
+
+        # DOL targets
+        dir_int = 1 if direction == "long" else -1
+        mtf_df = df_dict.get(ctx["mtf"])
+        htf_df = df_dict.get(ctx.get("htf"))
+        targets = BaseStrategy.find_dol_targets(
+            direction=dir_int, entry_price=entry, risk=risk,
+            ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
+            htf_df=htf_df,
+        )
+        if len(targets) < 2:
+            continue
+        tp1, tp2 = targets[0], targets[1]
+        tp1_rr = abs(tp1 - entry) / risk
+        tp2_rr = abs(tp2 - entry) / risk
+        rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+        if rr < 2.0:
+            continue
+
+        matches.append(ConceptMatch(
+            concept_name="fvg_retrace",
+            direction=direction,
+            primary_zone=fvg,
+            confirmation_type=confirm,
+            entry_price=entry,
+            stop_loss=sl,
+            take_profit=[tp1, tp2],
+            risk_reward=rr,
+            base_score=CONCEPT_SCORES.get("fvg_retrace", 76),
+            trigger_reason=f"FVG Retrace CE @ {entry:.2f} ({fvg.timeframe}) [{confirm}]",
+            metadata={
+                "entry_method": "FVG_RETRACE",
+                "fvg_gap_pct": round(fvg_range / entry * 100, 3) if entry > 0 else 0,
+                "has_msb": has_msb,
+            },
+        ))
+
+    return matches
+
+
+def match_displacement_ob(
+    zones: list, df_dict: dict, ctx: dict,
+    price: float, atr: float,
+    pa_engine,
+) -> list:
+    """DISPLACEMENT_OB: Entry at displacement candle open on retest.
+
+    Setup conditions:
+      1. A displacement candle exists (body >= 1.5x ATR, body ratio >= 60%)
+      2. The displacement broke market structure (BOS/CHoCH)
+      3. An FVG was created by the displacement move
+      4. Price retraces to the displacement candle's open price
+      5. Entry at the open of the displacement candle
+
+    This is an aggressive entry with tight SL — best R:R but fewer fills.
+    """
+    from core.pa_engine import ConceptMatch, CONCEPT_SCORES
+
+
+    matches = []
+    ltf_df = df_dict.get(ctx["ltf"])
+    mtf_df = df_dict.get(ctx["mtf"])
+    if ltf_df is None or len(ltf_df) < 20:
+        return matches
+
+    bar_high = float(ltf_df["high"].iloc[-1])
+    bar_low = float(ltf_df["low"].iloc[-1])
+
+    # Search displacement candles on LTF and MTF
+    for tf_key, df in [(ctx["ltf"], ltf_df), (ctx["mtf"], mtf_df)]:
+        if df is None or len(df) < 20:
+            continue
+
+        for dir_int in [1, -1]:
+            disp = _find_displacement_candle(df, dir_int, lookback=20, atr_mult=1.5)
+            if disp is None:
+                continue
+
+            direction = "long" if dir_int == 1 else "short"
+            entry = disp["open"]
+
+            # --- MSB validation (3-tier) ---
+            has_msb = False
+            disp_idx = disp["index"]
+
+            # Tier 1: Any BOS/CHoCH in same direction in last 50 bars
+            if "bos" in df.columns:
+                start = max(0, len(df) - 50)
+                for i in range(start, len(df)):
+                    bos_val = int(df["bos"].values[i])
+                    choch_val = int(df["choch"].values[i]) if "choch" in df.columns else 0
+                    if dir_int == 1 and (bos_val == 1 or choch_val == 1):
+                        has_msb = True
+                        break
+                    if dir_int == -1 and (bos_val == -1 or choch_val == -1):
+                        has_msb = True
+                        break
+
+            # Tier 2: Current trend matches displacement direction
+            if not has_msb and "trend" in df.columns:
+                current_trend = int(df["trend"].values[-1])
+                if current_trend == dir_int:
+                    has_msb = True
+
+            # Tier 3: Strong displacement = implicit structure break
+            # body >= 2.0x ATR AND body_ratio >= 0.70
+            if not has_msb:
+                atr_local = float(df["close"].diff().abs().rolling(14).mean().iloc[-1])
+                if atr_local > 0 and disp["body"] >= atr_local * 2.0 and disp["body_ratio"] >= 0.70:
+                    has_msb = True
+
+            if not has_msb:
+                continue
+
+            # FVG must exist near the displacement
+            disp_age = len(df) - 1 - disp["index"]
+            has_fvg = any(
+                z.zone_type == "fvg" and z.direction == dir_int
+                and abs(z.age - disp_age) <= 8
+                for z in zones
+            )
+            if not has_fvg:
+                continue
+
+            # Price must be approaching the displacement candle open
+            if direction == "long":
+                if price > entry + atr * 2.5 or price < entry - atr * 1.5:
+                    continue
+            else:
+                if price < entry - atr * 2.5 or price > entry + atr * 1.5:
+                    continue
+
+            # Bar touches the displacement candle open zone
+            # Loosen touch window to +/- 0.6 ATR to allow minor front-running or slight overshoot
+            entry_zone_top = entry + atr * 0.6
+            entry_zone_bot = entry - atr * 0.6
+            if not (bar_low <= entry_zone_top and bar_high >= entry_zone_bot):
+                continue
+
+            # LTF confirmation
+            confirm = pa_engine._get_ltf_confirmation(ltf_df, dir_int)
+            if confirm is None:
+                confirm = "zone_touch"  # displacement itself is strong confirmation
+
+            # SL: below/above displacement candle extreme
+            if direction == "long":
+                sl = disp["low"] - atr * 0.3
+            else:
+                sl = disp["high"] + atr * 0.3
+
+            # Enforce min 0.5% distance
+            if direction == "long" and sl > entry * 0.995:
+                sl = entry * 0.995
+            elif direction == "short" and sl < entry * 1.005:
+                sl = entry * 1.005
+
+            risk = abs(entry - sl)
+            if risk <= 0 or risk / entry > 0.03:
+                continue
+
+            # DOL targets
+            htf_df = df_dict.get(ctx.get("htf"))
+            targets = BaseStrategy.find_dol_targets(
+                direction=dir_int, entry_price=entry, risk=risk,
+                ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
+                htf_df=htf_df,
+            )
+            if not targets:
+                continue
+            tp1 = targets[0]
+            tp2 = targets[1] if len(targets) > 1 else (
+                entry + risk * 3.0 * dir_int
+            )
+            tp1_rr = abs(tp1 - entry) / risk
+            tp2_rr = abs(tp2 - entry) / risk
+            rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+            if rr < 1.5:
+                continue
+
+            matches.append(ConceptMatch(
+                concept_name="displacement_ob",
+                direction=direction,
+                primary_zone=type("Zone", (), {
+                    "zone_type": "displacement_ob",
+                    "direction": dir_int,
+                    "top": max(disp["open"], disp["close"]),
+                    "bottom": min(disp["open"], disp["close"]),
+                    "midpoint": (disp["open"] + disp["close"]) / 2,
+                    "strength": disp["body_ratio"],
+                    "age": len(df) - 1 - disp["index"],
+                    "timeframe": tf_key,
+                    "source_data": disp,
+                    "zone_score": 0.0,
+                })(),
+                confirmation_type=confirm,
+                entry_price=entry,
+                stop_loss=sl,
+                take_profit=[tp1, tp2],
+                risk_reward=rr,
+                base_score=CONCEPT_SCORES.get("displacement_ob", 74),
+                trigger_reason=f"Displacement OB @ {entry:.2f} (body={disp['body_ratio']:.0%}) ({tf_key}) [{confirm}]",
+                metadata={
+                    "entry_method": "DISPLACEMENT_OB",
+                    "body_ratio": disp["body_ratio"],
+                    "has_msb": has_msb,
+                    "has_fvg": has_fvg,
+                },
+            ))
+
+    return matches
+
+
+def match_poi_edge(
+    zones: list, df_dict: dict, ctx: dict,
+    price: float, atr: float,
+    pa_engine,
+) -> list:
+    """POI_EDGE: Entry at the proximal edge of any POI zone.
+
+    Setup conditions:
+      1. An active POI zone exists (OB, FTR, Breaker)
+      2. Zone quality is sufficient (strength >= 0.25)
+      3. Zone width <= 2 ATR
+      4. Price must have left zone and returned (impulse-retest)
+      5. LTF confirmation or 2/3 market entry conditions
+      6. Entry at proximal edge (zone.top for longs, zone.bottom for shorts)
+
+    This is the default/conservative entry — highest fill rate.
+    """
+    from core.pa_engine import ConceptMatch, CONCEPT_SCORES
+
+
+    matches = []
+    htf = ctx.get("htf", "4h")
+    ltf_df = df_dict.get(ctx["ltf"])
+    if ltf_df is None or len(ltf_df) < 5:
+        return matches
+
+    bar_high = float(ltf_df["high"].iloc[-1])
+    bar_low = float(ltf_df["low"].iloc[-1])
+
+    # POI zones: OB, FTR, Breaker (not HTF — those are bias only)
+    entry_zones = [
+        z for z in zones
+        if z.zone_type in ("ob", "ftr", "breaker")
+        and z.timeframe != htf
+    ]
+    htf_obs = [z for z in zones if z.zone_type == "ob" and z.timeframe == htf]
+
+    for poi in entry_zones:
+        if poi.strength < 0.25:
+            continue
+        if (poi.top - poi.bottom) > atr * 2.0:
+            continue
+
+        if not pa_engine._bar_touches_zone(bar_high, bar_low, poi, atr, 0.3):
+            continue
+
+        retest_df = df_dict.get(poi.timeframe, ltf_df)
+        if not pa_engine._has_impulse_and_retest(retest_df, poi, atr, min_away_mult=1.0):
+            continue
+
+        direction = "long" if poi.direction == 1 else "short"
+
+        # Entry at proximal edge
+        entry = poi.top if direction == "long" else poi.bottom
+
+        # Confluence
+        local_confluence = [
+            z for z in zones
+            if z is not poi
+            and z.zone_type in ("fvg", "sr", "range")
+            and z.direction in (0, poi.direction)
+            and _zones_overlap(poi, z)
+        ]
+        has_fvg = any(z.zone_type == "fvg" for z in local_confluence)
+        has_sr = any(z.zone_type in ("sr", "range") for z in local_confluence)
+        first_return = int(poi.source_data.get("touches", 0) if isinstance(poi.source_data, dict) else 0) <= 1
+        htf_aligned = any(h.direction == poi.direction and _zones_overlap(poi, h) for h in htf_obs)
+
+        # LTF confirmation or 2/3 market conditions
+        confirm = pa_engine._get_ltf_confirmation(ltf_df, poi.direction)
+        market_conds = [
+            first_return and poi.strength >= 0.45,
+            htf_aligned or has_fvg,
+            has_sr or bool(local_confluence),
+        ]
+        if confirm is None and sum(market_conds) < 2:
+            continue
+        if confirm is None:
+            confirm = "zone_touch"
+
+        # Structural SL
+        sl = pa_engine._structural_sl(direction, entry, poi, df_dict, ctx, atr)
+        risk = abs(entry - sl)
+        if risk <= 0 or risk < atr * 0.3 or risk / entry > 0.03:
+            continue
+
+        # DOL targets
+        dir_int = 1 if direction == "long" else -1
+        mtf_df = df_dict.get(ctx["mtf"])
+        _tp_tf_step = {"4h": "1h", "1h": "15m", "15m": "5m", "30m": "15m"}
+        tp_sub_tf = _tp_tf_step.get(poi.timeframe, "5m")
+        sub_ltf_df = df_dict.get(tp_sub_tf)
+        htf_df = df_dict.get(ctx.get("htf"))
+        targets = BaseStrategy.find_dol_targets(
+            direction=dir_int, entry_price=entry, risk=risk,
+            ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
+            sub_ltf_df=sub_ltf_df, htf_df=htf_df,
+        )
+        if len(targets) < 2:
+            continue
+        tp1, tp2 = targets[0], targets[1]
+        tp1_rr = abs(tp1 - entry) / risk
+        tp2_rr = abs(tp2 - entry) / risk
+        rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+        if rr < 2.0:
+            continue
+
+        trigger = f"POI Edge: {poi.zone_type.upper()} @ {entry:.2f} ({poi.timeframe}) [{confirm}]"
+        if has_fvg:
+            trigger += " [imbalance]"
+        if htf_aligned:
+            trigger += " [HTF]"
+
+        matches.append(ConceptMatch(
+            concept_name="poi_edge",
+            direction=direction,
+            primary_zone=poi,
+            confluence_zones=local_confluence,
+            confirmation_type=confirm,
+            entry_price=entry,
+            stop_loss=sl,
+            take_profit=[tp1, tp2],
+            risk_reward=rr,
+            base_score=CONCEPT_SCORES.get("poi_edge", 73),
+            trigger_reason=trigger,
+            metadata={
+                "entry_method": "POI_EDGE",
+                "poi_type": poi.zone_type,
+                "first_return": first_return,
+                "pdf_touch_entry": confirm == "zone_touch",
+            },
+        ))
+
+    return matches

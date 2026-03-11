@@ -17,7 +17,6 @@ class TestRunCoreAnalysis:
         assert "fvg" in result.columns
         assert "ob" in result.columns
         assert "sweep" in result.columns
-        assert "kill_zone" in result.columns
 
     def test_returns_same_dataframe(self, uptrend_df):
         result = run_core_analysis(uptrend_df, swing_length=5)
@@ -30,17 +29,12 @@ class TestRunCoreAnalysis:
 
 class TestLoadStrategy:
     def test_load_default_strategy(self):
-        strategy = load_strategy("sweep_mss_fvg")
+        strategy = load_strategy("pa_breakout_retest")
         assert strategy is not None
-        assert strategy.name == "SweepMssFvg"
-
-    def test_load_legacy_name(self):
-        strategy = load_strategy("liquidity_sweep_bos_fvg")
-        assert strategy is not None
-        assert strategy.name == "SweepMssFvg"
+        assert strategy.name == "PaBreakoutRetest"
 
     def test_strategy_has_required_methods(self):
-        strategy = load_strategy("sweep_mss_fvg")
+        strategy = load_strategy("pa_breakout_retest")
         assert hasattr(strategy, "analyze")
         assert hasattr(strategy, "get_entry")
         assert hasattr(strategy, "get_exit")
@@ -48,17 +42,7 @@ class TestLoadStrategy:
 
     def test_load_all_strategies(self):
         names = [
-            "pa_fakey",
-            "pa_pullback_confirmation",
             "pa_breakout_retest",
-            "pa_fvg_continuation",
-            "pa_qml",
-            "po3_forex",
-            "po3_crypto",
-            "sweep_mss_fvg",
-            "unicorn_model",
-            "silver_bullet",
-            "ob_fvg_confluence",
         ]
         for name in names:
             strategy = load_strategy(name)
@@ -70,11 +54,9 @@ class TestLoadStrategy:
             load_strategy("nonexistent_strategy_xyz")
 
     def test_strategy_config_has_keys(self):
-        strategy = load_strategy("sweep_mss_fvg")
+        strategy = load_strategy("pa_breakout_retest")
         config = strategy.get_config()
         assert isinstance(config, dict)
-        assert "sweep_lookback" in config
-        assert "min_rr" in config
 
 
 class TestSignalDataclass:

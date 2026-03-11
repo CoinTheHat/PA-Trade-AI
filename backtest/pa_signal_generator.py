@@ -35,9 +35,6 @@ def make_concept_generator(concept: str | list[str] | None = None):
     """
     used_zones: dict[str, int] = {}  # fingerprint → call_count at insertion
     call_counter: list[int] = [0]    # mutable counter via list
-    po3_cooldown: dict[str, int] = {}  # persists across PAEngine instantiations
-    sfp_cooldown: dict = {"pending": [], "used_levels": []}  # SFP state machine
-
     async def _generator(
         df_dict: dict,
         strategy=None,
@@ -61,8 +58,6 @@ def make_concept_generator(concept: str | list[str] | None = None):
             concept_filter=concept,
             used_zones=used_zones,
             call_counter=call_counter[0],
-            po3_cooldown=po3_cooldown,
-            sfp_cooldown=sfp_cooldown,
         )
 
     return _generator
@@ -79,8 +74,6 @@ async def pa_signal_generator(
     concept_filter: str | None = None,
     used_zones: dict | None = None,
     call_counter: int = 0,
-    po3_cooldown: dict | None = None,
-    sfp_cooldown: dict | None = None,
 ) -> Optional[Signal]:
     """Generate a signal using PA Engine — same logic as scan_pair().
 
@@ -119,7 +112,7 @@ async def pa_signal_generator(
                 btc_df = btc_windowed
 
     # PA Engine scan
-    pa_engine = PAEngine(config, risk_config, po3_cooldown=po3_cooldown, sfp_cooldown=sfp_cooldown)
+    pa_engine = PAEngine(config, risk_config)
     pa_result = pa_engine.scan(df_dict, pair, market_type, btc_df=btc_df)
 
     if not pa_result.best_match:

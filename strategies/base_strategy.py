@@ -132,11 +132,19 @@ class BaseStrategy(ABC):
         atr: float,
         ltf_lookback: int = 80,
         mtf_lookback: int = 40,
+        htf_df: pd.DataFrame = None,
     ) -> Optional[tuple[float, float, float]]:
         """Calculate structural SL + DOL-based TP.
 
-        SL: structural swing level + ATR buffer (unchanged).
+        SL: uses 1H/4H swing points (not just 15m) for better structural alignment.
         TP: ICT/SMC Draw on Liquidity targets via find_dol_targets().
+
+        SL search priority:
+          1. MTF (1H) swing levels — preferred structural level
+          2. HTF (4H) swing levels — if 1H has no candidate
+          3. LTF (15m) fallback
+
+        ATR uses MTF (1H) for stability. Minimum SL distance: 0.5%.
 
         Args:
             direction: 1 for long, -1 for short
@@ -147,6 +155,7 @@ class BaseStrategy(ABC):
             atr: Average True Range value
             ltf_lookback: swing search lookback for LTF
             mtf_lookback: swing search lookback for MTF
+            htf_df: higher timeframe DataFrame (optional, for 4H swing)
 
         Returns:
             (stop_loss, tp1, tp2) or None if risk is invalid.
@@ -156,28 +165,63 @@ class BaseStrategy(ABC):
         if atr <= 0:
             return None
 
-        ltf_swings = market_structure.get_swing_levels(ltf_df, lookback=ltf_lookback)
+        # Use 1H ATR for SL stability (if MTF available)
+        mtf_atr = atr
+        if mtf_df is not None and len(mtf_df) >= 14:
+            try:
+                mtf_atr = calc_atr(mtf_df, 14)
+                if mtf_atr <= 0:
+                    mtf_atr = atr
+            except Exception:
+                mtf_atr = atr
+
+        # Gather swing levels from multiple timeframes (priority: MTF > HTF > LTF)
+        mtf_swings = market_structure.get_swing_levels(mtf_df, lookback=mtf_lookback) if mtf_df is not None else {"swing_lows": [], "swing_highs": []}
+        htf_swings = market_structure.get_swing_levels(htf_df, lookback=50) if htf_df is not None and len(htf_df) >= 10 else {"swing_lows": [], "swing_highs": []}
+        ltf_swings = market_structure.get_swing_levels(ltf_df, lookback=ltf_lookback) if ltf_df is not None else {"swing_lows": [], "swing_highs": []}
 
         if direction == 1:
-            # --- LONG SL: nearest swing low below ref_sl_level (closest to price) ---
-            candidates = [(i, p) for i, p in ltf_swings["swing_lows"] if p < ref_sl_level]
+            # --- LONG SL: nearest swing low below ref_sl_level ---
+            # Priority: 1H → 4H → 15m
+            candidates = (
+                [(p, "mtf") for i, p in mtf_swings["swing_lows"] if p < ref_sl_level]
+                + [(p, "htf") for i, p in htf_swings["swing_lows"] if p < ref_sl_level]
+                + [(p, "ltf") for i, p in ltf_swings["swing_lows"] if p < ref_sl_level]
+            )
             if candidates:
-                struct_sl = max(candidates, key=lambda x: x[1])[1]
-                stop_loss = struct_sl - atr * 1.0
+                # Nearest to ref_sl_level (closest structural level)
+                best = max(candidates, key=lambda x: x[0])
+                struct_sl = best[0]
+                stop_loss = struct_sl - mtf_atr * 0.5
             else:
-                stop_loss = ref_sl_level - atr * 1.2
+                stop_loss = ref_sl_level - mtf_atr * 1.0
+
+            # Enforce minimum SL distance of 0.5%
+            min_sl = entry_price * 0.995
+            if stop_loss > min_sl:
+                stop_loss = min_sl
 
             risk = entry_price - stop_loss
             if risk <= 0 or risk / entry_price > 0.03:
                 return None
         else:
-            # --- SHORT SL: nearest swing high above ref_sl_level (closest to price) ---
-            candidates = [(i, p) for i, p in ltf_swings["swing_highs"] if p > ref_sl_level]
+            # --- SHORT SL: nearest swing high above ref_sl_level ---
+            candidates = (
+                [(p, "mtf") for i, p in mtf_swings["swing_highs"] if p > ref_sl_level]
+                + [(p, "htf") for i, p in htf_swings["swing_highs"] if p > ref_sl_level]
+                + [(p, "ltf") for i, p in ltf_swings["swing_highs"] if p > ref_sl_level]
+            )
             if candidates:
-                struct_sl = min(candidates, key=lambda x: x[1])[1]
-                stop_loss = struct_sl + atr * 1.0
+                best = min(candidates, key=lambda x: x[0])
+                struct_sl = best[0]
+                stop_loss = struct_sl + mtf_atr * 0.5
             else:
-                stop_loss = ref_sl_level + atr * 1.2
+                stop_loss = ref_sl_level + mtf_atr * 1.0
+
+            # Enforce minimum SL distance of 0.5%
+            min_sl = entry_price * 1.005
+            if stop_loss < min_sl:
+                stop_loss = min_sl
 
             risk = stop_loss - entry_price
             if risk <= 0 or risk / entry_price > 0.03:
@@ -212,16 +256,16 @@ class BaseStrategy(ABC):
         atr: float,
         min_rr: float = 1.0,
         sub_ltf_df: pd.DataFrame | None = None,
+        htf_df: pd.DataFrame | None = None,
     ) -> list[float]:
         """Find Draw on Liquidity (DOL) targets for TP calculation.
 
-        ICT/SMC priority:
-            1. Equal Highs/Lows (strongest liquidity magnet)
-            2. Unswept Liquidity Pools (swept ones filtered out)
-            3. Opposing OB/FVG (far edge, not midpoint)
-            4. S/R Channels (center)
-            5. Previous Session Extremes (prev daily/weekly H/L)
-            6. Swing Levels (fallback)
+        Algola-style priority (structural → institutional → liquidity):
+            1. HTF Swing Levels (4H swing highs/lows — strongest structural)
+            2. MTF Swing + HTF OB (1H swings + 4H order blocks)
+            3. Opposing FVG equilibrium (CE midpoint of opposing FVG)
+            4. Liquidity Pools (unswept, equal highs/lows)
+            5. Liquidity Voids / S/R Channels (fallback)
 
         Args:
             direction: 1 for long, -1 for short
@@ -258,71 +302,115 @@ class BaseStrategy(ABC):
         if sub_ltf_df is not None and len(sub_ltf_df) > 50:
             _all_dfs.append(sub_ltf_df)
 
-        # ── 1. Equal Highs / Lows (score=10) ──
-        for df in (ltf_df, mtf_df):
+        # ── 1. HTF Swing Levels — real 4H swings (score=12) ──
+        # Strongest structural targets — price gravitates to HTF swing points
+        if htf_df is not None and len(htf_df) > 10:
+            try:
+                swings = market_structure.get_swing_levels(htf_df, lookback=50)
+                if direction == 1:
+                    for _, p in swings["swing_highs"]:
+                        if p > entry_price:
+                            raw_targets.append((float(p), 12))
+                else:
+                    for _, p in swings["swing_lows"]:
+                        if p < entry_price:
+                            raw_targets.append((float(p), 12))
+            except Exception as e:
+                logger.debug("HTF swing target failed: %s", e)
+
+        # ── 2. MTF Swing + HTF OB (score=10) ──
+        # 1H swings + 4H order blocks as secondary structural targets
+        if mtf_df is not None:
+            try:
+                swings = market_structure.get_swing_levels(mtf_df, lookback=40)
+                if direction == 1:
+                    for _, p in swings["swing_highs"]:
+                        if p > entry_price:
+                            raw_targets.append((float(p), 10))
+                else:
+                    for _, p in swings["swing_lows"]:
+                        if p < entry_price:
+                            raw_targets.append((float(p), 10))
+            except Exception as e:
+                logger.debug("MTF swing target failed: %s", e)
+        # HTF opposing OBs
+        opp_dir = -direction
+        _htf_ob_df = htf_df if htf_df is not None else mtf_df
+        if _htf_ob_df is not None:
+            try:
+                obs = order_block.get_active_obs(_htf_ob_df, lookback=60)
+                for ob in obs:
+                    if ob["direction"] == opp_dir:
+                        edge = ob["bottom"] if direction == 1 else ob["top"]
+                        if (direction == 1 and edge > entry_price) or \
+                           (direction == -1 and edge < entry_price):
+                            raw_targets.append((float(edge), 10))
+            except Exception as e:
+                logger.debug("HTF OB target failed: %s", e)
+
+        # ── 3. FVG Equilibrium — opposing FVG CE midpoint (score=8) ──
+        for df in _main_dfs:
+            try:
+                fvgs = fvg_detector.get_active_fvgs(df, lookback=40)
+                for fvg in fvgs:
+                    if fvg["direction"] == opp_dir:
+                        # CE = midpoint of FVG (Consequent Encroachment)
+                        ce = (fvg["top"] + fvg["bottom"]) / 2
+                        if (direction == 1 and ce > entry_price) or \
+                           (direction == -1 and ce < entry_price):
+                            raw_targets.append((float(ce), 8))
+            except Exception as e:
+                logger.debug("FVG target failed: %s", e)
+
+        # ── 4. Liquidity Pools + Equal Highs/Lows (score=7) ──
+        for df in _main_dfs:
             if df is None:
                 continue
+            # Equal Highs/Lows
             if direction == 1 and "equal_highs" in df.columns and "eq_level" in df.columns:
                 mask = df["equal_highs"] & df["eq_level"].notna()
                 for lvl in df.loc[mask, "eq_level"].unique():
                     lvl_f = float(lvl)
                     if lvl_f > entry_price:
-                        raw_targets.append((lvl_f, 10))
+                        raw_targets.append((lvl_f, 7))
             elif direction == -1 and "equal_lows" in df.columns and "eq_level" in df.columns:
                 mask = df["equal_lows"] & df["eq_level"].notna()
                 for lvl in df.loc[mask, "eq_level"].unique():
                     lvl_f = float(lvl)
                     if lvl_f < entry_price:
-                        raw_targets.append((lvl_f, 10))
-
-        # ── 2. Unswept Liquidity Pools (score=8) ──
-        for df in (ltf_df, mtf_df):
-            if df is None or "liquidity_pool" not in df.columns or "liquidity_swept" not in df.columns:
+                        raw_targets.append((lvl_f, 7))
+            # Unswept Liquidity Pools
+            if "liquidity_pool" not in df.columns or "liquidity_swept" not in df.columns:
                 continue
             if direction == 1:
-                # Buyside liquidity above (pool=1, not swept)
                 mask = (df["liquidity_pool"] == 1) & (~df["liquidity_swept"]) & df["liquidity_level"].notna()
                 for lvl in df.loc[mask, "liquidity_level"].unique():
                     lvl_f = float(lvl)
                     if lvl_f > entry_price:
-                        raw_targets.append((lvl_f, 8))
+                        raw_targets.append((lvl_f, 7))
             else:
-                # Sellside liquidity below (pool=-1, not swept)
                 mask = (df["liquidity_pool"] == -1) & (~df["liquidity_swept"]) & df["liquidity_level"].notna()
                 for lvl in df.loc[mask, "liquidity_level"].unique():
                     lvl_f = float(lvl)
                     if lvl_f < entry_price:
-                        raw_targets.append((lvl_f, 8))
+                        raw_targets.append((lvl_f, 7))
 
-        # ── 3. Opposing OB / FVG — far EDGE, not midpoint (score=6) ──
-        opp_dir = -direction
-        for df in (ltf_df, mtf_df):
+        # ── 5. LTF OB + S/R Channels + Session Extremes (score=5) ──
+        # Opposing LTF OBs
+        for df in _main_dfs:
             if df is None:
                 continue
             try:
                 obs = order_block.get_active_obs(df, lookback=60)
                 for ob in obs:
                     if ob["direction"] == opp_dir:
-                        # Far edge: long → opposing OB bottom, short → opposing OB top
                         edge = ob["bottom"] if direction == 1 else ob["top"]
                         if (direction == 1 and edge > entry_price) or \
                            (direction == -1 and edge < entry_price):
-                            raw_targets.append((float(edge), 6))
+                            raw_targets.append((float(edge), 5))
             except Exception as e:
-                logger.debug("OB target detection failed: %s", e)
-            try:
-                fvgs = fvg_detector.get_active_fvgs(df, lookback=40)
-                for fvg in fvgs:
-                    if fvg["direction"] == opp_dir:
-                        # Far edge: long → bearish FVG bottom, short → bullish FVG top
-                        edge = fvg["bottom"] if direction == 1 else fvg["top"]
-                        if (direction == 1 and edge > entry_price) or \
-                           (direction == -1 and edge < entry_price):
-                            raw_targets.append((float(edge), 6))
-            except Exception as e:
-                logger.debug("FVG target detection failed: %s", e)
-
-        # ── 4. S/R Channels (score=5) — scan all TFs incl. sub-LTF ──
+                logger.debug("LTF OB target failed: %s", e)
+        # S/R Channels
         for df in _all_dfs:
             try:
                 sr_zones = sr_channels.get_sr_channels(df, max_channels=6)
@@ -332,9 +420,8 @@ class BaseStrategy(ABC):
                        (direction == -1 and center < entry_price):
                         raw_targets.append((float(center), 5))
             except Exception as e:
-                logger.debug("S/R target detection failed: %s", e)
-
-        # ── 5. Previous Session Extremes (score=4) ──
+                logger.debug("S/R target failed: %s", e)
+        # Previous Session Extremes
         ref_df = mtf_df if mtf_df is not None else ltf_df
         if ref_df is not None:
             for col_h, col_l in [
@@ -344,28 +431,11 @@ class BaseStrategy(ABC):
                 if direction == 1 and col_h in ref_df.columns:
                     val = ref_df[col_h].iloc[-1]
                     if pd.notna(val) and float(val) > entry_price:
-                        raw_targets.append((float(val), 4))
+                        raw_targets.append((float(val), 5))
                 elif direction == -1 and col_l in ref_df.columns:
                     val = ref_df[col_l].iloc[-1]
                     if pd.notna(val) and float(val) < entry_price:
-                        raw_targets.append((float(val), 4))
-
-        # ── 6. Swing Levels — fallback (score=2) ──
-        _swing_sources = [(ltf_df, 80), (mtf_df, 40)]
-        if sub_ltf_df is not None and len(sub_ltf_df) > 50:
-            _swing_sources.append((sub_ltf_df, 250))  # 5m: 250 bars ≈ 20h
-        for df, lookback in _swing_sources:
-            if df is None:
-                continue
-            swings = market_structure.get_swing_levels(df, lookback=lookback)
-            if direction == 1:
-                for _, p in swings["swing_highs"]:
-                    if p > entry_price:
-                        raw_targets.append((float(p), 2))
-            else:
-                for _, p in swings["swing_lows"]:
-                    if p < entry_price:
-                        raw_targets.append((float(p), 2))
+                        raw_targets.append((float(val), 5))
 
         # ── Filter & sort ──
         # Remove duplicates within ATR*0.1 proximity (keep highest score)
@@ -375,13 +445,14 @@ class BaseStrategy(ABC):
             if not any(abs(price - dp) < proximity for dp, _ in deduped):
                 deduped.append((price, score))
 
-        # Filter by min/max distance (cap at 8 ATR to avoid unrealistic targets)
-        # MIN_TARGET_SCORE=4 filters out weak swing levels (score=2)
+        # Filter by min/max distance
+        # HTF structural targets (score>=10) get wider cap since they use higher TF data
         max_dist = atr * 8
+        max_dist_htf = atr * 20
         MIN_TARGET_SCORE = 4
         qualified = [(p, s) for p, s in deduped
                      if s >= MIN_TARGET_SCORE
-                     and min_dist_tp1 <= abs(p - entry_price) <= max_dist]
+                     and min_dist_tp1 <= abs(p - entry_price) <= (max_dist_htf if s >= 10 else max_dist)]
 
         # Sort by distance ascending (nearest first), score as tiebreaker
         # This ensures TP1 < TP2 for LONG, TP1 > TP2 for SHORT

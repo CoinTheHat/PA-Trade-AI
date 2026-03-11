@@ -69,8 +69,8 @@ TF_DISPLAY_NAMES = {
 
 
 # ── Setup expiry defaults (seconds after analysis) ──
-SETUP_EXPIRY_CRYPTO = 7200   # 2 hours — zones need time for price to reach
-SETUP_EXPIRY_FOREX = 1800    # 30 minutes
+SETUP_EXPIRY_CRYPTO = 28800  # 8 hours — LimitWatcher: limit setups monitored in background
+SETUP_EXPIRY_FOREX = 7200    # 2 hours
 
 # Entry zone buffer defaults (percentage around entry_price)
 ZONE_BUFFER_PCT_CRYPTO = 0.15
@@ -187,11 +187,6 @@ class MarketScanner:
         self._active_setups: dict[str, TradeSetup] = {}
         self._setup_lock = asyncio.Lock()
 
-        # PO3 cooldown: persists across PAEngine instantiations
-        self._po3_cooldown: dict[str, int] = {}
-        # SFP state machine: pending setups + used levels
-        self._sfp_cooldown: dict = {"pending": [], "used_levels": []}
-
         # AI Stateful Memory: {pair: "saved note"}
         self.ai_memory: dict[str, str] = {}
         self.ai_memory_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "ai_memory.json")
@@ -273,7 +268,7 @@ class MarketScanner:
             scan_ltf=hierarchy["ltf"],
             ai_analysis=signal.ai_analysis,
             confidence_breakdown=signal.confidence_breakdown,
-            metadata=dict(signal.metadata),
+            metadata={**dict(signal.metadata), "limit_watch": True},
             limit_entry_price=signal.limit_entry_price,
             limit_stop_loss=signal.limit_stop_loss,
             limit_take_profit=signal.limit_take_profit,
@@ -885,7 +880,7 @@ class MarketScanner:
                     except Exception:
                         pass
 
-            pa_engine = PAEngine(config, self.risk_config, po3_cooldown=self._po3_cooldown, sfp_cooldown=self._sfp_cooldown)
+            pa_engine = PAEngine(config, self.risk_config)
             pa_result = pa_engine.scan(df_dict, pair, config.get("market_type", "crypto"), btc_df=btc_df)
 
             if pa_result.best_match:
@@ -1004,7 +999,7 @@ class MarketScanner:
 
         # 2. Run core analysis on each TF
         from core.signal_engine import run_core_analysis
-        from core import market_structure, fvg_detector, order_block, liquidity, session_tracker
+        from core import market_structure, fvg_detector, order_block, liquidity
         from core.confidence_scorer import get_score_breakdown
 
         swing_lengths = {"4h": 5, "1h": 3, "15m": 2, "1d": 7, "1w": 10}
@@ -2104,6 +2099,23 @@ class MarketScanner:
                 if not setup.price_in_zone(price):
                     continue
 
+                # ── LimitWatcher Re-analysis ─────────────────────────────
+                # When price reaches target zone, re-analyze to verify conditions
+                # are still valid before sending as market signal.
+                reanalysis_ok = True
+                if setup.metadata.get("limit_watch", False):
+                    try:
+                        reanalysis_ok = await self._limitwatcher_reanalyze(setup, price)
+                        if not reanalysis_ok:
+                            logger.info(
+                                "LimitWatcher: %s re-analysis FAILED — conditions no longer valid",
+                                setup.pair,
+                            )
+                            setup.notified = True  # mark as done, don't retry
+                            continue
+                    except Exception as e:
+                        logger.debug("LimitWatcher re-analysis error for %s: %s", setup.pair, e)
+
                 # Re-validate R:R at trigger price (entry drifted from analysis)
                 from core.risk_manager import calculate_rr
                 tp_idx = min(1, len(setup.take_profit) - 1) if setup.take_profit else 0
@@ -2184,6 +2196,61 @@ class MarketScanner:
                     "sl": setup.stop_loss,
                     "time": now,
                 }
+
+    async def _limitwatcher_reanalyze(self, setup: TradeSetup, current_price: float) -> bool:
+        """LimitWatcher: re-analyze when price reaches setup zone.
+
+        Runs a fresh PA Engine scan on the setup's pair/TFs to verify
+        the original conditions are still valid.
+
+        Returns True if conditions still hold, False if invalidated.
+        """
+        from core.pa_engine import PAEngine
+
+        pair = setup.pair
+        market_type = setup.market_type
+        exchange = self._get_exchange_for(market_type)
+        if exchange is None:
+            return True  # can't verify, optimistic pass
+
+        try:
+            # Fetch fresh data for the setup's timeframes
+            tfs = [setup.scan_ltf, setup.scan_mtf, setup.scan_htf]
+            df_dict = {}
+            for tf in tfs:
+                if tf and tf not in df_dict:
+                    df = await exchange.get_ohlcv(pair, tf, limit=300)
+                    if df is not None and len(df) > 0:
+                        df_dict[tf] = df
+
+            if not df_dict:
+                return True  # can't fetch, optimistic pass
+
+            # Run core analysis on fresh data
+            from core.signal_engine import run_core_analysis
+            for tf, df in df_dict.items():
+                run_core_analysis(df)
+
+            # Run PA Engine
+            pa_engine = PAEngine(
+                config=self.config,
+                risk_config=self.risk_config,
+            )
+            result = pa_engine.scan(df_dict, pair, market_type)
+
+            # Check if any valid match exists in same direction
+            if result.best_match and result.best_match.direction == setup.direction:
+                logger.info(
+                    "LimitWatcher: %s re-analysis PASSED (score=%d, rr=%.2f)",
+                    pair, result.best_match.total_score, result.best_match.risk_reward,
+                )
+                return True
+
+            return False
+
+        except Exception as e:
+            logger.debug("LimitWatcher re-analysis error for %s: %s", pair, e)
+            return True  # error = optimistic pass
 
     async def _signal_outcome_loop(self) -> None:
         """Periodically check active signals for TP/SL outcomes."""

@@ -13,5 +13,7 @@
     "breakeven_at_rr": 1.0,
     "trail_start_rr": 1.5,
     "trail_offset_pct": 0.5
-  }
+  },
+  "commission_rate": 0.001,
+  "slippage_pct": 0.0005
 }

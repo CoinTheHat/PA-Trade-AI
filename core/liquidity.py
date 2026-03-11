@@ -166,6 +166,118 @@ def detect_liquidity_sweep(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def score_sweeps(df: pd.DataFrame, lookback: int = 20) -> list[dict]:
+    """Score all recent sweeps by quality and return best-first list.
+
+    Each sweep is scored on 4 criteria:
+      1. Sweep depth (wick_pct beyond level) — max 25 pts
+      2. Liquidity pool tier — max 25 pts
+      3. Recency (bars ago) — max 25 pts
+      4. Rejection strength (wick/body ratio) — max 25 pts
+
+    Returns list of sweep dicts sorted by quality_score descending.
+    """
+    if "sweep" not in df.columns:
+        return []
+
+    n = len(df)
+    start = max(0, n - lookback)
+    sweeps = []
+
+    sweep_vals = df["sweep"].values
+    sweep_price_vals = df["sweep_price"].values
+    sweep_wick_vals = df["sweep_wick_pct"].values
+    high_vals = df["high"].values
+    low_vals = df["low"].values
+    open_vals = df["open"].values
+    close_vals = df["close"].values
+    pool_vals = df["liquidity_pool"].values if "liquidity_pool" in df.columns else np.zeros(n)
+
+    for i in range(start, n):
+        s = int(sweep_vals[i])
+        if s == 0:
+            continue
+
+        bars_ago = n - 1 - i
+        h = float(high_vals[i])
+        l = float(low_vals[i])
+        o = float(open_vals[i])
+        c = float(close_vals[i])
+        level = float(sweep_price_vals[i]) if not np.isnan(sweep_price_vals[i]) else 0
+        wick_pct = float(sweep_wick_vals[i]) if not np.isnan(sweep_wick_vals[i]) else 0
+        candle_range = h - l if h > l else 1e-10
+
+        # 1. Sweep depth score (0-25): how far past the level
+        depth_score = min(25, wick_pct * 50)  # 0.5% wick_pct = max score
+
+        # 2. Tier score (0-25): pool tier (equal levels > pools > single swing)
+        #    Check if this level has equal highs/lows (strongest liquidity)
+        pool_at = int(pool_vals[i]) if i < len(pool_vals) else 0
+        if "equal_highs" in df.columns or "equal_lows" in df.columns:
+            eq_h = bool(df["equal_highs"].values[i]) if "equal_highs" in df.columns and i < n else False
+            eq_l = bool(df["equal_lows"].values[i]) if "equal_lows" in df.columns and i < n else False
+            if eq_h or eq_l:
+                tier_score = 25  # Tier 1: equal levels
+            elif pool_at != 0:
+                tier_score = 18  # Tier 2: liquidity pool
+            else:
+                tier_score = 10  # Tier 3: single swing
+        else:
+            tier_score = 15 if pool_at != 0 else 10
+
+        # 3. Recency score (0-25): newer = better
+        recency_score = max(0, 25 - bars_ago * (25 / lookback))
+
+        # 4. Rejection score (0-25): wick vs body ratio
+        if s == 1:  # buyside sweep — upper wick is the rejection
+            rejection_wick = h - max(o, c)
+        else:  # sellside sweep — lower wick is the rejection
+            rejection_wick = min(o, c) - l
+        rejection_ratio = rejection_wick / candle_range
+        rejection_score = min(25, rejection_ratio * 50)  # 50% wick ratio = max
+
+        quality_score = round(depth_score + tier_score + recency_score + rejection_score, 1)
+
+        sweeps.append({
+            "bar_index": i,
+            "direction": s,
+            "level": level,
+            "bars_ago": bars_ago,
+            "wick_pct": wick_pct,
+            "rejection_ratio": round(rejection_ratio, 3),
+            "quality_score": quality_score,
+            "depth_score": round(depth_score, 1),
+            "tier_score": round(tier_score, 1),
+            "recency_score": round(recency_score, 1),
+            "rejection_score": round(rejection_score, 1),
+            "candle_high": h,
+            "candle_low": l,
+            "candle_open": o,
+            "candle_close": c,
+        })
+
+    # Sort by quality score descending
+    sweeps.sort(key=lambda x: -x["quality_score"])
+
+    if sweeps:
+        logger.debug("Sweep scores: best=%.1f (%d sweeps in %d bars)",
+                      sweeps[0]["quality_score"], len(sweeps), lookback)
+
+    return sweeps
+
+
+def best_sweep(df: pd.DataFrame, direction: int = 0, lookback: int = 20) -> dict | None:
+    """Get the single best quality sweep, optionally filtered by direction.
+
+    Args:
+        direction: 0=any, 1=buyside, -1=sellside
+    """
+    scored = score_sweeps(df, lookback)
+    if direction != 0:
+        scored = [s for s in scored if s["direction"] == direction]
+    return scored[0] if scored else None
+
+
 def detect_equal_highs_lows(
     df: pd.DataFrame,
     swing_length: int = 5,

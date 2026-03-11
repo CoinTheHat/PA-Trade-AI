@@ -40,7 +40,7 @@ class SystemBacktestConfig:
     use_limit_entries: bool = False  # MVP defaults to market-only execution
     market_entry_only: bool = True
     signal_check_every_n: int = 4  # check for signals every N bars (4 = hourly on 15m)
-    fill_window_bars: int = 6  # check next N bars for limit fill (6 x 15m = 90min)
+    fill_window_bars: int = 32  # check next N bars for limit fill (32 x 15m = 8h, matches LimitWatcher)
     trail_only: bool = False  # after TP1, no TP2 — just trail the remaining half
 
 
