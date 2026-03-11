@@ -453,6 +453,13 @@ class PAEngine:
             # Scoring in _score_match applies graduated penalties instead,
             # so reversal OBs (CHoCH-based) can pass with enough confluence.
 
+            # Enforce min 0.5% SL distance (same as _structural_sl)
+            min_sl_dist = entry * 0.005
+            if direction == "long" and (entry - sl) < min_sl_dist:
+                sl = entry - min_sl_dist
+            elif direction == "short" and (sl - entry) < min_sl_dist:
+                sl = entry + min_sl_dist
+
             risk = abs(entry - sl)
             if risk <= 0 or risk / entry > 0.05:
                 continue
@@ -473,7 +480,7 @@ class PAEngine:
             if rr < 1.5:
                 continue
 
-            # Score: zone quality + TF weight + confluence
+            # Score: zone quality + TF weight + confluence + SL quality
             base_q = _ZONE_QUALITY.get(z.zone_type, 5)
             tf_w = _TF_WEIGHT.get(z.timeframe, 1)
             # Confluence: count overlapping zones at this level
@@ -482,11 +489,23 @@ class PAEngine:
                 if oz is not z and oz.direction == z.direction
                 and not (oz.top < z.bottom or oz.bottom > z.top)
             )
+            # SL quality: reward wider SL (better breathing room)
+            sl_pct = risk / entry * 100 if entry > 0 else 0
+            sl_bonus = 0
+            if sl_pct >= 1.5:
+                sl_bonus = 6   # excellent breathing room
+            elif sl_pct >= 1.0:
+                sl_bonus = 4   # good
+            elif sl_pct >= 0.7:
+                sl_bonus = 2   # acceptable
+            # sl_pct < 0.7 → 0 bonus (tight, risky)
+
             score = min(100, int(
                 base_q * 6            # 0-48
                 + tf_w * 4            # 0-20
                 + min(conf_count, 3) * 6  # 0-18
                 + min(rr, 5) * 3      # 0-15
+                + sl_bonus            # 0-6
             ))
 
             # Label
