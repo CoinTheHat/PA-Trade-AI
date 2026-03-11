@@ -185,6 +185,7 @@ class SystemBacktester(Backtester):
         bars_in_trade = 0
         peak_balance = balance
         realized_daily_pnl: dict[str, float] = {}
+        last_sl_time = None  # 4h cooldown after stop loss
 
         replay_total = total_bars - cfg.window_size
         for i in range(cfg.window_size, total_bars):
@@ -268,18 +269,38 @@ class SystemBacktester(Backtester):
                     )
                     trades.append(trade)
                     self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
+                    # Enhanced exit debug
+                    print(f"  <<< EXIT #{len(trades)} @ {exit_bar_time} | {exit_reason} "
+                          f"| exit={exit_price:.2f} PnL={pnl:+.2f} ({pnl_pct:+.2f}%) "
+                          f"| bars={bars_in_trade} MFE={current_trade.get('mfe_r', 0):.2f}R "
+                          f"MAE={current_trade.get('mae_r', 0):.2f}R "
+                          f"| MFE_cap={current_trade.get('mfe_capture_pct', 0):.0f}%")
 
                     balance += pnl
                     equity_curve.append(balance)
                     peak_balance = max(peak_balance, balance)
                     day_key = exit_bar_time.strftime("%Y-%m-%d")
                     realized_daily_pnl[day_key] = realized_daily_pnl.get(day_key, 0.0) + pnl
+                    # Record SL time for 4h cooldown
+                    if exit_reason == "stop_loss":
+                        last_sl_time = exit_bar_time
+                        print(f"BT_DBG: COOLDOWN_START 4h from {exit_bar_time}")
                     current_trade = None
                     bars_in_trade = 0
 
             # Entry logic (1 position at a time in MVP)
             if current_trade is not None and cfg.one_position_only:
                 continue
+
+            # 4h cooldown after stop loss — skip signal generation
+            if last_sl_time is not None:
+                from datetime import timedelta
+                cooldown_end = last_sl_time + timedelta(hours=4)
+                if bar_time < cooldown_end:
+                    continue
+                else:
+                    print(f"BT_DBG: COOLDOWN_END at {bar_time}")
+                    last_sl_time = None
 
             # Skip signal generation on non-check bars for speed
             if (i - cfg.window_size) % cfg.signal_check_every_n != 0:
@@ -446,11 +467,22 @@ class SystemBacktester(Backtester):
 
             # Debug: show trade details
             risk_abs = abs(entry_price - signal.stop_loss)
+            sl_pct = (risk_abs / entry_price * 100) if entry_price > 0 else 0
             print(f"  >>> TRADE #{len(trades)+1} @ {fill_time} | {signal.direction} "
-                  f"| entry={entry_price:.2f} SL={signal.stop_loss:.2f} "
+                  f"| entry={entry_price:.2f} SL={signal.stop_loss:.2f} (SL%={sl_pct:.2f}%) "
                   f"TP1={tp_list[0]:.2f} TP2={tp_list[-1]:.2f} "
                   f"| risk=${risk_abs:.0f} RR={rr:.1f} "
+                  f"| score={signal.confidence_score} "
                   f"| {signal.trigger_reason}")
+            # Detailed score breakdown for debugging
+            breakdown = signal.confidence_breakdown or {}
+            if breakdown:
+                bd_str = " | ".join(f"{k}={v}" for k, v in breakdown.items())
+                print(f"  >>> SCORE: {bd_str}")
+            # Confirmation type
+            confirm = (signal.metadata or {}).get("confirmation", "?")
+            concept = (signal.metadata or {}).get("concept", "?")
+            print(f"  >>> META: concept={concept} confirm={confirm}")
 
             current_trade = {
                 "direction": signal.direction,

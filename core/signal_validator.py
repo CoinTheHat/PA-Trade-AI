@@ -314,9 +314,8 @@ def validate_signal(
         # Recalculate RR with new TPs
         if new_tps and risk > 0:
             if len(new_tps) >= 2:
-                tp1_rr = abs(new_tps[0] - entry) / risk
                 tp2_rr = abs(new_tps[1] - entry) / risk
-                result.risk_reward = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+                result.risk_reward = round(tp2_rr, 2)
             else:
                 result.risk_reward = round(abs(new_tps[0] - entry) / risk, 2)
 

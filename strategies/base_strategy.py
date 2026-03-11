@@ -437,6 +437,38 @@ class BaseStrategy(ABC):
                     if pd.notna(val) and float(val) < entry_price:
                         raw_targets.append((float(val), 5))
 
+        # ── Opposing zone barrier: find nearest same-dir zone blocking TP path ──
+        # E.g. for a long, a bear FVG/OB ahead acts as resistance ceiling
+        barrier_price = None
+        for df in _all_dfs:
+            if df is None:
+                continue
+            try:
+                opp_fvgs = fvg_detector.get_active_fvgs(df, lookback=40)
+                for fvg in opp_fvgs:
+                    if fvg["direction"] != opp_dir:
+                        continue
+                    # Use proximal edge of opposing zone as barrier
+                    edge = fvg["bottom"] if direction == 1 else fvg["top"]
+                    if direction == 1 and edge > entry_price:
+                        barrier_price = min(barrier_price, edge) if barrier_price else edge
+                    elif direction == -1 and edge < entry_price:
+                        barrier_price = max(barrier_price, edge) if barrier_price else edge
+            except Exception:
+                pass
+            try:
+                opp_obs = order_block.get_active_obs(df, lookback=40)
+                for ob in opp_obs:
+                    if ob["direction"] != opp_dir:
+                        continue
+                    edge = ob["bottom"] if direction == 1 else ob["top"]
+                    if direction == 1 and edge > entry_price:
+                        barrier_price = min(barrier_price, edge) if barrier_price else edge
+                    elif direction == -1 and edge < entry_price:
+                        barrier_price = max(barrier_price, edge) if barrier_price else edge
+            except Exception:
+                pass
+
         # ── Filter & sort ──
         # Remove duplicates within ATR*0.1 proximity (keep highest score)
         deduped: list[tuple[float, int]] = []
@@ -453,6 +485,13 @@ class BaseStrategy(ABC):
         qualified = [(p, s) for p, s in deduped
                      if s >= MIN_TARGET_SCORE
                      and min_dist_tp1 <= abs(p - entry_price) <= (max_dist_htf if s >= 10 else max_dist)]
+
+        # Cap TPs at opposing zone barrier (don't target past resistance/support)
+        if barrier_price is not None:
+            if direction == 1:
+                qualified = [(p, s) for p, s in qualified if p <= barrier_price]
+            else:
+                qualified = [(p, s) for p, s in qualified if p >= barrier_price]
 
         # Sort by distance ascending (nearest first), score as tiebreaker
         # This ensures TP1 < TP2 for LONG, TP1 > TP2 for SHORT

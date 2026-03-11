@@ -1,7 +1,7 @@
 """
 Signal Tracker — records scan signals and monitors TP/SL outcomes.
 
-Uses 15m candle high/low data to determine if price hit TP or SL levels.
+Uses 1m candle high/low data to determine if price hit TP or SL levels.
 Runs as a background loop alongside the scanner.
 """
 
@@ -111,7 +111,7 @@ class SignalTracker:
                 if not ex:
                     continue
                 
-                df = await ex.get_ohlcv(pair, "15m", limit=500)
+                df = await ex.get_ohlcv(pair, "1m", limit=1500)
                 if df is None or df.empty:
                     continue
 

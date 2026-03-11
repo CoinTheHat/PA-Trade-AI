@@ -229,9 +229,19 @@ class PAEngine:
         for m in matches:
             self._score_match(m, context, zones, current_price, atr, market_type, df_dict)
 
-        # DEBUG: show raw matches before filtering
+        # DEBUG: show raw matches before filtering (with rejection reasons)
         if matches:
-            logger.debug("PA_DBG: raw=%d | %s", len(matches), [(m.concept_name, m.total_score, round(m.risk_reward, 2)) for m in matches])
+            details = []
+            for m in matches:
+                bd = m.metadata.get("score_breakdown", {})
+                rejected = bd.get("rejected", "")
+                confirm = m.confirmation_type
+                info = f"{m.concept_name}(s={m.total_score},rr={m.risk_reward:.2f},{confirm}"
+                if rejected:
+                    info += f",REJ={rejected}"
+                info += ")"
+                details.append(info)
+            logger.debug("PA_DBG: raw=%d | %s", len(matches), details)
 
         # Per-concept min RR overrides (match algola_entries.py internal thresholds)
         _concept_min_rr: dict[str, float] = {
@@ -258,19 +268,21 @@ class PAEngine:
         pre_cap_rrs = {id(m): m.risk_reward for m in valid}
         for m in valid:
             self._cap_take_profits(m)
-        # Re-filter: cap may have reduced weighted RR below threshold
-        _post_cap_rr = 1.0 if force else None
+        # Re-filter: TP2 cap (4.0R) may have reduced RR
+        # RR is now TP2-based, so TP1 cap doesn't affect it
+        _post_cap_rr = 1.0 if force else self.min_rr
         valid = [
             m for m in valid
-            if m.risk_reward >= (_post_cap_rr or _concept_min_rr.get(m.concept_name, self.min_rr))
+            if m.risk_reward >= _post_cap_rr
         ]
 
         if valid:
             logger.debug("PA_DBG: valid=%d → %s score=%d rr=%.2f", len(valid), valid[0].concept_name, valid[0].total_score, valid[0].risk_reward)
 
         # ── Signal Validation: TP1 Collapse + Commission/Slippage check ──
-        # displacement_ob uses tight SL by nature — skip min SL distance & commission checks
-        _skip_sl_commission = {"displacement_ob"}
+        # Tight SL strategies: skip min SL distance & commission checks
+        # (all strategies now use zone-edge SL which can be tight)
+        _skip_sl_commission = {"displacement_ob", "ob_retest", "poi_edge", "fvg_poi_anchored", "fvg_retrace"}
         validated = []
         for m in valid:
             vr = validate_signal(
@@ -343,17 +355,17 @@ class PAEngine:
 
         is_long = m.direction == "long"
 
-        # TP1: nearest DOL, capped at MAX 1.5R
+        # TP1: nearest DOL, capped at MAX 1.0R (early partial close + BE protection)
         if m.take_profit:
             raw_tp1 = m.take_profit[0]
         else:
-            raw_tp1 = m.entry_price + (risk * 1.5 if is_long else -risk * 1.5)
+            raw_tp1 = m.entry_price + (risk * 1.0 if is_long else -risk * 1.0)
 
         if is_long:
-            max_tp1 = m.entry_price + risk * 1.5
+            max_tp1 = m.entry_price + risk * 1.0
             tp1 = round(min(raw_tp1, max_tp1), 8)
         else:
-            min_tp1 = m.entry_price - risk * 1.5
+            min_tp1 = m.entry_price - risk * 1.0
             tp1 = round(max(raw_tp1, min_tp1), 8)
 
         # TP2: first DOL target beyond TP1, capped at 4.0R
@@ -383,10 +395,9 @@ class PAEngine:
 
         m.take_profit = [tp1, tp2]
 
-        # Recalculate weighted R:R: 50% TP1 + 50% TP2
-        tp1_rr_val = abs(tp1 - m.entry_price) / risk
+        # RR = TP2 distance (setup quality measure), TP1 is just partial close
         tp2_rr_val = abs(tp2 - m.entry_price) / risk
-        m.risk_reward = round(0.5 * tp1_rr_val + 0.5 * tp2_rr_val, 2)
+        m.risk_reward = round(tp2_rr_val, 2)
 
     # ── Limit Zone Collection (for /analyze) ─────────────────────────
 
@@ -891,18 +902,15 @@ class PAEngine:
         direction: str, entry: float, zone: Zone,
         df_dict: dict, ctx: dict, atr: float,
     ) -> float:
-        """Calculate SL using 1H/4H swing levels instead of just zone edge.
+        """Calculate SL just beyond zone edge + small ATR buffer.
 
-        Priority: MTF (1H) swing → HTF (4H) swing → zone edge fallback.
-        Uses 1H ATR for buffer. Enforces minimum 0.5% SL distance.
+        Long  → SL = zone.bottom - 0.2 * ATR
+        Short → SL = zone.top    + 0.2 * ATR
+        Enforces minimum 0.5% SL distance from entry.
         """
-        from core import market_structure
-
         mtf_df = df_dict.get(ctx.get("mtf", "1h"))
-        htf_df = df_dict.get(ctx.get("htf", "4h"))
-        ref_level = zone.bottom if direction == "long" else zone.top
 
-        # 1H ATR for buffer stability
+        # Use MTF ATR for buffer if available
         mtf_atr = atr
         if mtf_df is not None and len(mtf_df) >= 14:
             try:
@@ -913,36 +921,14 @@ class PAEngine:
             except Exception:
                 mtf_atr = atr
 
-        # Gather swing candidates from MTF and HTF
-        candidates = []
-        for df, lookback in [(mtf_df, 40), (htf_df, 50)]:
-            if df is None or len(df) < 10:
-                continue
-            try:
-                swings = market_structure.get_swing_levels(df, lookback=lookback)
-                if direction == "long":
-                    candidates.extend([p for _, p in swings["swing_lows"] if p < ref_level])
-                else:
-                    candidates.extend([p for _, p in swings["swing_highs"] if p > ref_level])
-            except Exception:
-                continue
-
         if direction == "long":
-            if candidates:
-                struct_level = max(candidates)  # nearest swing low below zone
-                sl = struct_level - mtf_atr * 0.5
-            else:
-                sl = ref_level - mtf_atr * 0.5
+            sl = zone.bottom - mtf_atr * 0.2
             # Enforce min 0.5% distance
             max_sl = entry * 0.995
             if sl > max_sl:
                 sl = max_sl
         else:
-            if candidates:
-                struct_level = min(candidates)  # nearest swing high above zone
-                sl = struct_level + mtf_atr * 0.5
-            else:
-                sl = ref_level + mtf_atr * 0.5
+            sl = zone.top + mtf_atr * 0.2
             # Enforce min 0.5% distance
             min_sl = entry * 1.005
             if sl < min_sl:
@@ -1142,10 +1128,11 @@ class PAEngine:
         # OTE is always hard-rejected counter-trend.
         if htf_trend == -dir_int:
             _REVERSAL_PENALTIES = {
-                "fvg_poi_anchored": -5,
-                "fvg_retrace": -6,
-                "displacement_ob": -6,
-                "poi_edge": -6,
+                "fvg_poi_anchored": -8,
+                "ob_retest": -8,
+                "fvg_retrace": -10,
+                "displacement_ob": -8,
+                "poi_edge": -10,
             }
             concept = match.concept_name
             if concept in _REVERSAL_PENALTIES:
@@ -1187,16 +1174,16 @@ class PAEngine:
             bias_alignment += 1
         match.metadata["bias_alignment"] = bias_alignment
 
-        # ── Ranging (trendless) penalty ──
+        # ── Ranging (trendless) penalty — strengthened to prevent whipsaw ──
         if htf_trend == 0 and mtf_trend == 0 and ltf_trend == 0:
+            score -= 12
+            breakdown["ranging_penalty"] = -12
+        elif htf_trend == 0 and mtf_trend == 0:
             score -= 8
             breakdown["ranging_penalty"] = -8
-        elif htf_trend == 0 and mtf_trend == 0:
-            score -= 6
-            breakdown["ranging_penalty"] = -6
         elif htf_trend == 0:
-            score -= 3
-            breakdown["ranging_penalty"] = -3
+            score -= 5
+            breakdown["ranging_penalty"] = -5
 
         # ── Range-bound penalty for non-range concepts ──
         if ctx.get("is_ranging") and match.concept_name not in ("range_bounce", "po3_amd"):
@@ -1229,6 +1216,9 @@ class PAEngine:
                 match.confluence_zones.append(z)
         if conf_count > 0 and "zone_confluence" not in skip:
             bonus = min(conf_count * 3, 6)
+            # Halve confluence bonus when counter-trend (zones less reliable)
+            if "counter_trend_penalty" in breakdown:
+                bonus = bonus // 2
             score += bonus
             breakdown["zone_confluence"] = bonus
 
@@ -1331,21 +1321,16 @@ class PAEngine:
             score -= 2
             breakdown["weak_confirm"] = -2
         elif match.confirmation_type == "zone_touch":
-            # Concepts with built-in structural checks (MSB + impulse-retest)
-            # get a lower threshold since their matcher already validates structure
-            structural_concepts = {"dragon_fruit", "liq_sweep_reversal", "ob_retest", "ftr_retest"}
-            if match.concept_name in structural_concepts:
-                zt_threshold = match.base_score + 2
-                zt_penalty = 3
+            # displacement_ob uses zone_touch by default (displacement candle IS confirmation)
+            if match.concept_name == "displacement_ob":
+                score -= 3
+                breakdown["no_confirm"] = -3
             else:
-                zt_threshold = match.base_score + 5
-                zt_penalty = 5
-            if score < zt_threshold:
+                # Hard reject: zone_touch without LTF confirmation is unreliable
+                # Data shows 0% WR for ob_retest, 36% for poi_edge, 0% for fvg_retrace
                 match.total_score = 0
-                match.metadata["score_breakdown"] = {"rejected": "zone_touch_weak"}
+                match.metadata["score_breakdown"] = {"rejected": "zone_touch_no_confirm"}
                 return
-            score -= zt_penalty
-            breakdown["no_confirm"] = -zt_penalty
 
         # ── Zone age penalty ──
         age = match.primary_zone.age

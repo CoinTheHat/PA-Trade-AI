@@ -60,8 +60,8 @@ def match_fvg_poi_anchored(
     bar_high = float(ltf_df["high"].iloc[-1])
     bar_low = float(ltf_df["low"].iloc[-1])
 
-    # POI zones: OB, FTR, Breaker (not FVG itself)
-    poi_zones = [z for z in zones if z.zone_type in ("ob", "ftr", "breaker")]
+    # POI zones: OB, FTR only (Breaker excluded — unreliable for overlap entries)
+    poi_zones = [z for z in zones if z.zone_type in ("ob", "ftr")]
     fvg_zones = [z for z in zones if z.zone_type == "fvg"]
 
     for poi in poi_zones:
@@ -123,7 +123,7 @@ def match_fvg_poi_anchored(
             # Structural SL
             sl = pa_engine._structural_sl(direction, entry, poi, df_dict, ctx, atr)
             risk = abs(entry - sl)
-            if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.03:
+            if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
                 continue
 
             # DOL targets
@@ -140,7 +140,7 @@ def match_fvg_poi_anchored(
             tp1, tp2 = targets[0], targets[1]
             tp1_rr = abs(tp1 - entry) / risk
             tp2_rr = abs(tp2 - entry) / risk
-            rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+            rr = round(tp2_rr, 2)  # RR = TP2 distance (setup quality), TP1 is just partial close
             if rr < 2.0:
                 continue
 
@@ -268,7 +268,7 @@ def match_fvg_retrace(
         # SL: beyond opposite edge of FVG + structural
         sl = pa_engine._structural_sl(direction, entry, fvg, df_dict, ctx, atr)
         risk = abs(entry - sl)
-        if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.03:
+        if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
             continue
 
         # DOL targets
@@ -285,7 +285,7 @@ def match_fvg_retrace(
         tp1, tp2 = targets[0], targets[1]
         tp1_rr = abs(tp1 - entry) / risk
         tp2_rr = abs(tp2 - entry) / risk
-        rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+        rr = round(tp2_rr, 2)  # RR = TP2 distance (setup quality), TP1 is just partial close
         if rr < 2.0:
             continue
 
@@ -426,7 +426,7 @@ def match_displacement_ob(
             })()
             sl = pa_engine._structural_sl(direction, entry, disp_zone, df_dict, ctx, atr)
             risk = abs(entry - sl)
-            if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.03:
+            if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
                 continue
 
             # DOL targets
@@ -444,7 +444,7 @@ def match_displacement_ob(
             )
             tp1_rr = abs(tp1 - entry) / risk
             tp2_rr = abs(tp2 - entry) / risk
-            rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+            rr = round(tp2_rr, 2)  # RR = TP2 distance (setup quality), TP1 is just partial close
             if rr < 1.5:
                 continue
 
@@ -596,7 +596,7 @@ def match_ob_retest(
         # Structural SL
         sl = pa_engine._structural_sl(direction, entry, ob, df_dict, ctx, atr)
         risk = abs(entry - sl)
-        if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.03:
+        if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
             continue
 
         # DOL targets
@@ -613,7 +613,7 @@ def match_ob_retest(
         tp1, tp2 = targets[0], targets[1]
         tp1_rr = abs(tp1 - entry) / risk
         tp2_rr = abs(tp2 - entry) / risk
-        rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+        rr = round(tp2_rr, 2)  # RR = TP2 distance (setup quality), TP1 is just partial close
         if rr < 2.0:
             continue
 
@@ -677,10 +677,10 @@ def match_poi_edge(
     bar_high = float(ltf_df["high"].iloc[-1])
     bar_low = float(ltf_df["low"].iloc[-1])
 
-    # POI zones: OB, FTR, Breaker (not HTF — those are bias only)
+    # POI zones: OB, FTR only (Breaker excluded — unreliable for edge entries)
     entry_zones = [
         z for z in zones
-        if z.zone_type in ("ob", "ftr", "breaker")
+        if z.zone_type in ("ob", "ftr")
         and z.timeframe != htf
     ]
     htf_obs = [z for z in zones if z.zone_type == "ob" and z.timeframe == htf]
@@ -731,7 +731,7 @@ def match_poi_edge(
         # Structural SL
         sl = pa_engine._structural_sl(direction, entry, poi, df_dict, ctx, atr)
         risk = abs(entry - sl)
-        if risk <= 0 or risk < atr * 0.3 or risk / entry > 0.03:
+        if risk <= 0 or risk < atr * 0.3 or risk / entry > 0.02:
             continue
 
         # DOL targets
@@ -751,7 +751,7 @@ def match_poi_edge(
         tp1, tp2 = targets[0], targets[1]
         tp1_rr = abs(tp1 - entry) / risk
         tp2_rr = abs(tp2 - entry) / risk
-        rr = round(0.5 * tp1_rr + 0.5 * tp2_rr, 2)
+        rr = round(tp2_rr, 2)  # RR = TP2 distance (setup quality), TP1 is just partial close
         if rr < 2.0:
             continue
 

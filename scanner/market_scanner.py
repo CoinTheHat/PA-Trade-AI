@@ -1660,8 +1660,9 @@ class MarketScanner:
                 f"\U0001f4b0 <b>\u00d6rnek Hesap ($100 / 3x kald\u0131ra\u00e7):</b>",
                 f"\u2022 Pozisyon b\u00fcy\u00fckl\u00fc\u011f\u00fc: $300",
                 f"\u2022 Zarar (SL): -${_pos_size * (_s1_risk_pct / 100):.2f}",
-                f"\u2022 Kazan\u00e7 (TP1): +${_pos_size * (_tp1_pct / 100):.2f}",
-                f"\u2022 Kazan\u00e7 (TP2): +${_pos_size * (_tp2_pct / 100):.2f}",
+                f"\u2022 Kazan\u00e7 (TP1): +${_pos_size * (_tp1_pct / 100):.2f} (%50 kapat)",
+                f"\u2022 Kazan\u00e7 (TP2): +${_pos_size * (_tp2_pct / 100):.2f} (kalan %50)",
+                f"\u2022 Toplam PnL: +${_pos_size * ((_tp1_pct + _tp2_pct) / 2 / 100):.2f} (weighted)",
                 f"",
                 f"\u26a0\ufe0f <i>Bu bir yap\u0131sal analiz sonucudur. PA motorunun kesin sinyal "
                 f"ko\u015fullar\u0131 kar\u015f\u0131lanm\u0131\u015ft\u0131r. \u0130\u015flem kararlar\u0131n\u0131z\u0131 kendi sorumlulu\u011funuzda verin.</i>",

@@ -401,12 +401,16 @@ def format_confirmation(
     else:
         liq_price = signal.entry_price * (1 + (1 / leverage) * 0.9)
 
-    # Expected PnL at TP1
+    # Expected PnL: 50% closes at TP1, 50% closes at TP2
     tp1 = signal.take_profit[0] if signal.take_profit else signal.entry_price
+    tp2 = signal.take_profit[1] if signal.take_profit and len(signal.take_profit) > 1 else tp1
     if signal.direction == "long":
-        expected_pnl_pct = ((tp1 - signal.entry_price) / signal.entry_price) * 100 * leverage
+        tp1_pnl_pct = ((tp1 - signal.entry_price) / signal.entry_price) * 100 * leverage
+        tp2_pnl_pct = ((tp2 - signal.entry_price) / signal.entry_price) * 100 * leverage
     else:
-        expected_pnl_pct = ((signal.entry_price - tp1) / signal.entry_price) * 100 * leverage
+        tp1_pnl_pct = ((signal.entry_price - tp1) / signal.entry_price) * 100 * leverage
+        tp2_pnl_pct = ((signal.entry_price - tp2) / signal.entry_price) * 100 * leverage
+    expected_pnl_pct = (tp1_pnl_pct + tp2_pnl_pct) / 2  # weighted: half at TP1, half at TP2
     expected_pnl = amount_usdt * (expected_pnl_pct / 100)
 
     # Max loss
@@ -425,12 +429,14 @@ def format_confirmation(
         f"  Giriş: {signal.entry_price:.4f}\n"
         f"  SL: {signal.stop_loss:.4f}\n"
         f"  TP1: {tp1:.4f}\n"
+        f"  TP2: {tp2:.4f}\n"
         f"\n"
         f"  Leverage: {leverage}x\n"
         f"  Miktar: %{amount_pct} ({amount_usdt:.2f} USDT)\n"
         f"  Likidasyon: ~{liq_price:.4f}\n"
         f"\n"
-        f"  \U0001f4c8 Beklenen Kar (TP1): +{expected_pnl:.2f} USDT (+%{expected_pnl_pct:.1f})\n"
+        f"  \U0001f4c8 Beklenen Kar: +{expected_pnl:.2f} USDT (+%{expected_pnl_pct:.1f})\n"
+        f"     (TP1: +%{tp1_pnl_pct:.1f} | TP2: +%{tp2_pnl_pct:.1f})\n"
         f"  \U0001f4c9 Maks Zarar (SL): -{abs(max_loss):.2f} USDT (-%{abs(max_loss_pct):.1f})\n"
         f"\n"
         f"\u26a0\ufe0f Emri göndermek istiyor musunuz?"

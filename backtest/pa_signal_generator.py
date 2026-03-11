@@ -177,6 +177,8 @@ async def pa_signal_generator(
         if not tv.is_valid:
             return None
 
+    # TP1 cap at 1.0R is now applied in pa_engine._cap_take_profits()
+
     # Min stop distance filter — concept matchers already enforce ATR-based
     # risk floors (e.g. risk >= 0.3*ATR).  A fixed 0.5% was too strict for
     # BTC at high prices ($85k → 0.5% = $425, but valid OB stops are $150-300).
