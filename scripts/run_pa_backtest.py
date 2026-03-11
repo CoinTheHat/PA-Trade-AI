@@ -244,7 +244,7 @@ def main() -> None:
         _orig_print = builtins.print
         def _tee_print(*a, **kw):
             _orig_print(*a, **kw)
-            kw_file = {k: v for k, v in kw.items() if k != "file"}
+            kw_file = {k: v for k, v in kw.items() if k not in ("file", "flush")}
             _orig_print(*a, file=_debug_log_file, flush=True, **kw_file)
         builtins.print = _tee_print
 
