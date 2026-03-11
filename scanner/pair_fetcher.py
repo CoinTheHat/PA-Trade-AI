@@ -67,8 +67,8 @@ class PairFetcher:
             return []
 
         filter_cfg = self._get_filter_config()
-        min_volume = filter_cfg.get("min_daily_volume_usdt", 25_000_000)
-        max_pairs = filter_cfg.get("max_pairs", 50)
+        min_volume = filter_cfg.get("min_daily_volume_usdt", 10_000_000)
+        max_pairs = filter_cfg.get("max_pairs", 40)
         blacklist = set(filter_cfg.get("blacklist", []))
         always_include = filter_cfg.get("always_include", [])
 
