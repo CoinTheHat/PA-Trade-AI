@@ -214,11 +214,37 @@ class CCXTExchange(BaseExchange):
         tf = TIMEFRAME_MAP.get(timeframe, timeframe)
         resolved = self._resolve_symbol(symbol)
 
-        try:
-            ohlcv = await self.exchange.fetch_ohlcv(resolved, tf, limit=limit)
-        except Exception as e:
-            logger.error("Failed to fetch OHLCV %s %s: %s", symbol, timeframe, e)
-            raise
+        # Retry with exponential backoff for transient errors (502, network, timeout)
+        max_retries = 3
+        last_exc = None
+        for attempt in range(1, max_retries + 1):
+            try:
+                ohlcv = await self.exchange.fetch_ohlcv(resolved, tf, limit=limit)
+                break
+            except (
+                ccxt.NetworkError,
+                ccxt.ExchangeNotAvailable,
+                ccxt.RequestTimeout,
+            ) as e:
+                last_exc = e
+                if attempt < max_retries:
+                    wait = 2 ** attempt  # 2s, 4s
+                    logger.warning(
+                        "Transient error fetching %s %s (attempt %d/%d), retrying in %ds: %s",
+                        symbol, timeframe, attempt, max_retries, wait, type(e).__name__,
+                    )
+                    await asyncio.sleep(wait)
+                    if self._rate_limiter:
+                        await self._rate_limiter.acquire()
+                else:
+                    logger.error(
+                        "Failed to fetch OHLCV %s %s after %d attempts: %s",
+                        symbol, timeframe, max_retries, e,
+                    )
+                    raise
+            except Exception as e:
+                logger.error("Failed to fetch OHLCV %s %s: %s", symbol, timeframe, e)
+                raise
 
         if not ohlcv:
             raise ValueError(f"No OHLCV data returned for {symbol} {timeframe}")
@@ -520,11 +546,31 @@ class CCXTExchange(BaseExchange):
             await self._rate_limiter.acquire()
 
         resolved = self._resolve_symbol(symbol)
-        try:
-            ticker = await self.exchange.fetch_ticker(resolved)
-        except Exception as e:
-            logger.error("Failed to fetch ticker %s: %s", symbol, e)
-            raise
+        max_retries = 3
+        for attempt in range(1, max_retries + 1):
+            try:
+                ticker = await self.exchange.fetch_ticker(resolved)
+                break
+            except (
+                ccxt.NetworkError,
+                ccxt.ExchangeNotAvailable,
+                ccxt.RequestTimeout,
+            ) as e:
+                if attempt < max_retries:
+                    wait = 2 ** attempt
+                    logger.warning(
+                        "Transient error fetching ticker %s (attempt %d/%d), retrying in %ds: %s",
+                        symbol, attempt, max_retries, wait, type(e).__name__,
+                    )
+                    await asyncio.sleep(wait)
+                    if self._rate_limiter:
+                        await self._rate_limiter.acquire()
+                else:
+                    logger.error("Failed to fetch ticker %s after %d attempts: %s", symbol, max_retries, e)
+                    raise
+            except Exception as e:
+                logger.error("Failed to fetch ticker %s: %s", symbol, e)
+                raise
 
         return Ticker(
             symbol=symbol,

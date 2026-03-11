@@ -36,15 +36,15 @@ SCAN_HIERARCHIES = [
 
 # After sending a signal for a pair, don't send another for this many seconds.
 # Prevents spam when price doesn't move and same setup keeps triggering.
-SIGNAL_PAIR_COOLDOWN = 3600  # 1 hour
+SIGNAL_PAIR_COOLDOWN = 900  # 15 min (was 1h — too aggressive, backtest has no pair cooldown)
 
 # Same pair + same strategy + same direction + similar SL zone = duplicate.
 # If SL moved significantly (>2x risk), it's a new setup — allow it.
 DUPLICATE_MEMORY_HOURS = 12  # Remember last signal for 12 hours
 
-# After AI says "no setup" for a pair+hierarchy, don't rescan for this many seconds.
-# Prevents wasting ~17s per LLM call on pairs that just got rejected.
-NO_SETUP_COOLDOWN = 600  # 10 minutes
+# After PA Engine says "no setup" for a pair+hierarchy, skip briefly.
+# With PA Engine (no LLM), scans are fast (~50ms) so short cooldown is fine.
+NO_SETUP_COOLDOWN = 60  # 1 minute (was 600 — aligned with backtest)
 
 # Max concurrent AI calls during batch scan (prevents API rate-limit issues)
 MAX_CONCURRENT_AI_SCANS = 5
@@ -731,10 +731,16 @@ class MarketScanner:
         return signal
 
     def _post_filters(self, signal, df_dict: dict, config: dict):
-        """Chain all post-analysis signal filters."""
-        signal = self._sr_proximity_filter(signal, df_dict, config)
-        signal = self._chase_entry_filter(signal, df_dict, config)
-        signal = self._mtf_trend_filter(signal, df_dict, config)
+        """Chain all post-analysis signal filters.
+
+        NOTE: SR proximity, chase entry, and MTF trend filters are DISABLED.
+        These filters exist only in live, not in backtest — they killed most
+        signals while PA Engine already handles trend/counter-trend scoring.
+        Keeping them here (commented) for reference in case we want to re-enable.
+        """
+        # signal = self._sr_proximity_filter(signal, df_dict, config)
+        # signal = self._chase_entry_filter(signal, df_dict, config)
+        # signal = self._mtf_trend_filter(signal, df_dict, config)
         return signal
 
     async def scan_pair(
@@ -839,20 +845,12 @@ class MarketScanner:
         else:
             config["market_type"] = "crypto"
 
-        # Fetch crypto-specific derivatives data for new strategies
-        if config.get("market_type") == "crypto" and self.exchange:
-            try:
-                config["funding_rate"] = await self.exchange.get_funding_rate(pair)
-            except Exception:
-                config["funding_rate"] = None
-            try:
-                config["funding_rate_history"] = await self.exchange.get_funding_rate_history(pair)
-            except Exception:
-                config["funding_rate_history"] = None
-            try:
-                config["oi_history"] = await self.exchange.get_open_interest_history(pair)
-            except Exception:
-                config["oi_history"] = None
+        # Derivatives data (funding_rate, OI) skipped — not used by PA Engine
+        # and adds 3 extra API calls per pair per scan cycle.
+        # Re-enable when strategies actually use this data.
+        config["funding_rate"] = None
+        config["funding_rate_history"] = None
+        config["oi_history"] = None
 
         # ── PA Engine (deterministic rules) ─────────────────────────────
         decision_mode = self.config.get("decision_mode", "pa_engine")
@@ -1906,12 +1904,13 @@ class MarketScanner:
                 if last_sig and (now - last_sig["time"]) < DUPLICATE_MEMORY_HOURS * 3600:
                     same_direction = last_sig.get("direction") == signal.direction
 
-                    # Direction cooldown: same pair + same direction → 4h minimum
+                    # Direction cooldown: same pair + same direction → 1h minimum
+                    # (backtest uses 4h only after SL — live shouldn't block good setups)
                     if same_direction:
                         hours_since = (now - last_sig["time"]) / 3600
-                        if hours_since < 4:
+                        if hours_since < 1:
                             logger.info(
-                                "Direction cooldown: %s %s skipped (%.1fh < 4h)",
+                                "Direction cooldown: %s %s skipped (%.1fh < 1h)",
                                 signal.pair, signal.direction, hours_since,
                             )
                             break

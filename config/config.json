@@ -2,11 +2,11 @@
     "mode": "signal_only",
     "decision_mode": "pa_engine",
     "active_concepts": [
+        "fvg_poi_anchored",
         "ob_retest",
-        "liq_sweep_reversal",
-        "ftr_retest",
-        "range_bounce",
-        "po3_amd"
+        "fvg_retrace",
+        "displacement_ob",
+        "poi_edge"
     ],
     "strategy_mode": "pa",
     "strategy_allowlist": [],
@@ -81,6 +81,6 @@
             "SOL/USDT"
         ]
     },
-    "pa_engine_min_score": 72,
+    "pa_engine_min_score": 70,
     "database_url": "postgresql://postgres:dATNQwbYfPygDnqetjDsdCXYCmavSWdh@yamabiko.proxy.rlwy.net:11417/railway"
 }
