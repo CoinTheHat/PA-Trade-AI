@@ -15,6 +15,7 @@ from typing import Optional
 
 from core.utils import get_logger, load_json_config
 from core.signal_engine import load_strategy, Signal
+from core.signal_validator import collapse_tp1
 from exchange.base_exchange import BaseExchange
 from execution.order_manager import OrderManager
 from execution.position_manager import PositionManager
@@ -310,13 +311,30 @@ class MarketScanner:
         metadata["entry_zone"] = [setup.entry_zone_low, setup.entry_zone_high]
         metadata["monitored_entry"] = True
 
+        # Re-validate TP1 after entry shift (current_price ≠ original entry)
+        tps = list(setup.take_profit) if setup.take_profit else []
+        rr = setup.risk_reward
+        if tps and setup.stop_loss:
+            new_risk = abs(current_price - setup.stop_loss)
+            if new_risk > 0:
+                new_tps, collapsed = collapse_tp1(setup.direction, current_price, tps, risk=new_risk)
+                if collapsed:
+                    tps = new_tps
+                    # Recalculate RR based on TP2
+                    if len(tps) >= 2:
+                        rr = round(abs(tps[1] - current_price) / new_risk, 2)
+                    elif tps:
+                        rr = round(abs(tps[0] - current_price) / new_risk, 2)
+                    logger.info("TP1 re-collapsed after entry shift: %s %s → %s (RR %.2f)",
+                                setup.pair, setup.take_profit, tps, rr)
+
         return Signal(
             pair=setup.pair,
             direction=setup.direction,
             entry_price=current_price,
             stop_loss=setup.stop_loss,
-            take_profit=setup.take_profit,
-            risk_reward=setup.risk_reward,
+            take_profit=tps,
+            risk_reward=rr,
             confidence_score=setup.confidence_score,
             confidence_breakdown=setup.confidence_breakdown,
             strategy_name=setup.strategy_name,

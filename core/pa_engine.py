@@ -374,8 +374,9 @@ class PAEngine:
             tp1 = round(max(raw_tp1, min_tp1), 8)
 
         # TP2: first DOL target beyond TP1, capped at 4.0R
+        # Skip [0] (TP1 candidate) — after capping, it can falsely qualify as TP2
         tp2 = None
-        for tp in m.take_profit:
+        for tp in m.take_profit[1:]:
             if is_long and tp > tp1 + risk * 0.1:
                 tp2 = tp
                 break
