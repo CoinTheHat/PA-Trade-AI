@@ -34,7 +34,7 @@ logger = get_logger(__name__)
 # ── TP1 Collapse: if TP1 is too close to entry, collapse to single TP2 ──
 
 MIN_TP1_DIST_PCT = 0.008   # TP1 must be ≥0.8% from entry
-MIN_TP1_RR = 1.0            # TP1 must be ≥1.0R from entry
+MIN_TP1_RR = 1.5            # TP1 must be ≥1.5R from entry
 
 
 def _collapse_tp1(entry: float, sl: float, tp1: float, tp2: float, risk: float) -> tuple[list[float], float]:
