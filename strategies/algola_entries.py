@@ -31,6 +31,33 @@ from strategies.base_strategy import calc_atr, BaseStrategy
 
 logger = get_logger(__name__)
 
+# ── TP1 Collapse: if TP1 is too close to entry, collapse to single TP2 ──
+
+MIN_TP1_DIST_PCT = 0.008   # TP1 must be ≥0.8% from entry
+MIN_TP1_RR = 1.0            # TP1 must be ≥1.0R from entry
+
+
+def _collapse_tp1(entry: float, sl: float, tp1: float, tp2: float, risk: float) -> tuple[list[float], float]:
+    """Collapse TP1 into TP2 if TP1 is too close to entry.
+
+    Returns (take_profit_list, rr) where rr is based on the final TP structure.
+    If TP1 distance < 0.8% or TP1 < 1.0R, TP1 is dropped and only TP2 remains.
+    """
+    tp1_dist_pct = abs(tp1 - entry) / entry
+    tp1_rr = abs(tp1 - entry) / risk if risk > 0 else 0
+
+    if tp1_dist_pct < MIN_TP1_DIST_PCT or tp1_rr < MIN_TP1_RR:
+        # Collapse: use only TP2
+        logger.debug(
+            "TP1_COLLAPSE: TP1=%.5f too close (dist=%.3f%%, rr=%.2f) → single TP2=%.5f",
+            tp1, tp1_dist_pct * 100, tp1_rr, tp2,
+        )
+        tp2_rr = abs(tp2 - entry) / risk if risk > 0 else 0
+        return [tp2], round(tp2_rr, 2)
+
+    tp2_rr = abs(tp2 - entry) / risk if risk > 0 else 0
+    return [tp1, tp2], round(tp2_rr, 2)
+
 
 def match_fvg_poi_anchored(
     zones: list, df_dict: dict, ctx: dict,
@@ -144,9 +171,7 @@ def match_fvg_poi_anchored(
             if len(targets) < 2:
                 continue
             tp1, tp2 = targets[0], targets[1]
-            tp1_rr = abs(tp1 - entry) / risk
-            tp2_rr = abs(tp2 - entry) / risk
-            rr = round(tp2_rr, 2)  # RR = TP2 distance (setup quality), TP1 is just partial close
+            tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
             if rr < 2.0:
                 continue
 
@@ -158,7 +183,7 @@ def match_fvg_poi_anchored(
                 confirmation_type=confirm,
                 entry_price=entry,
                 stop_loss=sl,
-                take_profit=[tp1, tp2],
+                take_profit=tp_list,
                 risk_reward=rr,
                 base_score=CONCEPT_SCORES.get("fvg_poi_anchored", 80),
                 trigger_reason=f"FVG+POI Anchored: {poi.zone_type.upper()}+FVG overlap @ {entry:.2f} ({poi.timeframe}) [{confirm}]",
@@ -291,9 +316,7 @@ def match_fvg_retrace(
         if len(targets) < 2:
             continue
         tp1, tp2 = targets[0], targets[1]
-        tp1_rr = abs(tp1 - entry) / risk
-        tp2_rr = abs(tp2 - entry) / risk
-        rr = round(tp2_rr, 2)  # RR = TP2 distance (setup quality), TP1 is just partial close
+        tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
         if rr < 2.0:
             continue
 
@@ -304,7 +327,7 @@ def match_fvg_retrace(
             confirmation_type=confirm,
             entry_price=entry,
             stop_loss=sl,
-            take_profit=[tp1, tp2],
+            take_profit=tp_list,
             risk_reward=rr,
             base_score=CONCEPT_SCORES.get("fvg_retrace", 76),
             trigger_reason=f"FVG Retrace CE @ {entry:.2f} ({fvg.timeframe}) [{confirm}]",
@@ -452,9 +475,7 @@ def match_displacement_ob(
             tp2 = targets[1] if len(targets) > 1 else (
                 entry + risk * 3.0 * dir_int
             )
-            tp1_rr = abs(tp1 - entry) / risk
-            tp2_rr = abs(tp2 - entry) / risk
-            rr = round(tp2_rr, 2)  # RR = TP2 distance (setup quality), TP1 is just partial close
+            tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
             if rr < 1.5:
                 continue
 
@@ -476,7 +497,7 @@ def match_displacement_ob(
                 confirmation_type=confirm,
                 entry_price=entry,
                 stop_loss=sl,
-                take_profit=[tp1, tp2],
+                take_profit=tp_list,
                 risk_reward=rr,
                 base_score=CONCEPT_SCORES.get("displacement_ob", 74),
                 trigger_reason=f"Displacement OB @ {entry:.2f} (body={disp['body_ratio']:.0%}) ({tf_key}) [{confirm}]",
@@ -624,9 +645,7 @@ def match_ob_retest(
         if len(targets) < 2:
             continue
         tp1, tp2 = targets[0], targets[1]
-        tp1_rr = abs(tp1 - entry) / risk
-        tp2_rr = abs(tp2 - entry) / risk
-        rr = round(tp2_rr, 2)  # RR = TP2 distance (setup quality), TP1 is just partial close
+        tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
         if rr < 2.0:
             continue
 
@@ -644,7 +663,7 @@ def match_ob_retest(
             confirmation_type=confirm,
             entry_price=entry,
             stop_loss=sl,
-            take_profit=[tp1, tp2],
+            take_profit=tp_list,
             risk_reward=rr,
             base_score=CONCEPT_SCORES.get("ob_retest", 77),
             trigger_reason=trigger,
@@ -794,9 +813,7 @@ def match_poi_edge(
         if len(targets) < 2:
             continue
         tp1, tp2 = targets[0], targets[1]
-        tp1_rr = abs(tp1 - entry) / risk
-        tp2_rr = abs(tp2 - entry) / risk
-        rr = round(tp2_rr, 2)  # RR = TP2 distance (setup quality), TP1 is just partial close
+        tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
         if rr < 2.0:
             continue
 
@@ -814,7 +831,7 @@ def match_poi_edge(
             confirmation_type=confirm,
             entry_price=entry,
             stop_loss=sl,
-            take_profit=[tp1, tp2],
+            take_profit=tp_list,
             risk_reward=rr,
             base_score=CONCEPT_SCORES.get("poi_edge", 73),
             trigger_reason=trigger,
@@ -964,7 +981,7 @@ def match_ftr_retest(
         if len(targets) < 2:
             continue
         tp1, tp2 = targets[0], targets[1]
-        rr = round(abs(tp2 - entry) / risk, 2)
+        tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
         if rr < 2.0:
             continue
 
@@ -982,7 +999,7 @@ def match_ftr_retest(
             confirmation_type=confirm,
             entry_price=entry,
             stop_loss=sl,
-            take_profit=[tp1, tp2],
+            take_profit=tp_list,
             risk_reward=rr,
             base_score=CONCEPT_SCORES.get("ftr_retest", 75),
             trigger_reason=trigger,
