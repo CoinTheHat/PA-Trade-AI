@@ -164,4 +164,6 @@ def test_system_replay_realizes_partial_profit_on_same_bar_breakeven(tmp_path, s
     trade = result.trades[0]
     assert trade.exit_reason == "breakeven"
     assert trade.exit_price == 100.0
-    assert trade.pnl == 50.0
+    # PnL = 1/3 partial @ TP1 profit only (2/3 exits at BE = 0 profit)
+    # risk=100 (1% of 10k), amount=20, partial=6.67 @ +5 = 33.33
+    assert abs(trade.pnl - 33.3333) < 0.01

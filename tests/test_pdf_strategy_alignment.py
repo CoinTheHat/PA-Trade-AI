@@ -64,7 +64,7 @@ def test_counter_trend_gets_penalty_not_reject():
     engine._score_match(match, ctx, [], 97.0, 1.0, "crypto", {})
 
     assert match.total_score > 0
-    assert match.metadata["score_breakdown"]["counter_trend_penalty"] == -5
+    assert match.metadata["score_breakdown"]["counter_trend_penalty"] == -8
 
 
 def test_detect_ob_selects_extreme_candle_as_impulse_origin(monkeypatch):

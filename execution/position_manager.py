@@ -5,12 +5,19 @@ Handles SL/TP tracking, trailing stop (breakeven + trail),
 partial closes, and Telegram updates.
 """
 
+import json
+import os
 from typing import Optional
 
 from core.utils import get_logger
 from exchange.base_exchange import BaseExchange, Position
 
 logger = get_logger(__name__)
+
+TRAIL_STATE_FILE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "data", "trail_state.json",
+)
 
 
 class PositionManager:
@@ -43,6 +50,27 @@ class PositionManager:
         #   original_amount: float — position size before partial
         #   tp2: float|None — TP2 target price
         self._trail_state: dict[str, dict] = {}
+        self._load_trail_state()
+
+    def _load_trail_state(self) -> None:
+        """Load trail state from disk (survives restarts)."""
+        if os.path.exists(TRAIL_STATE_FILE):
+            try:
+                with open(TRAIL_STATE_FILE, "r") as f:
+                    self._trail_state = json.load(f)
+                logger.info("Trail state loaded: %d positions", len(self._trail_state))
+            except Exception as e:
+                logger.warning("Failed to load trail state: %s", e)
+                self._trail_state = {}
+
+    def _save_trail_state(self) -> None:
+        """Persist trail state to disk."""
+        try:
+            os.makedirs(os.path.dirname(TRAIL_STATE_FILE), exist_ok=True)
+            with open(TRAIL_STATE_FILE, "w") as f:
+                json.dump(self._trail_state, f, indent=2)
+        except Exception as e:
+            logger.warning("Failed to save trail state: %s", e)
 
     async def check_positions(self) -> list[dict]:
         """Check all open positions and apply management rules.
@@ -72,6 +100,7 @@ class PositionManager:
         state["tp2"] = tp2
         state["original_amount"] = original_amount
         self._trail_state[symbol] = state
+        self._save_trail_state()
 
     async def _manage_position(self, pos: Position) -> dict:
         """Apply 3-phase management rules to a position (aligned with backtest).
@@ -154,6 +183,7 @@ class PositionManager:
                         f"SL → entry ({entry:.4f}) immediate BE"
                     )
                     logger.info("TP1 partial 1/3 for %s @ %.4f | SL->entry %.4f (immediate BE)", symbol, current_price, entry)
+                    self._save_trail_state()
 
         # ── Phase 2: TP2 check ──
         if trail.get("tp1_taken") and tp2 and risk > 0:
@@ -293,6 +323,7 @@ class PositionManager:
         # Clean up trail state
         if amount_pct >= 100 and symbol in self._trail_state:
             del self._trail_state[symbol]
+            self._save_trail_state()
 
         # Journal
         if self.journal:

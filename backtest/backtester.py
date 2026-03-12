@@ -542,8 +542,16 @@ class Backtester:
                 if same_bar_tp2_hit:
                     return tp2, "take_profit_2"
 
-                # Do NOT update trailing stop on the TP1 bar itself.
-                # Trail starts from the NEXT bar via the regular path.
+                # Same-bar BE check: price hit TP1 then returned to entry
+                if direction == "long":
+                    same_bar_be_hit = bar_low <= entry
+                else:
+                    same_bar_be_hit = bar_high >= entry
+
+                if same_bar_be_hit:
+                    print(f"BT_DBG: SAME_BAR_BE {direction} TP1→BE @ {entry:.2f}")
+                    return entry, "breakeven"
+
                 return 0.0, ""
 
             tp_label = "take_profit_1" if not already_partial else "take_profit_2"

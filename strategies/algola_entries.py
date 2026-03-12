@@ -27,36 +27,24 @@ import pandas as pd
 
 from core.utils import get_logger
 from core.entry_optimizer import _find_displacement_candle, _zones_overlap
+from core.signal_validator import collapse_tp1 as _sv_collapse_tp1
 from strategies.base_strategy import calc_atr, BaseStrategy
 
 logger = get_logger(__name__)
-
-# ── TP1 Collapse: if TP1 is too close to entry, collapse to single TP2 ──
-
-MIN_TP1_DIST_PCT = 0.008   # TP1 must be ≥0.8% from entry
-MIN_TP1_RR = 1.5            # TP1 must be ≥1.5R from entry
 
 
 def _collapse_tp1(entry: float, sl: float, tp1: float, tp2: float, risk: float) -> tuple[list[float], float]:
     """Collapse TP1 into TP2 if TP1 is too close to entry.
 
+    Delegates to core.signal_validator.collapse_tp1 (single source of truth).
     Returns (take_profit_list, rr) where rr is based on the final TP structure.
-    If TP1 distance < 0.8% or TP1 < 1.0R, TP1 is dropped and only TP2 remains.
     """
-    tp1_dist_pct = abs(tp1 - entry) / entry
-    tp1_rr = abs(tp1 - entry) / risk if risk > 0 else 0
-
-    if tp1_dist_pct < MIN_TP1_DIST_PCT or tp1_rr < MIN_TP1_RR:
-        # Collapse: use only TP2
-        logger.debug(
-            "TP1_COLLAPSE: TP1=%.5f too close (dist=%.3f%%, rr=%.2f) → single TP2=%.5f",
-            tp1, tp1_dist_pct * 100, tp1_rr, tp2,
-        )
-        tp2_rr = abs(tp2 - entry) / risk if risk > 0 else 0
-        return [tp2], round(tp2_rr, 2)
-
-    tp2_rr = abs(tp2 - entry) / risk if risk > 0 else 0
-    return [tp1, tp2], round(tp2_rr, 2)
+    direction = "long" if tp1 > entry else "short"
+    new_tps, collapsed = _sv_collapse_tp1(direction, entry, [tp1, tp2], risk=risk)
+    # Calculate RR based on TP2 (or the remaining target)
+    final_tp = new_tps[-1] if new_tps else tp2
+    rr = abs(final_tp - entry) / risk if risk > 0 else 0
+    return new_tps, round(rr, 2)
 
 
 def match_fvg_poi_anchored(
@@ -249,7 +237,7 @@ def match_fvg_retrace(
         tf_df = df_dict.get(fvg.timeframe, ltf_df)
         has_msb = False
         if tf_df is not None and "bos" in tf_df.columns:
-            recent = tf_df.iloc[-20:]
+            recent = tf_df.iloc[-25:]
             for i in range(len(recent)):
                 bos_val = int(recent["bos"].values[i]) if "bos" in recent.columns else 0
                 choch_val = int(recent["choch"].values[i]) if "choch" in recent.columns else 0
@@ -492,7 +480,7 @@ def match_displacement_ob(
                     "age": len(df) - 1 - disp["index"],
                     "timeframe": tf_key,
                     "source_data": disp,
-                    "zone_score": 0.0,
+                    "zone_score": min(10.0, disp["body_ratio"] * 10),
                 })(),
                 confirmation_type=confirm,
                 entry_price=entry,
@@ -570,7 +558,7 @@ def match_ob_retest(
         tf_df = df_dict.get(ob.timeframe, ltf_df)
         has_msb = False
         if tf_df is not None and "bos" in tf_df.columns:
-            recent = tf_df.iloc[-30:]
+            recent = tf_df.iloc[-25:]
             for i in range(len(recent)):
                 bos_val = int(recent["bos"].values[i]) if "bos" in recent.columns else 0
                 choch_val = int(recent["choch"].values[i]) if "choch" in recent.columns else 0
@@ -916,10 +904,10 @@ def match_ftr_retest(
         has_msb = False
         tf_df = df_dict.get(ftr.timeframe, ltf_df)
         if tf_df is not None and "bos" in tf_df.columns:
-            recent_bos = tf_df.iloc[-10:]
-            for _, row in recent_bos.iterrows():
-                bos_val = row.get("bos", 0)
-                choch_val = row.get("choch", 0)
+            recent_bos = tf_df.iloc[-25:]
+            for i in range(len(recent_bos)):
+                bos_val = int(recent_bos["bos"].values[i])
+                choch_val = int(recent_bos["choch"].values[i]) if "choch" in recent_bos.columns else 0
                 if dir_int == 1 and (bos_val == 1 or choch_val == 1):
                     has_msb = True
                     break

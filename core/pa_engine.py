@@ -129,10 +129,10 @@ class PAEngineResult:
 
 CONCEPT_SCORES = {
     "fvg_poi_anchored":   80,   # FVG+POI overlap — dual institutional footprint (DISABLED)
-    "ob_retest":          77,   # Order Block proximal edge retest — classic ICT
-    "fvg_retrace":        76,   # FVG CE midpoint — imbalance fill
-    "ftr_retest":         75,   # FTR zone proximal edge retest — bekleme mumu retest
-    "displacement_ob":    74,   # Displacement candle open retest — aggressive
+    "displacement_ob":    79,   # Displacement candle open retest — PF 5.08
+    "ob_retest":          74,   # Order Block proximal edge retest — classic ICT (was 77, PF 1.94)
+    "fvg_retrace":        76,   # FVG CE midpoint — imbalance fill (PF 1.58)
+    "ftr_retest":         65,   # FTR zone proximal edge — DISABLED (PF 0.22)
     "poi_edge":           73,   # POI proximal edge — conservative, highest fill (DISABLED)
 }
 
@@ -360,17 +360,17 @@ class PAEngine:
 
         is_long = m.direction == "long"
 
-        # TP1: nearest DOL, capped at MAX 1.0R (early partial close + BE protection)
+        # TP1: nearest DOL, capped at MAX 1.5R (partial close + BE protection)
         if m.take_profit:
             raw_tp1 = m.take_profit[0]
         else:
-            raw_tp1 = m.entry_price + (risk * 1.0 if is_long else -risk * 1.0)
+            raw_tp1 = m.entry_price + (risk * 1.5 if is_long else -risk * 1.5)
 
         if is_long:
-            max_tp1 = m.entry_price + risk * 1.0
+            max_tp1 = m.entry_price + risk * 1.5
             tp1 = round(min(raw_tp1, max_tp1), 8)
         else:
-            min_tp1 = m.entry_price - risk * 1.0
+            min_tp1 = m.entry_price - risk * 1.5
             tp1 = round(max(raw_tp1, min_tp1), 8)
 
         # TP2: first DOL target beyond TP1, capped at 4.0R
@@ -717,8 +717,8 @@ class PAEngine:
                         timeframe=tf_key,
                         source_data=ob,
                     ))
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("OB collection failed on %s: %s", tf_key, e)
 
             # Breaker Blocks
             try:
@@ -733,8 +733,8 @@ class PAEngine:
                         timeframe=tf_key,
                         source_data=bb,
                     ))
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("Breaker collection failed on %s: %s", tf_key, e)
 
             # FVGs
             try:
@@ -749,8 +749,8 @@ class PAEngine:
                         timeframe=tf_key,
                         source_data=fvg,
                     ))
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("FVG collection failed on %s: %s", tf_key, e)
 
             # FTR zones
             try:
@@ -765,8 +765,8 @@ class PAEngine:
                         timeframe=tf_key,
                         source_data=ftr,
                     ))
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("FTR collection failed on %s: %s", tf_key, e)
 
             # QML
             try:
@@ -784,8 +784,8 @@ class PAEngine:
                         timeframe=tf_key,
                         source_data=q,
                     ))
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("QML collection failed on %s: %s", tf_key, e)
 
             # S/R Channels
             try:
@@ -800,8 +800,8 @@ class PAEngine:
                         timeframe=tf_key,
                         source_data=ch,
                     ))
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("S/R collection failed on %s: %s", tf_key, e)
 
             # OTE Zones
             try:
@@ -816,8 +816,8 @@ class PAEngine:
                         timeframe=tf_key,
                         source_data=ote,
                     ))
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("OTE collection failed on %s: %s", tf_key, e)
 
             # Range Zones — only at range boundaries (top/bottom 10% band)
             try:
@@ -873,8 +873,8 @@ class PAEngine:
                         timeframe=tf_key,
                         source_data=tt3,
                     ))
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("TT3 collection failed on %s: %s", tf_key, e)
 
             # Failure Swing zones — disabled (see concept_matchers comment above)
             # try:
@@ -1192,6 +1192,12 @@ class PAEngine:
             bias_alignment += 1
         match.metadata["bias_alignment"] = bias_alignment
 
+        # ── Full ranging hard reject: HTF=0 AND MTF=0 AND is_ranging → score=0 ──
+        if htf_trend == 0 and mtf_trend == 0 and ctx.get("is_ranging"):
+            match.total_score = 0
+            match.metadata["score_breakdown"] = {"rejected": "range_market_hard_reject"}
+            return
+
         # ── Ranging (trendless) penalty — strengthened to prevent whipsaw ──
         if htf_trend == 0 and mtf_trend == 0 and ltf_trend == 0:
             score -= 12
@@ -1322,15 +1328,8 @@ class PAEngine:
                     score += 2
                     breakdown["ote_entry"] = 2
 
-        # ── Apply bonus cap (dynamic, based on bias alignment) ──
-        _BIAS_CAP = {4: 20, 3: 18, 2: 15, 1: 12, 0: 10}
-        max_bonus = _BIAS_CAP.get(bias_alignment, 10)
-        total_bonus = score - match.base_score
-        if total_bonus > max_bonus:
-            score = match.base_score + max_bonus
-            breakdown["bonus_capped"] = max_bonus
-
         # ── Confirmation type gating + bonus/penalty ──
+        # (applied BEFORE bonus cap so confirmation bonuses count toward the cap)
         if match.confirmation_type in ("engulfing", "pinbar", "ltf_bos", "rejection"):
             # LTF BOS/MSB is the strongest entry confirmation per PDF
             if match.confirmation_type == "ltf_bos":
@@ -1357,6 +1356,15 @@ class PAEngine:
                 match.total_score = 0
                 match.metadata["score_breakdown"] = {"rejected": "zone_touch_no_confirm"}
                 return
+
+        # ── Apply bonus cap (dynamic, based on bias alignment) ──
+        # Cap applied AFTER all bonuses (including confirmation) to prevent bypass
+        _BIAS_CAP = {4: 20, 3: 18, 2: 15, 1: 12, 0: 10}
+        max_bonus = _BIAS_CAP.get(bias_alignment, 10)
+        total_bonus = score - match.base_score
+        if total_bonus > max_bonus:
+            score = match.base_score + max_bonus
+            breakdown["bonus_capped"] = max_bonus
 
         # ── Zone age penalty ──
         age = match.primary_zone.age

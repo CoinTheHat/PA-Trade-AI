@@ -61,6 +61,20 @@ FOREX_SCAN_HIERARCHIES = [
 ]
 FOREX_ALL_SCAN_TFS = ["5m", "15m", "1h"]
 
+# Correlation groups — assets in the same group count toward max_correlated_trades
+_MAJOR_CORR_GROUP = {
+    "BTC": "btc_group",
+    "ETH": "eth_group",
+    "SOL": "eth_group",    # SOL highly correlated with ETH
+    "AVAX": "eth_group",
+    "MATIC": "eth_group",
+    "DOT": "eth_group",
+    "LINK": "eth_group",
+    "NEAR": "eth_group",
+    "ARB": "eth_group",
+    "OP": "eth_group",
+}
+
 # TF display names for Telegram messages
 TF_DISPLAY_NAMES = {
     "15m": "15 Dakika",
@@ -1968,6 +1982,37 @@ class MarketScanner:
                                 hours_ago, sl_shift, old_risk * 2,
                             )
                             break
+
+                # ── Correlation + open risk gate ──
+                if self.exchange:
+                    try:
+                        positions = await self.exchange.get_open_positions()
+                        # 3.2: max_correlated_trades enforce
+                        max_corr = self.risk_config.get("max_correlated_trades", 2)
+                        corr_group = _MAJOR_CORR_GROUP.get(signal.pair.split("/")[0])
+                        if corr_group:
+                            corr_count = sum(
+                                1 for p in positions
+                                if _MAJOR_CORR_GROUP.get(p.symbol.split("/")[0]) == corr_group
+                            )
+                            if corr_count >= max_corr:
+                                logger.info(
+                                    "Correlated trade limit: %s group=%s count=%d >= %d — skipped",
+                                    signal.pair, corr_group, corr_count, max_corr,
+                                )
+                                break
+                        # 3.3: open risk >= daily limit → block
+                        max_daily = self.risk_config.get("max_daily_loss_pct", 3.0)
+                        risk_per_trade = self.risk_config.get("risk_per_trade_pct", 1.0)
+                        open_risk_pct = len(positions) * risk_per_trade
+                        if open_risk_pct >= max_daily:
+                            logger.info(
+                                "Open risk limit: %d positions × %.1f%% = %.1f%% >= daily limit %.1f%% — skipped",
+                                len(positions), risk_per_trade, open_risk_pct, max_daily,
+                            )
+                            break
+                    except Exception as e:
+                        logger.debug("Correlation/risk check failed: %s", e)
 
                 # Market-entry concepts: dispatch immediately (no zone monitoring)
                 if signal.metadata and signal.metadata.get("market_entry"):
