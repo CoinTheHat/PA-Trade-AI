@@ -401,7 +401,7 @@ def main() -> None:
         print(f"  Exit bars: {len(exit_df)} ({args.exit_tf})")
 
     # 3. Run backtest(s)
-    ALL_CONCEPTS = ["ob_retest", "liq_sweep_reversal", "ftr_retest", "range_bounce", "po3_amd"]
+    ALL_CONCEPTS = ["ob_retest", "liq_sweep_reversal", "po3_amd", "ftr_retest"]
 
     try:
         # --walk-forward: split data into segments and compare

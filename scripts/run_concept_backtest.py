@@ -36,12 +36,13 @@ from core.utils import load_json_config
 ALL_CONCEPTS = [
     "ob_retest",
     "liq_sweep_reversal",
-    "ftr_retest",
-    "range_bounce",
     "po3_amd",
+    "ftr_retest",
 ]
 
 # Devre dışı (referans):
+# "ftr_retest", "range_bounce" — poi_edge'e alias'tı, poi_edge devre dışı
+# "fvg_poi_anchored" — düşük performans (80% BE trap), devre dışı
 # "dragon_fruit", "qml_pattern", "ote_retest", "breaker_retest", "tt3", "failure_swing"
 
 

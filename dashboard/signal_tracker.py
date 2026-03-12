@@ -30,6 +30,8 @@ class SignalTracker:
         self.db = db
         self.exchange = exchange
         self.forex_exchange = forex_exchange
+        # 4h SL cooldown dict — scanner reads this to skip pairs after SL hit
+        self.sl_cooldowns: dict[str, float] = {}  # {pair: sl_hit_timestamp}
 
     async def record_signal(self, signal) -> None:
         """Record a scan signal for tracking. Deduplicates within 30min window."""
@@ -255,10 +257,11 @@ class SignalTracker:
             this_tp_pnl = (entry - tp_price) / entry * 100
 
         if tp_num == 1:
-            # TP1: only half position closed → PnL is half the TP1 gain
-            pnl_pct = round(this_tp_pnl / 2, 2)
+            # TP1: 1/3 position closed → PnL is 1/3 of the TP1 gain
+            # (aligned with backtest: 1/3 partial at TP1, 2/3 remaining)
+            pnl_pct = round(this_tp_pnl / 3, 2)
         else:
-            # TP2+: half closed at TP1, half at this TP → blended
+            # TP2+: 1/3 closed at TP1, 2/3 closed at this TP → weighted blend
             tp_raw = sig["take_profit"]
             tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
             if tp_list:
@@ -267,7 +270,8 @@ class SignalTracker:
                     tp1_pnl = (tp1_price - entry) / entry * 100
                 else:
                     tp1_pnl = (entry - tp1_price) / entry * 100
-                pnl_pct = round((tp1_pnl + this_tp_pnl) / 2, 2)
+                # 1/3 at TP1 + 2/3 at TP2 (aligned with backtest)
+                pnl_pct = round(tp1_pnl / 3 + this_tp_pnl * 2 / 3, 2)
             else:
                 pnl_pct = round(this_tp_pnl, 2)
 
@@ -292,8 +296,8 @@ class SignalTracker:
         tp_raw = sig["take_profit"]
         tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
 
-        # Half closed at TP1 (profit locked), half closed at entry (0)
-        # PnL = TP1 profit / 2  (always calculated from tp_list, not from in-memory hit time)
+        # 1/3 closed at TP1 (profit locked), 2/3 closed at entry (0)
+        # PnL = TP1 profit / 3  (aligned with backtest: 1/3 partial close)
         pnl_pct = 0.0
         if tp_list and (sig.get("tp1_hit_at") is not None or sig.get("status") == "tp1_hit"):
             tp1 = tp_list[0]
@@ -301,7 +305,7 @@ class SignalTracker:
                 tp1_pnl = (tp1 - entry) / entry * 100
             else:
                 tp1_pnl = (entry - tp1) / entry * 100
-            pnl_pct = round(tp1_pnl / 2, 2)
+            pnl_pct = round(tp1_pnl / 3, 2)
 
         try:
             await self.db.execute(
@@ -338,6 +342,10 @@ class SignalTracker:
                 "Signal #%d %s: SL hit at %s (PnL: %.2f%%)",
                 sig["id"], sig["pair"], sl_price, pnl_pct,
             )
+            # 4h SL cooldown — notify scanner (aligned with backtest)
+            import time
+            self.sl_cooldowns[sig["pair"]] = time.time()
+            logger.info("SL cooldown started for %s (4h)", sig["pair"])
         except Exception as e:
             logger.error("Failed to mark SL hit: %s", e)
 

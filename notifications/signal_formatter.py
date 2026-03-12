@@ -28,10 +28,12 @@ STRATEGY_DISPLAY = {
 # AI concept display names (for ai_only mode)
 CONCEPT_DISPLAY = {
     # Algola entry strategies (active)
-    "fvg_poi_anchored": "FVG+POI Anchored",
     "ob_retest": "OB Retest",
     "fvg_retrace": "FVG Retrace (CE)",
     "displacement_ob": "Displacement OB",
+    "ftr_retest": "FTR Retest",
+    # Disabled
+    "fvg_poi_anchored": "FVG+POI Anchored",
     "poi_edge": "POI Edge",
     # Legacy aliases (for backtest replay of old signals)
     "pa_breakout_retest": "PA Breakout+Retest",

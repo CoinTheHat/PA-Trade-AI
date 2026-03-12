@@ -36,6 +36,7 @@ from strategies.algola_entries import (
     match_displacement_ob,
     match_ob_retest,
     match_poi_edge,
+    match_ftr_retest,
 )
 
 logger = get_logger(__name__)
@@ -127,11 +128,12 @@ class PAEngineResult:
 # ── Concept base scores ─────────────────────────────────────────────
 
 CONCEPT_SCORES = {
-    "fvg_poi_anchored":   80,   # FVG+POI overlap — dual institutional footprint
+    "fvg_poi_anchored":   80,   # FVG+POI overlap — dual institutional footprint (DISABLED)
     "ob_retest":          77,   # Order Block proximal edge retest — classic ICT
     "fvg_retrace":        76,   # FVG CE midpoint — imbalance fill
+    "ftr_retest":         75,   # FTR zone proximal edge retest — bekleme mumu retest
     "displacement_ob":    74,   # Displacement candle open retest — aggressive
-    "poi_edge":           73,   # POI proximal edge — conservative, highest fill
+    "poi_edge":           73,   # POI proximal edge — conservative, highest fill (DISABLED)
 }
 
 # Concepts that already include certain features — skip double-counting bonuses
@@ -191,6 +193,7 @@ class PAEngine:
             "fvg_poi_anchored": lambda z, d, c, p, a: match_fvg_poi_anchored(z, d, c, p, a, _self),
             "ob_retest": lambda z, d, c, p, a: match_ob_retest(z, d, c, p, a, _self),
             "fvg_retrace": lambda z, d, c, p, a: match_fvg_retrace(z, d, c, p, a, _self),
+            "ftr_retest": lambda z, d, c, p, a: match_ftr_retest(z, d, c, p, a, _self),
             "displacement_ob": lambda z, d, c, p, a: match_displacement_ob(z, d, c, p, a, _self),
             "poi_edge": lambda z, d, c, p, a: match_poi_edge(z, d, c, p, a, _self),
         }
@@ -200,7 +203,7 @@ class PAEngine:
             "po3_crypto": "displacement_ob",
             "breakout_retest": "poi_edge",
             # Legacy → Algola mapping
-            "ftr_retest": "poi_edge",
+            # ftr_retest is now a real matcher (no longer aliased to poi_edge)
             "liq_sweep_reversal": "fvg_retrace",
             "range_bounce": "poi_edge",
             "po3_amd": "displacement_ob",
@@ -284,7 +287,7 @@ class PAEngine:
         # Tight SL strategies: skip R010 (min SL distance) + R016 (commission vs SL)
         # R016 is too blunt for crypto tight-SL setups (0.5-1.0% SL → 25-50% cost ratio)
         # R017 (weighted net_rr with 0.33*TP1 + 0.67*TP2) is the real profitability guard
-        _skip_sl_commission = {"displacement_ob", "ob_retest", "poi_edge", "fvg_poi_anchored", "fvg_retrace"}
+        _skip_sl_commission = {"displacement_ob", "ob_retest", "poi_edge", "fvg_poi_anchored", "fvg_retrace", "ftr_retest"}
         validated = []
         for m in valid:
             vr = validate_signal(
@@ -1133,6 +1136,7 @@ class PAEngine:
                 "fvg_poi_anchored": -8,
                 "ob_retest": -8,
                 "fvg_retrace": -10,
+                "ftr_retest": -8,
                 "displacement_ob": -8,
                 "poi_edge": -10,
             }

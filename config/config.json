@@ -2,11 +2,10 @@
     "mode": "signal_only",
     "decision_mode": "pa_engine",
     "active_concepts": [
-        "fvg_poi_anchored",
         "ob_retest",
         "fvg_retrace",
         "displacement_ob",
-        "poi_edge"
+        "ftr_retest"
     ],
     "strategy_mode": "pa",
     "strategy_allowlist": [],

@@ -42,6 +42,9 @@ SIGNAL_PAIR_COOLDOWN = 900  # 15 min (was 1h — too aggressive, backtest has no
 # If SL moved significantly (>2x risk), it's a new setup — allow it.
 DUPLICATE_MEMORY_HOURS = 12  # Remember last signal for 12 hours
 
+# 4h cooldown after SL hit — aligned with backtest (prevents revenge trading)
+SL_COOLDOWN_SECONDS = 4 * 3600  # 4 hours
+
 # After PA Engine says "no setup" for a pair+hierarchy, skip briefly.
 # With PA Engine (no LLM), scans are fast (~50ms) so short cooldown is fine.
 NO_SETUP_COOLDOWN = 60  # 1 minute (was 600 — aligned with backtest)
@@ -195,6 +198,11 @@ class MarketScanner:
         # No-setup cooldown: {(pair, hierarchy_ltf): timestamp} — skip rescanning if AI
         # recently said "no setup" for this pair+hierarchy combo.
         self._no_setup_cooldowns: dict[tuple[str, str], float] = {}
+
+        # Zone fingerprint dedup: {fingerprint: timestamp} — aligned with backtest
+        # Prevents re-trading the exact same zone (same price band)
+        # Expiry: ~6 days (backtest uses 150 calls ≈ 6.25 days)
+        self._used_zones: dict[str, float] = {}
 
     def _init_ai_memory(self):
         """Loads the saved AI memory from disk to persist long-term state/notes."""
@@ -1890,6 +1898,38 @@ class MarketScanner:
                     self._no_setup_cooldowns[cooldown_key] = now
                     continue
 
+                # ── 4h SL cooldown — aligned with backtest ──
+                if self.signal_tracker:
+                    sl_time = self.signal_tracker.sl_cooldowns.get(signal.pair, 0)
+                    if sl_time and (now - sl_time) < SL_COOLDOWN_SECONDS:
+                        remaining_h = (SL_COOLDOWN_SECONDS - (now - sl_time)) / 3600
+                        logger.info(
+                            "SL cooldown: %s skipped (%.1fh remaining of 4h)",
+                            signal.pair, remaining_h,
+                        )
+                        break
+                    elif sl_time and (now - sl_time) >= SL_COOLDOWN_SECONDS:
+                        # Cooldown expired — clean up
+                        del self.signal_tracker.sl_cooldowns[signal.pair]
+
+                # ── Zone fingerprint dedup — aligned with backtest ──
+                zone_fp = None
+                if signal.metadata:
+                    zt = signal.metadata.get("zone_top")
+                    zb = signal.metadata.get("zone_bottom")
+                    if zt and zb:
+                        zone_fp = f"{signal.strategy_name}|{signal.direction}|{zt:.2f}|{zb:.2f}"
+                        if zone_fp in self._used_zones:
+                            zone_age_h = (now - self._used_zones[zone_fp]) / 3600
+                            if zone_age_h < 6 * 24:  # ~6 days expiry (aligned with backtest)
+                                logger.info(
+                                    "Zone dedup: %s %s skipped (same zone traded %.1fh ago)",
+                                    signal.pair, signal.strategy_name, zone_age_h,
+                                )
+                                break
+                            else:
+                                del self._used_zones[zone_fp]
+
                 # Per-pair signal cooldown
                 last_sent = self._signal_cooldowns.get(signal.pair, 0)
                 if now - last_sent < SIGNAL_PAIR_COOLDOWN:
@@ -1905,8 +1945,8 @@ class MarketScanner:
                 if last_sig and (now - last_sig["time"]) < DUPLICATE_MEMORY_HOURS * 3600:
                     same_direction = last_sig.get("direction") == signal.direction
 
-                    # Direction cooldown: same pair + same direction → 1h minimum
-                    # (backtest uses 4h only after SL — live shouldn't block good setups)
+                    # Direction cooldown: same pair + same direction → 4h after SL
+                    # (aligned with backtest — was 1h, now 4h SL cooldown handles it above)
                     if same_direction:
                         hours_since = (now - last_sig["time"]) / 3600
                         if hours_since < 1:
@@ -1946,6 +1986,9 @@ class MarketScanner:
                             "sl": signal.stop_loss,
                             "time": now,
                         }
+                        # Mark zone as used (aligned with backtest zone dedup)
+                        if zone_fp:
+                            self._used_zones[zone_fp] = now
                     except Exception as e:
                         logger.error("Market-entry dispatch failed for %s: %s", signal.pair, e)
                     return 1
@@ -1956,6 +1999,10 @@ class MarketScanner:
                 async with self._setup_lock:
                     self._remove_superseded_setups(setup)
                     self._active_setups[setup.setup_id] = setup
+
+                # Mark zone as used (aligned with backtest zone dedup)
+                if zone_fp:
+                    self._used_zones[zone_fp] = now
 
                 logger.info(
                     "SETUP STORED: %s %s zone=[%.4f - %.4f] conf=%d strategy=%s tf=%s/%s/%s",
@@ -2195,6 +2242,18 @@ class MarketScanner:
                     continue  # temporary — price may move to better zone edge
 
                 # Price is in the entry zone — apply cooldown/duplicate checks
+
+                # 4h SL cooldown — aligned with backtest
+                if self.signal_tracker:
+                    sl_time = self.signal_tracker.sl_cooldowns.get(setup.pair, 0)
+                    if sl_time and (now - sl_time) < SL_COOLDOWN_SECONDS:
+                        remaining_h = (SL_COOLDOWN_SECONDS - (now - sl_time)) / 3600
+                        logger.debug(
+                            "Monitor: %s SL cooldown (%.1fh remaining) — deferring",
+                            setup.pair, remaining_h,
+                        )
+                        continue
+
                 last_sent = self._signal_cooldowns.get(setup.pair, 0)
                 if now - last_sent < SIGNAL_PAIR_COOLDOWN:
                     remaining = int(SIGNAL_PAIR_COOLDOWN - (now - last_sent))
