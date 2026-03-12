@@ -528,8 +528,11 @@ class Backtester:
             if not already_partial and tp2:
                 trade["partial_taken"] = True
                 trade["tp1_taken"] = True
-                # Deferred BE: keep original SL, don't move to entry yet
-                print(f"BT_DBG: PARTIAL_CLOSE {direction} TP1={tp1:.2f} | SL stays={sl:.2f} (deferred BE)")
+                # Immediate BE: move SL to entry right after TP1
+                trade["stop_loss"] = entry
+                trade["be_moved"] = True
+                trade["breakeven_moved"] = True
+                print(f"BT_DBG: PARTIAL_CLOSE {direction} TP1={tp1:.2f} | SL->entry={entry:.2f} (immediate BE)")
 
                 if direction == "long":
                     same_bar_tp2_hit = bar_high >= tp2
@@ -546,18 +549,7 @@ class Backtester:
             tp_label = "take_profit_1" if not already_partial else "take_profit_2"
             return target_tp, tp_label
 
-        # Buffered BE activation at 1.2R from entry (tighter gap after TP1 at 1.0R)
-        if trade.get("tp1_taken") and not trade.get("be_moved"):
-            if direction == "long":
-                be_reached = bar_high >= entry + risk * 1.2
-            else:
-                be_reached = bar_low <= entry - risk * 1.2
-            if be_reached:
-                be_sl = entry + risk * 0.25 if direction == "long" else entry - risk * 0.25
-                trade["stop_loss"] = be_sl
-                trade["be_moved"] = True
-                trade["breakeven_moved"] = True
-                print(f"BT_DBG: BUFFERED_BE {direction} SL->{be_sl:.2f} (1.2R reached)")
+        # BE already moved to entry at TP1 — no deferred activation needed
 
         if sl_hit:
             if already_partial:
@@ -568,8 +560,7 @@ class Backtester:
                 return sl, "trailing_stop"
             return sl, "stop_loss"
 
-        if already_partial and trade.get("be_moved"):
-            self._update_trailing_stop_after_bar(trade, bar_high, bar_low, risk)
+        # No trailing — after TP1, wait for TP2 or BE exit
 
         if bars_in_trade >= max_holding:
             return bar_close, "max_holding"

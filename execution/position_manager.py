@@ -76,10 +76,9 @@ class PositionManager:
     async def _manage_position(self, pos: Position) -> dict:
         """Apply 3-phase management rules to a position (aligned with backtest).
 
-        Phase 1 — TP1 partial close: close 1/3 at TP1, keep original SL
-        Phase 2 — Buffered BE: at 1.5R, move SL to entry + 0.25R buffer
-        Phase 3 — Trailing: 2.0x risk trail distance, only after BE
-        Phase 4 — TP2 full close: close remaining at TP2
+        Phase 1 — TP1 partial close: close 1/3 at TP1, move SL to entry (immediate BE)
+        Phase 2 — TP2 full close: close remaining at TP2
+        No trailing — wait for TP2 or BE exit
         """
         symbol = pos.symbol
         entry = pos.entry_price
@@ -143,31 +142,20 @@ class PositionManager:
                 success = await self.close_position(symbol, amount_pct=partial_pct, reason="TP1 partial (1/3)")
                 if success:
                     trail["tp1_taken"] = True
-                    actions_taken.append(f"TP1 partial close 1/3 @ {current_price:.4f}")
-                    await self._notify(
-                        f"TP1 Partial: {symbol} | 1/3 kapatıldı @ {current_price:.4f} | R: {r_multiple:.1f}\n"
-                        f"SL değişmedi (deferred BE)"
-                    )
-                    logger.info("TP1 partial 1/3 for %s @ %.4f | SL stays at %.4f (deferred BE)", symbol, current_price, sl)
-
-        # ── Phase 2: Buffered BE at 1.5R ──
-        if trail.get("tp1_taken") and not trail.get("be_moved") and risk > 0:
-            if r_multiple >= 1.5:
-                # Move SL to entry + 0.25R buffer (not flat entry)
-                if pos.side == "long":
-                    be_sl = entry + risk * 0.25
-                else:
-                    be_sl = entry - risk * 0.25
-                success = await self._update_sl(symbol, pos, be_sl)
-                if success:
                     trail["be_moved"] = True
                     trail["breakeven_moved"] = True  # legacy compat
-                    actions_taken.append(f"Buffered BE @ {be_sl:.4f} (1.5R reached)")
+                    actions_taken.append(f"TP1 partial close 1/3 @ {current_price:.4f}")
+                    # Immediate BE: move SL to entry
+                    be_success = await self._update_sl(symbol, pos, entry)
+                    if be_success:
+                        actions_taken.append(f"Immediate BE: SL → {entry:.4f}")
                     await self._notify(
-                        f"Buffered BE: {symbol} | SL: {be_sl:.4f} (+0.25R buffer) | R: {r_multiple:.1f}"
+                        f"TP1 Partial: {symbol} | 1/3 kapatıldı @ {current_price:.4f} | R: {r_multiple:.1f}\n"
+                        f"SL → entry ({entry:.4f}) immediate BE"
                     )
+                    logger.info("TP1 partial 1/3 for %s @ %.4f | SL->entry %.4f (immediate BE)", symbol, current_price, entry)
 
-        # ── Phase 3: TP2 check ──
+        # ── Phase 2: TP2 check ──
         if trail.get("tp1_taken") and tp2 and risk > 0:
             tp2_hit = False
             if pos.side == "long" and current_price >= tp2:
@@ -183,36 +171,7 @@ class PositionManager:
                         f"TP2 Hit: {symbol} | Tamamı kapatıldı @ {current_price:.4f} | R: {r_multiple:.1f}"
                     )
 
-        # ── Phase 4: Trailing stop (2.0x risk, only after BE) ──
-        if trail.get("be_moved") and risk > 0:
-            trail_distance = risk * 2.0  # aligned with backtest
-
-            if pos.side == "long":
-                new_trail = current_price - trail_distance
-            else:
-                new_trail = current_price + trail_distance
-
-            # Only move trail in favorable direction
-            should_update = False
-            current_sl = pos.stop_loss or trail.get("trail_price", 0.0)
-            if not trail.get("trail_active"):
-                # First trail activation: only if new_trail > current SL
-                if pos.side == "long" and new_trail > current_sl:
-                    should_update = True
-                    trail["trail_active"] = True
-                elif pos.side == "short" and new_trail < current_sl:
-                    should_update = True
-                    trail["trail_active"] = True
-            elif pos.side == "long" and new_trail > trail["trail_price"]:
-                should_update = True
-            elif pos.side == "short" and new_trail < trail["trail_price"]:
-                should_update = True
-
-            if should_update:
-                success = await self._update_sl(symbol, pos, new_trail)
-                if success:
-                    trail["trail_price"] = new_trail
-                    actions_taken.append(f"Trailing SL: {new_trail:.4f} (2.0x risk)")
+        # No trailing — after TP1, wait for TP2 or BE exit
 
         return {
             "symbol": symbol,
