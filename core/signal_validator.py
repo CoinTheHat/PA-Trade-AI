@@ -127,7 +127,7 @@ def collapse_tp1(
     tps: list[float],
     min_tp1_dist_pct: float = 0.008,    # 0.8% minimum TP1 distance
     collapse_threshold_pct: float = 0.005,  # 0.5% — auto-collapse if closer
-    min_tp1_rr: float = 1.5,            # minimum 1.5R for TP1
+    min_tp1_rr: float = 0.8,            # minimum 0.8R for TP1
     risk: float = 0.0,
 ) -> tuple[list[float], bool]:
     """Collapse TP1 if too close to entry.
@@ -135,7 +135,7 @@ def collapse_tp1(
     Rules:
     - If TP1 distance < 0.5% of entry → remove TP1, TP2 becomes sole target
     - TP1 minimum distance: 0.8% of entry
-    - TP1 minimum: 1.5R
+    - TP1 minimum: 0.8R
 
     Returns: (modified_tps, was_collapsed)
     """
