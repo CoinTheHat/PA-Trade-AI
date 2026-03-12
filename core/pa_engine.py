@@ -471,12 +471,12 @@ class PAEngine:
             # Scoring in _score_match applies graduated penalties instead,
             # so reversal OBs (CHoCH-based) can pass with enough confluence.
 
-            # Enforce min 0.5% SL distance (same as _structural_sl)
+            # Reject if structural SL too close (< 0.5%) — don't force minimum
             min_sl_dist = entry * 0.005
             if direction == "long" and (entry - sl) < min_sl_dist:
-                sl = entry - min_sl_dist
+                continue
             elif direction == "short" and (sl - entry) < min_sl_dist:
-                sl = entry + min_sl_dist
+                continue
 
             risk = abs(entry - sl)
             if risk <= 0 or risk / entry > 0.05:
@@ -906,12 +906,14 @@ class PAEngine:
     def _structural_sl(
         direction: str, entry: float, zone: Zone,
         df_dict: dict, ctx: dict, atr: float,
-    ) -> float:
+    ) -> float | None:
         """Calculate SL just beyond zone edge + small ATR buffer.
 
         Long  → SL = zone.bottom - 0.2 * ATR
         Short → SL = zone.top    + 0.2 * ATR
-        Enforces minimum 0.5% SL distance from entry.
+
+        Returns None if structural SL is closer than 0.5% from entry,
+        meaning the zone is too tight for a safe stop — signal rejected.
         """
         mtf_df = df_dict.get(ctx.get("mtf", "1h"))
 
@@ -928,16 +930,26 @@ class PAEngine:
 
         if direction == "long":
             sl = zone.bottom - mtf_atr * 0.2
-            # Enforce min 0.5% distance
-            max_sl = entry * 0.995
-            if sl > max_sl:
-                sl = max_sl
+            # Reject if structural SL is too close (< 0.5%)
+            min_sl = entry * 0.995
+            if sl > min_sl:
+                logger.debug(
+                    "SL_REJECT: long structural SL %.5f too close to entry %.5f "
+                    "(dist=%.3f%%, min=0.50%%)", sl, entry,
+                    (entry - sl) / entry * 100,
+                )
+                return None
         else:
             sl = zone.top + mtf_atr * 0.2
-            # Enforce min 0.5% distance
-            min_sl = entry * 1.005
-            if sl < min_sl:
-                sl = min_sl
+            # Reject if structural SL is too close (< 0.5%)
+            max_sl = entry * 1.005
+            if sl < max_sl:
+                logger.debug(
+                    "SL_REJECT: short structural SL %.5f too close to entry %.5f "
+                    "(dist=%.3f%%, min=0.50%%)", sl, entry,
+                    (sl - entry) / entry * 100,
+                )
+                return None
 
         return sl
 

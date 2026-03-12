@@ -124,8 +124,10 @@ def match_fvg_poi_anchored(
             if confirm is None:
                 confirm = "zone_touch"
 
-            # Structural SL
+            # Structural SL — None means zone too tight, reject
             sl = pa_engine._structural_sl(direction, entry, poi, df_dict, ctx, atr)
+            if sl is None:
+                continue
             risk = abs(entry - sl)
             if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
                 continue
@@ -269,8 +271,10 @@ def match_fvg_retrace(
         if confirm is None:
             continue
 
-        # SL: beyond opposite edge of FVG + structural
+        # SL: beyond opposite edge of FVG + structural — None means too tight
         sl = pa_engine._structural_sl(direction, entry, fvg, df_dict, ctx, atr)
+        if sl is None:
+            continue
         risk = abs(entry - sl)
         if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
             continue
@@ -429,6 +433,8 @@ def match_displacement_ob(
                 "timeframe": tf_key,
             })()
             sl = pa_engine._structural_sl(direction, entry, disp_zone, df_dict, ctx, atr)
+            if sl is None:
+                continue
             risk = abs(entry - sl)
             if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
                 continue
@@ -598,8 +604,10 @@ def match_ob_retest(
         if confirm is None:
             confirm = "zone_touch"
 
-        # Structural SL
+        # Structural SL — None means zone too tight, reject
         sl = pa_engine._structural_sl(direction, entry, ob, df_dict, ctx, atr)
+        if sl is None:
+            continue
         risk = abs(entry - sl)
         if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
             continue
@@ -763,8 +771,10 @@ def match_poi_edge(
         if confirm is None:
             confirm = "zone_touch"
 
-        # Structural SL
+        # Structural SL — None means zone too tight, reject
         sl = pa_engine._structural_sl(direction, entry, poi, df_dict, ctx, atr)
+        if sl is None:
+            continue
         risk = abs(entry - sl)
         if risk <= 0 or risk < atr * 0.3 or risk / entry > 0.02:
             continue
@@ -935,8 +945,10 @@ def match_ftr_retest(
         if confirm is None:
             confirm = "zone_touch"
 
-        # Structural SL
+        # Structural SL — None means zone too tight, reject
         sl = pa_engine._structural_sl(direction, entry, ftr, df_dict, ctx, atr)
+        if sl is None:
+            continue
         risk = abs(entry - sl)
         if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
             continue
