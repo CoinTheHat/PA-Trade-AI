@@ -291,7 +291,7 @@ class BaseStrategy(ABC):
                 return [entry_price + fallback_dist, entry_price + fallback_dist * 2]
             return [entry_price - fallback_dist, entry_price - fallback_dist * 2]
 
-        min_dist_tp1 = risk * max(min_rr, 1.5)   # TP1 at least 1.5R
+        min_dist_tp1 = risk * max(min_rr, 0.8)   # TP1 at least 0.8R
         min_dist_tp2 = risk * max(min_rr + 0.5, 2.5)  # TP2 at least 2.5R
         # (price, source_score) — higher score = stronger DOL target
         raw_targets: list[tuple[float, int]] = []
@@ -502,7 +502,7 @@ class BaseStrategy(ABC):
 
         targets = [p for p, _ in qualified]
 
-        # TP1 = nearest qualified target (>= 1.5R)
+        # TP1 = nearest qualified target (>= 0.8R)
         # TP2 = must be at least 2.5R from entry (skip close clusters)
         if len(targets) >= 2:
             tp1 = targets[0]

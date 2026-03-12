@@ -174,7 +174,7 @@ def collapse_tp1(
                 return tps, False  # can't fix without exceeding TP2
             if direction == "short" and new_tp1 <= tp2:
                 return tps, False
-        logger.debug("TP1 moved to min 1.0R: %.2f → %.2f", tp1, new_tp1)
+        logger.debug("TP1 moved to min 0.8R: %.2f → %.2f", tp1, new_tp1)
         return [new_tp1] + tps[1:], True
 
     return tps, False
