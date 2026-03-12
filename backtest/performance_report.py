@@ -37,8 +37,12 @@ def generate_text_report(result: BacktestResult) -> str:
         f"  Avg MAE:      {result.avg_mae_r:.2f}R",
         f"  Avg MFE:      {result.avg_mfe_r:.2f}R",
         f"  MFE Capture:  {result.avg_mfe_capture_pct:.1f}%",
-        "=" * 60,
     ]
+    # Total funding cost
+    total_funding = sum(getattr(t, "funding_cost", 0.0) for t in result.trades) if result.trades else 0.0
+    if total_funding > 0:
+        lines.append(f"  Funding Cost: {total_funding:.2f} USDT")
+    lines.append("=" * 60)
 
     if result.trades:
         best = max(result.trades, key=lambda t: t.pnl)
@@ -82,6 +86,29 @@ def generate_text_report(result: BacktestResult) -> str:
                 c_avg_cap = sum(t.mfe_capture_pct for t in c_trades) / len(c_trades) if c_trades else 0
                 pf_str = f"{c_pf:.2f}" if c_pf < 100 else "inf"
                 lines.append(f"    {c_name:<22} {len(c_trades):>3} {len(c_wins):>4} {c_wr:>5.1f}% {c_pnl:>+8.2f} {pf_str:>6} {c_avg_mfe:>6.1f}R {c_avg_cap:>4.0f}%")
+
+        # ── Regime Breakdown ──
+        regimes = defaultdict(list)
+        for t in result.trades:
+            r = getattr(t, "regime", "") or "unknown"
+            regimes[r].append(t)
+        if len(regimes) > 1 or (len(regimes) == 1 and list(regimes.keys())[0] != "unknown"):
+            lines.append("-" * 60)
+            lines.append("  Regime Breakdown:")
+            lines.append(f"    {'Regime':<10} {'#':>3} {'Win':>4} {'WR':>6} {'PnL':>9} {'PF':>6}")
+            for r_name in ["bull", "bear", "range", "unknown"]:
+                if r_name not in regimes:
+                    continue
+                r_trades = regimes[r_name]
+                r_wins = [t for t in r_trades if t.pnl > 0]
+                r_losses = [t for t in r_trades if t.pnl <= 0]
+                r_pnl = sum(t.pnl for t in r_trades)
+                r_wr = len(r_wins) / len(r_trades) * 100 if r_trades else 0
+                r_gross_p = sum(t.pnl for t in r_wins) if r_wins else 0
+                r_gross_l = abs(sum(t.pnl for t in r_losses)) if r_losses else 0
+                r_pf = r_gross_p / r_gross_l if r_gross_l > 0 else float("inf")
+                pf_str = f"{r_pf:.2f}" if r_pf < 100 else "inf"
+                lines.append(f"    {r_name:<10} {len(r_trades):>3} {len(r_wins):>4} {r_wr:>5.1f}% {r_pnl:>+8.2f} {pf_str:>6}")
 
         # ── BE Trap Analysis ──
         tp1_taken = [t for t in result.trades if getattr(t, "tp1_taken", False)]

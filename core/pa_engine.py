@@ -1320,6 +1320,9 @@ class PAEngine:
             if match.confirmation_type == "ltf_bos":
                 score += 3
                 breakdown["ltf_bos_confirm"] = 3
+            elif match.confirmation_type == "engulfing":
+                score += 2
+                breakdown["engulfing_confirm"] = 2
         elif match.confirmation_type == "inside_bar":
             score -= 2
             breakdown["weak_confirm"] = -2
@@ -1328,6 +1331,10 @@ class PAEngine:
             if match.concept_name == "displacement_ob":
                 score -= 3
                 breakdown["no_confirm"] = -3
+            elif match.concept_name == "fvg_poi_anchored":
+                # Dual confluence (FVG+OB overlap) acts as confirmation
+                score -= 5
+                breakdown["no_confirm_dual_conf"] = -5
             else:
                 # Hard reject: zone_touch without LTF confirmation is unreliable
                 # Data shows 0% WR for ob_retest, 36% for poi_edge, 0% for fvg_retrace

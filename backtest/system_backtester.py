@@ -42,6 +42,7 @@ class SystemBacktestConfig:
     signal_check_every_n: int = 4  # check for signals every N bars (4 = hourly on 15m)
     fill_window_bars: int = 32  # check next N bars for limit fill (32 x 15m = 8h, matches LimitWatcher)
     trail_only: bool = False  # after TP1, no TP2 — just trail the remaining half
+    funding_rate_8h: float = 0.01  # % per 8h funding period (Bitget avg)
 
 
 def validate_ohlcv_df(df: pd.DataFrame) -> None:
@@ -126,6 +127,7 @@ class SystemBacktester(Backtester):
         cfg = replay_config or SystemBacktestConfig()
         # Pass trail_only to parent Backtester
         kwargs.setdefault("trail_only", cfg.trail_only)
+        kwargs.setdefault("funding_rate_8h", cfg.funding_rate_8h)
         super().__init__(*args, **kwargs)
         self.replay_config = cfg
         if signal_generator is None:
@@ -232,7 +234,7 @@ class SystemBacktester(Backtester):
                 if exited:
                     self._realize_partial_close(current_trade, spread_bps=cfg.spread_bps)
                     exit_price = self._apply_spread_and_slippage(
-                        exit_price, current_trade["direction"], closing=True, spread_bps=cfg.spread_bps
+                        exit_price, current_trade["direction"], closing=True, spread_bps=cfg.spread_bps, atr=current_trade.get("atr", 0.0)
                     )
                     fee = exit_price * current_trade["amount"] * (self.fee_pct / 100)
 
@@ -242,6 +244,13 @@ class SystemBacktester(Backtester):
                         pnl = (current_trade["entry_price"] - exit_price) * current_trade["amount"]
                     pnl -= fee
                     pnl += current_trade.get("partial_pnl", 0.0)
+                    # Funding rate cost
+                    hours_held = (exit_bar_time - current_trade["entry_time"]).total_seconds() / 3600
+                    funding_periods = hours_held / 8.0
+                    total_amount_for_funding = current_trade.get("original_amount", current_trade["amount"])
+                    funding_cost = current_trade["entry_price"] * total_amount_for_funding * (self.funding_rate_8h / 100) * funding_periods
+                    pnl -= funding_cost
+                    print(f"BT_DBG: FUNDING_COST ${funding_cost:.4f} ({hours_held:.1f}h held)")
                     fee += current_trade.get("partial_fee", 0.0)
                     total_amount = current_trade.get("original_amount", current_trade["amount"] * 2 if current_trade.get("partial_realized") else current_trade["amount"])
                     pnl_pct = (pnl / (current_trade["entry_price"] * total_amount)) * 100
@@ -267,9 +276,11 @@ class SystemBacktester(Backtester):
                         mfe_r=current_trade.get("mfe_r", 0.0),
                         mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
                         concept=current_trade.get("concept", ""),
+                        regime=current_trade.get("regime", ""),
                         tp1_taken=bool(current_trade.get("tp1_taken")),
                         be_moved=bool(current_trade.get("be_moved")),
                         trail_updates=current_trade.get("trail_updates", 0),
+                        funding_cost=round(funding_cost, 4),
                     )
                     trades.append(trade)
                     self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
@@ -507,6 +518,13 @@ class SystemBacktester(Backtester):
             concept = (signal.metadata or {}).get("concept", "?")
             print(f"  >>> META: concept={concept} confirm={confirm}")
 
+            # Determine regime from HTF trend
+            regime = "unknown"
+            htf_data = windowed.get(htf_key)
+            if htf_data is not None and "trend" in htf_data.columns:
+                last_trend = int(htf_data["trend"].iloc[-1])
+                regime = "bull" if last_trend == 1 else ("bear" if last_trend == -1 else "range")
+
             current_trade = {
                 "direction": signal.direction,
                 "entry_price": round(entry_price, 8),
@@ -524,6 +542,8 @@ class SystemBacktester(Backtester):
                 "max_adverse_abs": 0.0,
                 "trail_updates": 0,
                 "concept": concept,
+                "atr": float(ltf_df.iloc[i]["high"]) - float(ltf_df.iloc[i]["low"]),
+                "regime": regime,
             }
             bars_in_trade = 0
 
@@ -538,7 +558,7 @@ class SystemBacktester(Backtester):
                     ex_p, ex_r = self._check_exit(current_trade, pf_bar, 1, cfg.max_holding_candles)
                     if ex_p > 0:
                         self._realize_partial_close(current_trade, spread_bps=cfg.spread_bps)
-                        ex_p = self._apply_spread_and_slippage(ex_p, current_trade["direction"], closing=True, spread_bps=cfg.spread_bps)
+                        ex_p = self._apply_spread_and_slippage(ex_p, current_trade["direction"], closing=True, spread_bps=cfg.spread_bps, atr=current_trade.get("atr", 0.0))
                         fee2 = ex_p * current_trade["amount"] * (self.fee_pct / 100)
                         if current_trade["direction"] == "long":
                             pnl2 = (ex_p - current_trade["entry_price"]) * current_trade["amount"]
@@ -546,6 +566,10 @@ class SystemBacktester(Backtester):
                             pnl2 = (current_trade["entry_price"] - ex_p) * current_trade["amount"]
                         pnl2 -= fee2
                         pnl2 += current_trade.get("partial_pnl", 0.0)
+                        # Funding rate cost (fast exit — usually minimal)
+                        fast_hours = (post_fill.index[pf_i] - current_trade["entry_time"]).total_seconds() / 3600
+                        fast_funding = current_trade["entry_price"] * current_trade.get("original_amount", current_trade["amount"]) * (self.funding_rate_8h / 100) * (fast_hours / 8.0)
+                        pnl2 -= fast_funding
                         fee2 += current_trade.get("partial_fee", 0.0)
                         ta2 = current_trade.get("original_amount", current_trade["amount"] * 2 if current_trade.get("partial_realized") else current_trade["amount"])
                         self._finalize_excursion_metrics(current_trade, ex_p)
@@ -570,9 +594,11 @@ class SystemBacktester(Backtester):
                             mfe_r=current_trade.get("mfe_r", 0.0),
                             mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
                             concept=current_trade.get("concept", ""),
+                            regime=current_trade.get("regime", ""),
                             tp1_taken=bool(current_trade.get("tp1_taken")),
                             be_moved=bool(current_trade.get("be_moved")),
                             trail_updates=current_trade.get("trail_updates", 0),
+                            funding_cost=round(fast_funding, 4),
                         )
                         trades.append(trade)
                         self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
@@ -589,13 +615,17 @@ class SystemBacktester(Backtester):
             self._realize_partial_close(current_trade, spread_bps=cfg.spread_bps)
             last_bar = ltf_df.iloc[-1]
             exit_price = self._apply_spread_and_slippage(
-                float(last_bar["close"]), current_trade["direction"], closing=True, spread_bps=cfg.spread_bps
+                float(last_bar["close"]), current_trade["direction"], closing=True, spread_bps=cfg.spread_bps, atr=current_trade.get("atr", 0.0)
             )
             if current_trade["direction"] == "long":
                 pnl = (exit_price - current_trade["entry_price"]) * current_trade["amount"]
             else:
                 pnl = (current_trade["entry_price"] - exit_price) * current_trade["amount"]
             pnl += current_trade.get("partial_pnl", 0.0)
+            # Funding rate cost
+            eod_hours = (ltf_df.index[-1] - current_trade["entry_time"]).total_seconds() / 3600
+            eod_funding = current_trade["entry_price"] * current_trade.get("original_amount", current_trade["amount"]) * (self.funding_rate_8h / 100) * (eod_hours / 8.0)
+            pnl -= eod_funding
             self._finalize_excursion_metrics(current_trade, exit_price)
             total_amount = current_trade.get("original_amount", current_trade["amount"] * 2 if current_trade.get("partial_realized") else current_trade["amount"])
             trade = BacktestTrade(
@@ -618,9 +648,11 @@ class SystemBacktester(Backtester):
                 mfe_r=current_trade.get("mfe_r", 0.0),
                 mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
                 concept=current_trade.get("concept", ""),
+                regime=current_trade.get("regime", ""),
                 tp1_taken=bool(current_trade.get("tp1_taken")),
                 be_moved=bool(current_trade.get("be_moved")),
                 trail_updates=current_trade.get("trail_updates", 0),
+                funding_cost=round(eod_funding, 4),
             )
             trades.append(trade)
             self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
@@ -704,7 +736,7 @@ class SystemBacktester(Backtester):
             out[tf_name] = df.loc[mask].iloc[-tf_max:].copy()
         return out
 
-    def _apply_spread_and_slippage(self, price: float, direction: str, closing: bool, spread_bps: float) -> float:
+    def _apply_spread_and_slippage(self, price: float, direction: str, closing: bool, spread_bps: float, atr: float = 0.0) -> float:
         """Apply spread proxy + slippage to execution price."""
         spread = price * (spread_bps / 10_000)
         half = spread / 2.0
@@ -712,7 +744,7 @@ class SystemBacktester(Backtester):
             px = price + half if not closing else price - half
         else:
             px = price - half if not closing else price + half
-        return self._apply_slippage(px, direction=direction, closing=closing)
+        return self._apply_slippage(px, direction=direction, closing=closing, atr=atr)
 
 
 def load_ohlcv_file(path: str) -> pd.DataFrame:

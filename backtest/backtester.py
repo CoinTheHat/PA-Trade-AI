@@ -46,9 +46,11 @@ class BacktestTrade:
     mfe_r: float = 0.0
     mfe_capture_pct: float = 0.0
     concept: str = ""
+    regime: str = ""
     tp1_taken: bool = False
     be_moved: bool = False
     trail_updates: int = 0
+    funding_cost: float = 0.0
 
 
 @dataclass
@@ -91,6 +93,7 @@ class Backtester:
         risk_per_trade_pct: float = 1.0,
         leverage: int = 1,
         trail_only: bool = False,
+        funding_rate_8h: float = 0.01,
     ):
         self.slippage_pct = slippage_pct
         self.fee_pct = fee_pct
@@ -98,6 +101,7 @@ class Backtester:
         self.risk_per_trade_pct = risk_per_trade_pct
         self.leverage = leverage
         self.trail_only = trail_only
+        self.funding_rate_8h = funding_rate_8h
 
     def run(
         self,
@@ -165,7 +169,8 @@ class Backtester:
                     self._realize_partial_close(current_trade)
                     # Apply slippage and fees
                     exit_price = self._apply_slippage(
-                        exit_price, current_trade["direction"], closing=True
+                        exit_price, current_trade["direction"], closing=True,
+                        atr=current_trade.get("atr", 0.0),
                     )
                     fee = exit_price * current_trade["amount"] * (self.fee_pct / 100)
 
@@ -176,6 +181,13 @@ class Backtester:
                         pnl = (current_trade["entry_price"] - exit_price) * current_trade["amount"]
 
                     pnl -= fee
+                    # Funding rate cost
+                    hours_held = (bar_time - current_trade["entry_time"]).total_seconds() / 3600
+                    funding_periods = hours_held / 8.0
+                    total_amount_for_funding = current_trade.get("original_amount", current_trade["amount"])
+                    funding_cost = current_trade["entry_price"] * total_amount_for_funding * (self.funding_rate_8h / 100) * funding_periods
+                    pnl -= funding_cost
+                    print(f"BT_DBG: FUNDING_COST ${funding_cost:.4f} ({hours_held:.1f}h held)")
                     pnl += current_trade.get("partial_pnl", 0.0)
                     fee += current_trade.get("partial_fee", 0.0)
                     total_amount = current_trade.get("original_amount", current_trade["amount"] * 2 if current_trade.get("partial_realized") else current_trade["amount"])
@@ -203,9 +215,11 @@ class Backtester:
                         mfe_r=current_trade.get("mfe_r", 0.0),
                         mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
                         concept=current_trade.get("concept", ""),
+                        regime=current_trade.get("regime", ""),
                         tp1_taken=bool(current_trade.get("tp1_taken")),
                         be_moved=bool(current_trade.get("be_moved")),
                         trail_updates=current_trade.get("trail_updates", 0),
+                        funding_cost=round(funding_cost, 4),
                     )
                     trades.append(trade)
                     self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", strategy.name), pair=pair)
@@ -241,8 +255,10 @@ class Backtester:
                         continue
 
                     # Apply slippage
+                    bar_atr = float(bar["high"]) - float(bar["low"])
                     entry_price = self._apply_slippage(
-                        entry_setup.entry_price, entry_setup.direction, closing=False
+                        entry_setup.entry_price, entry_setup.direction, closing=False,
+                        atr=bar_atr,
                     )
                     fee = entry_price * self._calc_position_size(balance, entry_price, entry_setup.stop_loss) * (self.fee_pct / 100)
 
@@ -269,6 +285,7 @@ class Backtester:
                         "max_favorable_abs": 0.0,
                         "max_adverse_abs": 0.0,
                         "trail_updates": 0,
+                        "atr": bar_atr,
                     }
                     bars_in_trade = 0
                     balance -= fee
@@ -287,6 +304,11 @@ class Backtester:
             else:
                 pnl = (current_trade["entry_price"] - exit_price) * current_trade["amount"]
             pnl += current_trade.get("partial_pnl", 0.0)
+            # Funding rate cost
+            eod_hours = (ltf_df.index[-1] - current_trade["entry_time"]).total_seconds() / 3600
+            eod_total_amount = current_trade.get("original_amount", current_trade["amount"])
+            eod_funding = current_trade["entry_price"] * eod_total_amount * (self.funding_rate_8h / 100) * (eod_hours / 8.0)
+            pnl -= eod_funding
             self._finalize_excursion_metrics(current_trade, exit_price)
 
             total_amount = current_trade.get("original_amount", current_trade["amount"] * 2 if current_trade.get("partial_realized") else current_trade["amount"])
@@ -308,9 +330,11 @@ class Backtester:
                 mfe_r=current_trade.get("mfe_r", 0.0),
                 mfe_capture_pct=current_trade.get("mfe_capture_pct", 0.0),
                 concept=current_trade.get("concept", ""),
+                regime=current_trade.get("regime", ""),
                 tp1_taken=bool(current_trade.get("tp1_taken")),
                 be_moved=bool(current_trade.get("be_moved")),
                 trail_updates=current_trade.get("trail_updates", 0),
+                funding_cost=round(eod_funding, 4),
             )
             trades.append(trade)
             self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", strategy.name), pair=pair)
@@ -325,11 +349,12 @@ class Backtester:
             return
 
         tp1 = trade["take_profit"][0]
+        trade_atr = trade.get("atr", 0.0)
         if spread_bps is None:
-            partial_price = self._apply_slippage(tp1, trade["direction"], closing=True)
+            partial_price = self._apply_slippage(tp1, trade["direction"], closing=True, atr=trade_atr)
         else:
             partial_price = self._apply_spread_and_slippage(
-                tp1, trade["direction"], closing=True, spread_bps=spread_bps,
+                tp1, trade["direction"], closing=True, spread_bps=spread_bps, atr=trade_atr,
             )
 
         partial_amount = trade["amount"] / 3.0
@@ -356,7 +381,7 @@ class Backtester:
         if risk <= 0:
             return
 
-        trail_distance = risk * 2.0  # tighter trail for better MFE capture (was 2.5)
+        trail_distance = risk * 2.5  # wider trail — less early clipping on pullbacks
         sl = float(trade["stop_loss"])
         old_sl = sl
         if trade["direction"] == "long":
@@ -521,18 +546,18 @@ class Backtester:
             tp_label = "take_profit_1" if not already_partial else "take_profit_2"
             return target_tp, tp_label
 
-        # Buffered BE activation at 1.5R from entry
+        # Buffered BE activation at 1.2R from entry (tighter gap after TP1 at 1.0R)
         if trade.get("tp1_taken") and not trade.get("be_moved"):
             if direction == "long":
-                be_reached = bar_high >= entry + risk * 1.5
+                be_reached = bar_high >= entry + risk * 1.2
             else:
-                be_reached = bar_low <= entry - risk * 1.5
+                be_reached = bar_low <= entry - risk * 1.2
             if be_reached:
                 be_sl = entry + risk * 0.25 if direction == "long" else entry - risk * 0.25
                 trade["stop_loss"] = be_sl
                 trade["be_moved"] = True
                 trade["breakeven_moved"] = True
-                print(f"BT_DBG: BUFFERED_BE {direction} SL->{be_sl:.2f} (1.5R reached)")
+                print(f"BT_DBG: BUFFERED_BE {direction} SL->{be_sl:.2f} (1.2R reached)")
 
         if sl_hit:
             if already_partial:
@@ -551,9 +576,15 @@ class Backtester:
 
         return 0.0, ""
 
-    def _apply_slippage(self, price: float, direction: str, closing: bool) -> float:
-        """Apply slippage to a price."""
-        slip = price * (self.slippage_pct / 100)
+    def _apply_slippage(self, price: float, direction: str, closing: bool, atr: float = 0.0) -> float:
+        """Apply volatility-adjusted slippage to a price."""
+        base_slip = price * (self.slippage_pct / 100)
+        if atr > 0:
+            volatility_mult = min(atr / price / 0.005, 2.0)
+            slip = base_slip * max(volatility_mult, 0.5)
+            print(f"BT_DBG: SLIPPAGE vol_mult={volatility_mult:.2f}x slip=${slip:.4f}")
+        else:
+            slip = base_slip
 
         if direction == "long":
             return price + slip if not closing else price - slip

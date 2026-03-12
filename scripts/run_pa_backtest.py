@@ -114,6 +114,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--trail-only", action="store_true", help="After TP1, no TP2 -- just trail the remaining half")
     p.add_argument("--exit-tf", default=None, help="Finer TF for exit simulation (e.g. 5m). Fetches extra data.")
     p.add_argument("--debug-log", action="store_true", help="Save all BT_DBG + PA debug output to logs/bt_debug_<concept>_<pair>_<days>d.log")
+    p.add_argument("--funding-rate", type=float, default=0.01, help="Funding rate per 8h in %% (default: 0.01)")
+    p.add_argument("--walk-forward", action="store_true", help="Run walk-forward analysis (3 segments)")
     return p.parse_args()
 
 
@@ -142,12 +144,14 @@ def run_single_backtest(
     if trail_only:
         label += " [trail-only]"
 
+    funding_rate = getattr(args, "funding_rate", 0.01)
     replay_cfg = SystemBacktestConfig(
         window_size=220,
         max_holding_candles=100,
         spread_bps=2.0,
         trail_only=trail_only,
         signal_check_every_n=1,  # check every bar for immediate SFP entry
+        funding_rate_8h=funding_rate,
     )
     backtester = SystemBacktester(
         slippage_pct=0.05,
@@ -214,6 +218,76 @@ def print_comparison_table(summaries: list[dict], balance: float) -> None:
         )
         print(line)
     print("-" * 80)
+
+
+def run_walk_forward(
+    ltf_df: pd.DataFrame,
+    args: argparse.Namespace,
+    config: dict,
+    risk_config: dict,
+    concept: str | None = None,
+    exit_df: pd.DataFrame | None = None,
+    n_segments: int = 3,
+) -> None:
+    """Run walk-forward analysis by splitting data into segments."""
+    window_size = 220  # must match replay_cfg
+    total_bars = len(ltf_df)
+    usable_bars = total_bars - window_size
+    if usable_bars < n_segments * 100:
+        print(f"  Not enough data for {n_segments}-segment walk-forward ({usable_bars} usable bars)")
+        return
+
+    segment_size = usable_bars // n_segments
+    summaries = []
+
+    for seg in range(n_segments):
+        seg_start = seg * segment_size
+        seg_end = (seg + 1) * segment_size + window_size if seg < n_segments - 1 else total_bars
+        seg_df = ltf_df.iloc[seg_start:seg_end].copy()
+
+        seg_start_date = seg_df.index[window_size].strftime("%Y-%m-%d")
+        seg_end_date = seg_df.index[-1].strftime("%Y-%m-%d")
+        print(f"\n{'='*60}")
+        print(f"  WALK-FORWARD Segment {seg+1}/{n_segments}: {seg_start_date} → {seg_end_date} ({len(seg_df)} bars)")
+        print(f"{'='*60}")
+
+        # Build segment exit_df if available
+        seg_exit_df = None
+        if exit_df is not None:
+            seg_exit_mask = (exit_df.index >= seg_df.index[0]) & (exit_df.index <= seg_df.index[-1])
+            seg_exit_df = exit_df.loc[seg_exit_mask]
+
+        s = run_single_backtest(seg_df, args, config, risk_config, concept=concept, exit_df=seg_exit_df)
+        s["segment"] = f"Seg{seg+1} ({seg_start_date})"
+        s["concept"] = s["segment"]
+        summaries.append(s)
+
+    # Print walk-forward comparison
+    print(f"\n{'='*80}")
+    print(f"  WALK-FORWARD COMPARISON — {n_segments} segments")
+    print(f"{'='*80}")
+    header = f"{'Segment':<30} {'Trades':>6} {'Win':>4} {'Loss':>4} {'WR':>7} {'PnL':>10} {'PnL%':>8}"
+    print(header)
+    print("-" * 80)
+    pnl_values = []
+    for s in summaries:
+        line = (
+            f"{s['segment']:<30} {s['trades']:>6} {s['wins']:>4} {s['losses']:>4} "
+            f"{s['win_rate']:>7} {s['pnl']:>10.2f} {s['pnl_pct']:>8}"
+        )
+        print(line)
+        pnl_values.append(s["pnl"])
+    print("-" * 80)
+
+    # Consistency check
+    if len(pnl_values) >= 2 and max(abs(p) for p in pnl_values) > 0:
+        avg_pnl = sum(pnl_values) / len(pnl_values)
+        max_dev = max(abs(p - avg_pnl) for p in pnl_values)
+        consistency = "CONSISTENT" if avg_pnl != 0 and max_dev / abs(avg_pnl) < 0.5 else "INCONSISTENT"
+        profitable_segs = sum(1 for p in pnl_values if p > 0)
+        print(f"  Profitable segments: {profitable_segs}/{len(pnl_values)}")
+        print(f"  Avg PnL: {avg_pnl:.2f}  Max deviation: {max_dev:.2f}  → {consistency}")
+    print("=" * 80)
 
 
 def main() -> None:
@@ -330,8 +404,13 @@ def main() -> None:
     ALL_CONCEPTS = ["ob_retest", "liq_sweep_reversal", "ftr_retest", "range_bounce", "po3_amd"]
 
     try:
+        # --walk-forward: split data into segments and compare
+        if getattr(args, "walk_forward", False):
+            wf_concept = args.concept or (args.concepts if args.concepts and "," not in args.concepts else None)
+            run_walk_forward(ltf_df, args, config, risk_config, concept=wf_concept, exit_df=exit_df)
+
         # --concepts flag: comma-separated list to use as combined active set
-        if args.concepts:
+        elif args.concepts:
             concept_list = [c.strip() for c in args.concepts.split(",")]
             print(f"  Active concepts: {concept_list}")
             sig_gen = make_concept_generator(concept_list)
@@ -339,7 +418,8 @@ def main() -> None:
             trail_only = getattr(args, "trail_only", False)
             if trail_only:
                 label += " [trail-only]"
-            replay_cfg = SystemBacktestConfig(window_size=220, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1)
+            funding_rate = getattr(args, "funding_rate", 0.01)
+            replay_cfg = SystemBacktestConfig(window_size=220, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1, funding_rate_8h=funding_rate)
             bt = SystemBacktester(slippage_pct=0.05, fee_pct=args.fee_pct, initial_balance=args.balance,
                                   risk_per_trade_pct=args.risk_pct, replay_config=replay_cfg, signal_generator=sig_gen)
             df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf)

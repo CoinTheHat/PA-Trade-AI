@@ -120,18 +120,20 @@ def detect_ftr(
                         strength += min(cont_body / local_atr, 1.0) * 0.25
                         if wait_count == 1:
                             strength += 0.15
-                        ftr[i] = 1
-                        ftr_top[i] = zone_top
-                        ftr_bottom[i] = zone_bot
-                        ftr_strength[i] = strength
-                        ftr_confirm_bar[i] = cont_idx
-                        ftr_wait_candles[i] = wait_count
+                        if ftr[cont_idx] != 0:
+                            continue
+                        ftr[cont_idx] = 1
+                        ftr_top[cont_idx] = zone_top
+                        ftr_bottom[cont_idx] = zone_bot
+                        ftr_strength[cont_idx] = strength
+                        ftr_confirm_bar[cont_idx] = i  # waiting bar reference
+                        ftr_wait_candles[cont_idx] = wait_count
                         if wait_count == 2:
-                            ftr_wick_high[i] = max(high[i], high[i + 1])
-                            ftr_wick_low[i] = min(low[i], low[i + 1])
+                            ftr_wick_high[cont_idx] = max(high[i], high[i + 1])
+                            ftr_wick_low[cont_idx] = min(low[i], low[i + 1])
                         else:
-                            ftr_wick_high[i] = high[i]
-                            ftr_wick_low[i] = low[i]
+                            ftr_wick_high[cont_idx] = high[i]
+                            ftr_wick_low[cont_idx] = low[i]
                         break
 
             bear_ok = True
@@ -166,18 +168,20 @@ def detect_ftr(
                         strength += min(cont_body / local_atr, 1.0) * 0.25
                         if wait_count == 1:
                             strength += 0.15
-                        ftr[i] = -1
-                        ftr_top[i] = zone_top
-                        ftr_bottom[i] = zone_bot
-                        ftr_strength[i] = strength
-                        ftr_confirm_bar[i] = cont_idx
-                        ftr_wait_candles[i] = wait_count
+                        if ftr[cont_idx] != 0:
+                            continue
+                        ftr[cont_idx] = -1
+                        ftr_top[cont_idx] = zone_top
+                        ftr_bottom[cont_idx] = zone_bot
+                        ftr_strength[cont_idx] = strength
+                        ftr_confirm_bar[cont_idx] = i  # waiting bar reference
+                        ftr_wait_candles[cont_idx] = wait_count
                         if wait_count == 2:
-                            ftr_wick_high[i] = max(high[i], high[i + 1])
-                            ftr_wick_low[i] = min(low[i], low[i + 1])
+                            ftr_wick_high[cont_idx] = max(high[i], high[i + 1])
+                            ftr_wick_low[cont_idx] = min(low[i], low[i + 1])
                         else:
-                            ftr_wick_high[i] = high[i]
-                            ftr_wick_low[i] = low[i]
+                            ftr_wick_high[cont_idx] = high[i]
+                            ftr_wick_low[cont_idx] = low[i]
                         break
 
     df["ftr"] = ftr
@@ -282,7 +286,7 @@ def get_active_ftrs(df: pd.DataFrame, lookback: int = 150) -> list[dict]:
             wait_candles = int(ftr_wait[i]) if not np.isnan(ftr_wait[i]) else 0
 
             touches = 0
-            j = confirm_bar + 1 if confirm_bar >= 0 else i + 2
+            j = i + 1  # FTR labeled at confirmation bar; touches start after it
             while j < n:
                 bar_h = high_vals[j]
                 bar_l = low_vals[j]

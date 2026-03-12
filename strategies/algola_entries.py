@@ -65,7 +65,7 @@ def match_fvg_poi_anchored(
     fvg_zones = [z for z in zones if z.zone_type == "fvg"]
 
     for poi in poi_zones:
-        if poi.strength < 0.25:
+        if poi.strength < 0.40:
             continue
         if (poi.top - poi.bottom) > atr * 2.5:
             continue
@@ -73,8 +73,12 @@ def match_fvg_poi_anchored(
         for fvg in fvg_zones:
             if fvg.direction != poi.direction:
                 continue
+            if fvg.strength < 0.3:
+                continue  # weak FVG — need displacement-quality imbalance
             if abs(fvg.age - poi.age) > 8:
                 continue
+            if fvg.age > 25:
+                continue  # stale FVG — likely already mitigated
             if not _zones_overlap(poi, fvg):
                 continue
 
@@ -514,8 +518,8 @@ def match_ob_retest(
     ob_zones = [z for z in zones if z.zone_type == "ob"]
 
     for ob in ob_zones:
-        # Quality: strength >= 0.3
-        if ob.strength < 0.3:
+        # Quality: strength >= 0.45 (volume-backed OBs more reliable)
+        if ob.strength < 0.45:
             continue
         # Width: max 1.5 ATR (tighter than poi_edge 2.0)
         if (ob.top - ob.bottom) > atr * 1.5:
@@ -528,8 +532,8 @@ def match_ob_retest(
         touches = 0
         if isinstance(ob.source_data, dict):
             touches = int(ob.source_data.get("touches", 0))
-        if touches > 2:
-            continue
+        if touches > 1:
+            continue  # only 0 or 1 prior touches (first/second touch)
 
         # Bar must touch zone
         if not pa_engine._bar_touches_zone(bar_high, bar_low, ob, atr, 0.3):
@@ -583,12 +587,13 @@ def match_ob_retest(
         ]
         first_return = touches <= 1
 
+        if not fvg_conf:
+            continue  # FVG confluence mandatory — OB alone too weak
         market_conds = [
             first_return and ob.strength >= 0.4,
             bool(htf_obs) or ob.timeframe == htf,  # HTF OB or IS HTF
-            bool(fvg_conf),
         ]
-        if confirm is None and sum(market_conds) < 2:
+        if confirm is None and sum(market_conds) < 1:
             continue
         if confirm is None:
             confirm = "zone_touch"
@@ -669,6 +674,11 @@ def match_poi_edge(
 
 
     matches = []
+
+    # Range market hard reject — poi_edge unreliable in ranging conditions
+    if ctx.get("is_ranging"):
+        return matches
+
     htf = ctx.get("htf", "4h")
     ltf_df = df_dict.get(ctx["ltf"])
     if ltf_df is None or len(ltf_df) < 5:
@@ -677,16 +687,16 @@ def match_poi_edge(
     bar_high = float(ltf_df["high"].iloc[-1])
     bar_low = float(ltf_df["low"].iloc[-1])
 
-    # POI zones: OB, FTR only (Breaker excluded — unreliable for edge entries)
+    # POI zones: OB only (FTR excluded — 25% WR on edge entries, Breaker excluded)
     entry_zones = [
         z for z in zones
-        if z.zone_type in ("ob", "ftr")
+        if z.zone_type == "ob"
         and z.timeframe != htf
     ]
     htf_obs = [z for z in zones if z.zone_type == "ob" and z.timeframe == htf]
 
     for poi in entry_zones:
-        if poi.strength < 0.40:
+        if poi.strength < 0.50:
             continue
         if (poi.top - poi.bottom) > atr * 2.0:
             continue
@@ -699,6 +709,31 @@ def match_poi_edge(
             continue
 
         direction = "long" if poi.direction == 1 else "short"
+
+        # Fix 5: Counter-trend hard reject
+        htf_trend = ctx.get("htf_trend", 0)
+        dir_int = 1 if direction == "long" else -1
+        if htf_trend != 0 and htf_trend == -dir_int:
+            continue  # hard reject counter-trend
+
+        # Fix 4: Premium/Discount hard filter — buy in discount, sell in premium
+        pd_val = ctx.get("premium_discount", 0)
+        if direction == "long" and pd_val == -1:  # premium'da long = yanlış
+            continue
+        if direction == "short" and pd_val == 1:  # discount'ta short = yanlış
+            continue
+
+        # Fix 3: Liquidity sweep hard filter — require recent sweep in matching direction
+        sweep = pa_engine._recent_sweep(ltf_df, lookback=15)
+        has_valid_sweep = False
+        if sweep is not None:
+            # Long: aşağı sweep (sell-side liquidity swept)
+            # Short: yukarı sweep (buy-side liquidity swept)
+            if (poi.direction == 1 and sweep["direction"] == -1) or \
+               (poi.direction == -1 and sweep["direction"] == 1):
+                has_valid_sweep = True
+        if not has_valid_sweep:
+            continue
 
         # Entry at proximal edge
         entry = poi.top if direction == "long" else poi.bottom
