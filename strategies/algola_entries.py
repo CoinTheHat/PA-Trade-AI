@@ -462,7 +462,8 @@ def match_displacement_ob(
                 "midpoint": (disp["open"] + disp["close"]) / 2,
                 "timeframe": tf_key,
             })()
-            sl = pa_engine._structural_sl(direction, entry, disp_zone, df_dict, ctx, atr)
+            sl = pa_engine._structural_sl(direction, entry, disp_zone, df_dict, ctx, atr,
+                                          concept_name="displacement_ob")
             if sl is None:
                 continue
             risk = abs(entry - sl)

@@ -903,17 +903,25 @@ class PAEngine:
 
     # ── Helper: structural SL (1H/4H swing) ────────────────────────
 
+    # Per-concept / per-timeframe minimum SL distance overrides
+    _MIN_SL_OVERRIDES: dict[tuple[str, str], float] = {
+        # displacement_ob on 15m: wicks sweep tight stops too easily
+        ("displacement_ob", "15m"): 0.010,  # 1.0% min SL
+    }
+    _DEFAULT_MIN_SL_PCT = 0.005  # 0.5%
+
     @staticmethod
     def _structural_sl(
         direction: str, entry: float, zone: Zone,
         df_dict: dict, ctx: dict, atr: float,
+        concept_name: str = "",
     ) -> float | None:
         """Calculate SL just beyond zone edge + small ATR buffer.
 
         Long  → SL = zone.bottom - 0.2 * ATR
         Short → SL = zone.top    + 0.2 * ATR
 
-        Returns None if structural SL is closer than 0.5% from entry,
+        Returns None if structural SL is closer than min_sl_pct from entry,
         meaning the zone is too tight for a safe stop — signal rejected.
         """
         mtf_df = df_dict.get(ctx.get("mtf", "1h"))
@@ -929,28 +937,48 @@ class PAEngine:
             except Exception:
                 mtf_atr = atr
 
+        # Determine min SL distance — per-concept/TF override or default
+        ltf = ctx.get("ltf", "")
+        min_sl_pct = PAEngine._MIN_SL_OVERRIDES.get(
+            (concept_name, ltf), PAEngine._DEFAULT_MIN_SL_PCT
+        )
+
         if direction == "long":
             sl = zone.bottom - mtf_atr * 0.2
-            # Reject if structural SL is too close (< 0.5%)
-            min_sl = entry * 0.995
-            if sl > min_sl:
-                logger.debug(
-                    "SL_REJECT: long structural SL %.5f too close to entry %.5f "
-                    "(dist=%.3f%%, min=0.50%%)", sl, entry,
-                    (entry - sl) / entry * 100,
-                )
-                return None
+            # If SL too close, try widening to min_sl_pct floor
+            min_sl_price = entry * (1 - min_sl_pct)
+            if sl > min_sl_price:
+                if min_sl_pct > PAEngine._DEFAULT_MIN_SL_PCT:
+                    # Concept override: widen SL to the floor instead of rejecting
+                    sl = min_sl_price
+                    logger.info(
+                        "SL_WIDEN: %s long SL widened to %.5f (min %.1f%%) entry %.5f",
+                        concept_name, sl, min_sl_pct * 100, entry,
+                    )
+                else:
+                    logger.debug(
+                        "SL_REJECT: long structural SL %.5f too close to entry %.5f "
+                        "(dist=%.3f%%, min=%.2f%%)", sl, entry,
+                        (entry - sl) / entry * 100, min_sl_pct * 100,
+                    )
+                    return None
         else:
             sl = zone.top + mtf_atr * 0.2
-            # Reject if structural SL is too close (< 0.5%)
-            max_sl = entry * 1.005
-            if sl < max_sl:
-                logger.debug(
-                    "SL_REJECT: short structural SL %.5f too close to entry %.5f "
-                    "(dist=%.3f%%, min=0.50%%)", sl, entry,
-                    (sl - entry) / entry * 100,
-                )
-                return None
+            max_sl_price = entry * (1 + min_sl_pct)
+            if sl < max_sl_price:
+                if min_sl_pct > PAEngine._DEFAULT_MIN_SL_PCT:
+                    sl = max_sl_price
+                    logger.info(
+                        "SL_WIDEN: %s short SL widened to %.5f (min %.1f%%) entry %.5f",
+                        concept_name, sl, min_sl_pct * 100, entry,
+                    )
+                else:
+                    logger.debug(
+                        "SL_REJECT: short structural SL %.5f too close to entry %.5f "
+                        "(dist=%.3f%%, min=%.2f%%)", sl, entry,
+                        (sl - entry) / entry * 100, min_sl_pct * 100,
+                    )
+                    return None
 
         return sl
 
