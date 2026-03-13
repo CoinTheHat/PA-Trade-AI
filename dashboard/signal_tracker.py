@@ -577,9 +577,9 @@ class SignalTracker:
             expired = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'expired'") or 0
 
             resolved = total - active
-            tp1_rate = round(tp1 / resolved * 100, 1) if resolved > 0 else 0
-            tp2_rate = round(tp2 / resolved * 100, 1) if resolved > 0 else 0
+            win_rate = round((tp1 + tp2) / resolved * 100, 1) if resolved > 0 else 0
             sl_rate = round(sl / resolved * 100, 1) if resolved > 0 else 0
+            be_rate = round(be / resolved * 100, 1) if resolved > 0 else 0
 
             avg_pnl = await self.db.fetch_val(
                 "SELECT AVG(pnl_pct) FROM tracked_signals WHERE pnl_pct IS NOT NULL"
@@ -615,10 +615,11 @@ class SignalTracker:
                 "tp1_hits": tp1,
                 "tp2_hits": tp2,
                 "sl_hits": sl,
+                "be_hits": be,
                 "expired": expired,
-                "tp1_rate": tp1_rate,
-                "tp2_rate": tp2_rate,
+                "tp1_rate": win_rate,
                 "sl_rate": sl_rate,
+                "be_rate": be_rate,
                 "avg_pnl": round(float(avg_pnl or 0), 2),
                 "total_pnl": round(float(total_pnl or 0), 2),
                 "total_pnl_r": round(float(total_pnl_r or 0), 1),
