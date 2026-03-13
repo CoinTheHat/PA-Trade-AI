@@ -953,8 +953,10 @@ class MarketScanner:
                 )
 
                 # Risk gate: validate_trade (max open trades, daily loss, drawdown)
+                # Skip in signal_only mode — no real trades, just notifications
                 # Use weighted RR from PA Engine (synthetic TP to match)
-                if account_state and not force_entry:
+                is_signal_only = self.config.get("mode") == "signal_only"
+                if account_state and not force_entry and not is_signal_only:
                     risk = abs(signal.entry_price - signal.stop_loss)
                     if risk > 0 and signal.risk_reward > 0:
                         if signal.direction == "long":
@@ -1962,32 +1964,34 @@ class MarketScanner:
                             else:
                                 del self._used_zones[zone_fp]
 
-                # Per-pair signal cooldown
-                last_sent = self._signal_cooldowns.get(signal.pair, 0)
-                if now - last_sent < SIGNAL_PAIR_COOLDOWN:
-                    remaining = int(SIGNAL_PAIR_COOLDOWN - (now - last_sent))
-                    logger.info(
-                        "Signal cooldown: %s skipped (%ds remaining)",
-                        signal.pair, remaining,
-                    )
-                    break
+                # Per-pair signal cooldown (skip in signal_only — align with backtest)
+                is_signal_only = self.config.get("mode") == "signal_only"
+                if not is_signal_only:
+                    last_sent = self._signal_cooldowns.get(signal.pair, 0)
+                    if now - last_sent < SIGNAL_PAIR_COOLDOWN:
+                        remaining = int(SIGNAL_PAIR_COOLDOWN - (now - last_sent))
+                        logger.info(
+                            "Signal cooldown: %s skipped (%ds remaining)",
+                            signal.pair, remaining,
+                        )
+                        break
 
                 # Duplicate check
                 last_sig = self._last_signal_levels.get(signal.pair)
                 if last_sig and (now - last_sig["time"]) < DUPLICATE_MEMORY_HOURS * 3600:
+                    # Direction cooldown: skip in signal_only (backtest has none)
+                    if not is_signal_only:
+                        same_direction = last_sig.get("direction") == signal.direction
+                        if same_direction:
+                            hours_since = (now - last_sig["time"]) / 3600
+                            if hours_since < 1:
+                                logger.info(
+                                    "Direction cooldown: %s %s skipped (%.1fh < 1h)",
+                                    signal.pair, signal.direction, hours_since,
+                                )
+                                break
+
                     same_direction = last_sig.get("direction") == signal.direction
-
-                    # Direction cooldown: same pair + same direction → 4h after SL
-                    # (aligned with backtest — was 1h, now 4h SL cooldown handles it above)
-                    if same_direction:
-                        hours_since = (now - last_sig["time"]) / 3600
-                        if hours_since < 1:
-                            logger.info(
-                                "Direction cooldown: %s %s skipped (%.1fh < 1h)",
-                                signal.pair, signal.direction, hours_since,
-                            )
-                            break
-
                     same_strategy = last_sig.get("strategy") == signal.strategy_name
                     if same_strategy and same_direction:
                         old_risk = abs(last_sig["entry"] - last_sig["sl"])
@@ -2002,7 +2006,9 @@ class MarketScanner:
                             break
 
                 # ── Correlation + open risk gate ──
-                if self.exchange:
+                # Skip in signal_only mode — no real trades
+                is_signal_only = self.config.get("mode") == "signal_only"
+                if self.exchange and not is_signal_only:
                     try:
                         positions = await self.exchange.get_open_positions()
                         # 3.2: max_correlated_trades enforce
@@ -2305,8 +2311,9 @@ class MarketScanner:
                     continue  # temporary — price may move to better zone edge
 
                 # Price is in the entry zone — apply cooldown/duplicate checks
+                is_signal_only = self.config.get("mode") == "signal_only"
 
-                # 4h SL cooldown — aligned with backtest
+                # 4h SL cooldown — aligned with backtest (keep in all modes)
                 if self.signal_tracker:
                     sl_time = self.signal_tracker.sl_cooldowns.get(setup.pair, 0)
                     if sl_time and (now - sl_time) < SL_COOLDOWN_SECONDS:
@@ -2317,20 +2324,22 @@ class MarketScanner:
                         )
                         continue
 
-                last_sent = self._signal_cooldowns.get(setup.pair, 0)
-                if now - last_sent < SIGNAL_PAIR_COOLDOWN:
-                    remaining = int(SIGNAL_PAIR_COOLDOWN - (now - last_sent))
-                    logger.debug(
-                        "Monitor: %s pair cooldown active (%ds left) — deferring",
-                        setup.pair, remaining,
-                    )
-                    continue  # temporary — cooldown will expire
+                # Pair cooldown + direction cooldown: skip in signal_only (backtest has none)
+                if not is_signal_only:
+                    last_sent = self._signal_cooldowns.get(setup.pair, 0)
+                    if now - last_sent < SIGNAL_PAIR_COOLDOWN:
+                        remaining = int(SIGNAL_PAIR_COOLDOWN - (now - last_sent))
+                        logger.debug(
+                            "Monitor: %s pair cooldown active (%ds left) — deferring",
+                            setup.pair, remaining,
+                        )
+                        continue  # temporary — cooldown will expire
 
                 # Duplicate check (same logic as _scan_pairs_batch)
                 last_sig = self._last_signal_levels.get(setup.pair)
                 if last_sig and (now - last_sig["time"]) < DUPLICATE_MEMORY_HOURS * 3600:
                     same_dir = last_sig.get("direction") == setup.direction
-                    if same_dir:
+                    if not is_signal_only and same_dir:
                         hours_since = (now - last_sig["time"]) / 3600
                         if hours_since < 4:
                             logger.debug(
