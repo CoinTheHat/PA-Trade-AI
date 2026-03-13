@@ -43,13 +43,13 @@ class SignalTracker:
             return
 
         try:
-            # Dedup check
+            # Dedup check — same pair+direction+timeframe within 30min
             recent = await self.db.fetch_one(
                 """SELECT id FROM tracked_signals
-                   WHERE pair = $1 AND direction = $2
+                   WHERE pair = $1 AND direction = $2 AND timeframe = $3
                    AND signal_time > NOW() - INTERVAL '30 minutes'
                    LIMIT 1""",
-                signal.pair, signal.direction,
+                signal.pair, signal.direction, signal.timeframe,
             )
             if recent:
                 return
