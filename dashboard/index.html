@@ -427,6 +427,10 @@
             <div class="value red" id="s-sl">-</div>
         </div>
         <div class="stat-card">
+            <div class="label">BE Rate</div>
+            <div class="value yellow" id="s-be">-</div>
+        </div>
+        <div class="stat-card">
             <div class="label">Ort. R:R</div>
             <div class="value blue" id="s-rr">-</div>
         </div>
@@ -792,6 +796,7 @@
                 document.getElementById('s-active').textContent = s.active || 0;
                 document.getElementById('s-tp1').textContent = s.tp1_rate ? s.tp1_rate + '%' : '0%';
                 document.getElementById('s-sl').textContent = s.sl_rate ? s.sl_rate + '%' : '0%';
+                document.getElementById('s-be').textContent = s.be_rate ? s.be_rate + '%' : '0%';
 
                 const grossR = s.total_pnl_r || 0;
                 const feesR = s.total_fees_r || 0;
