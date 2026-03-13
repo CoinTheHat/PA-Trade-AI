@@ -283,6 +283,10 @@
             <div class="label">Ort. R:R</div>
             <div class="value blue" id="s-rr">-</div>
         </div>
+        <div class="stat-card">
+            <div class="label">Toplam Fee</div>
+            <div class="value red" id="s-fees">-</div>
+        </div>
     </div>
 
     <div class="filters">
@@ -444,6 +448,10 @@
                 pnlEl.className = 'value ' + (pnlR >= 0 ? 'green' : 'red');
 
                 document.getElementById('s-rr').textContent = s.avg_rr ? s.avg_rr.toFixed(1) + 'R' : '0R';
+
+                const feesEl = document.getElementById('s-fees');
+                const totalFees = s.total_fees || 0;
+                feesEl.textContent = '-' + totalFees.toFixed(2) + '%';
             } catch (e) { }
         }
 

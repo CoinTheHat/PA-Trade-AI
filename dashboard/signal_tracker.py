@@ -22,6 +22,10 @@ SIGNAL_EXPIRY_DAYS = 7
 # Dedup: don't record same pair+direction within this window
 DEDUP_MINUTES = 30
 
+# Trading fee per side (taker). Total round-trip = 2x this value.
+# Bitget futures taker: 0.06%, entry + exit = 0.12% total deducted from PnL.
+FEE_PCT_PER_SIDE = 0.06
+
 
 class SignalTracker:
     """Track scan signals and monitor their TP/SL outcomes."""
@@ -256,10 +260,13 @@ class SignalTracker:
         else:
             this_tp_pnl = (entry - tp_price) / entry * 100
 
+        # Round-trip fee: entry + exit
+        total_fee = FEE_PCT_PER_SIDE * 2
+
         if tp_num == 1:
             # TP1: 1/3 position closed → PnL is 1/3 of the TP1 gain
             # (aligned with backtest: 1/3 partial at TP1, 2/3 remaining)
-            pnl_pct = round(this_tp_pnl / 3, 2)
+            pnl_pct = round(this_tp_pnl / 3 - total_fee, 2)
         else:
             # TP2+: 1/3 closed at TP1, 2/3 closed at this TP → weighted blend
             tp_raw = sig["take_profit"]
@@ -271,9 +278,9 @@ class SignalTracker:
                 else:
                     tp1_pnl = (entry - tp1_price) / entry * 100
                 # 1/3 at TP1 + 2/3 at TP2 (aligned with backtest)
-                pnl_pct = round(tp1_pnl / 3 + this_tp_pnl * 2 / 3, 2)
+                pnl_pct = round(tp1_pnl / 3 + this_tp_pnl * 2 / 3 - total_fee, 2)
             else:
-                pnl_pct = round(this_tp_pnl, 2)
+                pnl_pct = round(this_tp_pnl - total_fee, 2)
 
         col = f"tp{tp_num}_hit_at"
         try:
@@ -297,15 +304,18 @@ class SignalTracker:
         tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
 
         # 1/3 closed at TP1 (profit locked), 2/3 closed at entry (0)
-        # PnL = TP1 profit / 3  (aligned with backtest: 1/3 partial close)
-        pnl_pct = 0.0
+        # PnL = TP1 profit / 3 - fees  (aligned with backtest: 1/3 partial close)
+        # Fee: entry fee on full position + exit fee on 1/3 at TP1 + exit fee on 2/3 at BE
+        # Simplified: full round-trip fee (entry + exit both on full position)
+        total_fee = FEE_PCT_PER_SIDE * 2
+        pnl_pct = round(-total_fee, 2)  # even BE pays fees
         if tp_list and (sig.get("tp1_hit_at") is not None or sig.get("status") == "tp1_hit"):
             tp1 = tp_list[0]
             if sig["direction"] == "long":
                 tp1_pnl = (tp1 - entry) / entry * 100
             else:
                 tp1_pnl = (entry - tp1) / entry * 100
-            pnl_pct = round(tp1_pnl / 3, 2)
+            pnl_pct = round(tp1_pnl / 3 - total_fee, 2)
 
         try:
             await self.db.execute(
@@ -326,10 +336,11 @@ class SignalTracker:
         entry = sig["entry_price"]
         direction = sig["direction"]
 
+        total_fee = FEE_PCT_PER_SIDE * 2
         if direction == "long":
-            pnl_pct = round((sl_price - entry) / entry * 100, 2)
+            pnl_pct = round((sl_price - entry) / entry * 100 - total_fee, 2)
         else:
-            pnl_pct = round((entry - sl_price) / entry * 100, 2)
+            pnl_pct = round((entry - sl_price) / entry * 100 - total_fee, 2)
 
         try:
             await self.db.execute(
@@ -361,13 +372,14 @@ class SignalTracker:
                 except Exception:
                     pass
 
-            pnl = 0.0
+            total_fee = FEE_PCT_PER_SIDE * 2
+            pnl = round(-total_fee, 2)
             if current_price:
                 entry = sig["entry_price"]
                 if sig["direction"] == "long":
-                    pnl = round((current_price - entry) / entry * 100, 2)
+                    pnl = round((current_price - entry) / entry * 100 - total_fee, 2)
                 else:
-                    pnl = round((entry - current_price) / entry * 100, 2)
+                    pnl = round((entry - current_price) / entry * 100 - total_fee, 2)
 
             await self.db.execute(
                 """UPDATE tracked_signals
@@ -468,6 +480,10 @@ class SignalTracker:
                 ) FROM tracked_signals WHERE pnl_pct IS NOT NULL"""
             )
 
+            # Fee stats: total fees paid across all resolved trades
+            total_fee_per_trade = FEE_PCT_PER_SIDE * 2  # round-trip
+            total_fees_paid = round(resolved * total_fee_per_trade, 2)
+
             return {
                 "total": total,
                 "active": active,
@@ -482,6 +498,8 @@ class SignalTracker:
                 "total_pnl": round(float(total_pnl or 0), 2),
                 "total_pnl_r": round(float(total_pnl_r or 0), 1),
                 "avg_rr": round(float(avg_rr or 0), 2),
+                "total_fees": total_fees_paid,
+                "fee_per_trade": total_fee_per_trade,
             }
         except Exception as e:
             logger.error("Failed to get stats: %s", e)
