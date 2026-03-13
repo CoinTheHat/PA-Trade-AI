@@ -450,8 +450,8 @@
                 document.getElementById('s-rr').textContent = s.avg_rr ? s.avg_rr.toFixed(1) + 'R' : '0R';
 
                 const feesEl = document.getElementById('s-fees');
-                const totalFees = s.total_fees || 0;
-                feesEl.textContent = '-' + totalFees.toFixed(2) + '%';
+                const totalFeesR = s.total_fees_r || 0;
+                feesEl.textContent = '-' + totalFeesR.toFixed(2) + 'R';
             } catch (e) { }
         }
 

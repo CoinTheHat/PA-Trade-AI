@@ -480,9 +480,15 @@ class SignalTracker:
                 ) FROM tracked_signals WHERE pnl_pct IS NOT NULL"""
             )
 
-            # Fee stats: total fees paid across all resolved trades
-            total_fee_per_trade = FEE_PCT_PER_SIDE * 2  # round-trip
-            total_fees_paid = round(resolved * total_fee_per_trade, 2)
+            # Fee stats in R: fee_pct / sl_pct per trade, summed
+            total_fee_pct = FEE_PCT_PER_SIDE * 2  # round-trip %
+            total_fees_r = await self.db.fetch_val(
+                f"""SELECT SUM(
+                    CASE WHEN ABS(entry_price - stop_loss) > 0
+                    THEN ({total_fee_pct} / 100.0 * entry_price) / ABS(entry_price - stop_loss)
+                    ELSE 0 END
+                ) FROM tracked_signals WHERE pnl_pct IS NOT NULL"""
+            )
 
             return {
                 "total": total,
@@ -498,8 +504,7 @@ class SignalTracker:
                 "total_pnl": round(float(total_pnl or 0), 2),
                 "total_pnl_r": round(float(total_pnl_r or 0), 1),
                 "avg_rr": round(float(avg_rr or 0), 2),
-                "total_fees": total_fees_paid,
-                "fee_per_trade": total_fee_per_trade,
+                "total_fees_r": round(float(total_fees_r or 0), 2),
             }
         except Exception as e:
             logger.error("Failed to get stats: %s", e)
