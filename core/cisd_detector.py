@@ -25,14 +25,14 @@ DEFAULT_PARAMS = {
     "eq_sweep_tolerance": 0.008,   # max distance between eq level and sweep price
                                    # Raised 0.005→0.008: pool level (single swing) vs eq_level
                                    # (cluster average) can diverge 0.5-0.8% on BTC.
-    "max_cisd_bars": 7,            # max bars after sweep for CISD confirmation
-    "max_fvg_bars": 8,             # max bars after CISD for FVG formation
+    "max_cisd_bars": 8,            # max bars after sweep for CISD confirmation
+    "max_fvg_bars": 10,            # max bars after CISD for FVG formation
     "max_retrace_bars": 20,        # max bars after FVG for price retrace (historical scan)
     "max_fvg_age_bars": 60,        # max bars since FVG formation for pending setups
                                    # 60×15m = 15 hours — FVG older than this is stale
     "min_cisd_body_ratio": 0.4,    # CISD candle min body / range ratio
-    "min_fvg_size_atr": 0.3,       # FVG min size as ATR multiple
-    "min_sweep_wick_pct": 0.02,    # min sweep depth (wick_pct)
+    "min_fvg_size_atr": 0.2,       # FVG min size as ATR multiple
+    "min_sweep_wick_pct": 0.005,   # min sweep depth (wick_pct) — BTC median ~0.015%
     "min_confidence": 6.0,         # min confidence score to return setup
 }
 
