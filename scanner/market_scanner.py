@@ -1477,7 +1477,8 @@ class MarketScanner:
         chart_analysis = extract_analysis_data(pair, df_dict, analyze_config, signal)
         chart_analysis["score"] = score
         signal_2 = setups[1]["signal"] if len(setups) > 1 else None
-        chart_path = generate_chart(pair, ltf_df, chart_analysis, signal=signal, signal_2=signal_2)
+        _chart_result = generate_chart(pair, ltf_df, chart_analysis, signal=signal, signal_2=signal_2)
+        chart_path = _chart_result[0] if isinstance(_chart_result, tuple) else _chart_result
 
         # 10. Build message — Algola-style professional format
         pair_clean = pair.replace("/", "")

@@ -599,16 +599,23 @@ def generate_chart(
         _relayout_right_edge_labels(ax, n_bars)
 
         # ── Save ─────────────────────────────────────────────────────
+        import io
         safe_pair = pair.replace("/", "").replace(":", "")
         chart_dir = os.path.join(tempfile.gettempdir(), "tradeai_charts")
         os.makedirs(chart_dir, exist_ok=True)
         path = os.path.join(chart_dir, f"{safe_pair}_chart.png")
 
-        fig.savefig(path, dpi=200, bbox_inches="tight", facecolor="#0d1117")
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=200, bbox_inches="tight", facecolor="#0d1117")
+        png_bytes = buf.getvalue()
+        buf.close()
         plt.close(fig)
 
-        logger.info("Chart saved: %s", path)
-        return path
+        with open(path, "wb") as f:
+            f.write(png_bytes)
+
+        logger.info("Chart saved: %s (%d bytes)", path, len(png_bytes))
+        return path, png_bytes
 
     except Exception as e:
         logger.error("Chart generation failed for %s: %s", pair, e, exc_info=True)

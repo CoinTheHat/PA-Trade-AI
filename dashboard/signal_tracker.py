@@ -386,6 +386,42 @@ class SignalTracker:
 
     # ── API helpers ──────────────────────────────────────────────────
 
+    async def save_chart(self, pair: str, direction: str, chart_data: bytes) -> None:
+        """Save chart PNG bytes to the most recent matching signal."""
+        if not self.db or not self.db.is_connected:
+            return
+        try:
+            await self.db.execute(
+                """UPDATE tracked_signals SET chart_data = $1
+                   WHERE id = (
+                       SELECT id FROM tracked_signals
+                       WHERE pair = $2 AND direction = $3
+                       ORDER BY signal_time DESC LIMIT 1
+                   )""",
+                chart_data, pair, direction,
+            )
+            logger.info("Chart saved to DB for %s %s (%d bytes)", pair, direction, len(chart_data))
+        except Exception as e:
+            logger.error("Failed to save chart to DB: %s", e)
+
+    async def get_chart(self, signal_id: int) -> Optional[bytes]:
+        """Get chart PNG bytes for a signal."""
+        if not self.db or not self.db.is_connected:
+            return None
+        try:
+            return await self.db.fetch_val(
+                "SELECT chart_data FROM tracked_signals WHERE id = $1",
+                signal_id,
+            )
+        except Exception:
+            return None
+
+    _SIGNAL_COLS = """id, pair, direction, entry_price, stop_loss, take_profit,
+        risk_reward, confidence, strategy_name, timeframe, signal_time, status,
+        tp1_hit_at, tp2_hit_at, sl_hit_at, exit_price, pnl_pct, highest_rr,
+        confidence_breakdown, ai_analysis, created_at,
+        (chart_data IS NOT NULL) as has_chart"""
+
     async def get_signals(self, status: Optional[str] = None, limit: int = 50, offset: int = 0) -> list[dict]:
         """Get tracked signals for dashboard API."""
         if not self.db or not self.db.is_connected:
@@ -396,21 +432,28 @@ class SignalTracker:
             if status and status != "all":
                 if status == "tp_hit":
                     rows = await self.db.fetch(
-                        """SELECT * FROM tracked_signals
+                        f"""SELECT {self._SIGNAL_COLS} FROM tracked_signals
                            WHERE status LIKE 'tp%'
+                           ORDER BY signal_time DESC LIMIT $1 OFFSET $2""",
+                        limit, offset,
+                    )
+                elif status == "breakeven":
+                    rows = await self.db.fetch(
+                        f"""SELECT {self._SIGNAL_COLS} FROM tracked_signals
+                           WHERE status = 'breakeven'
                            ORDER BY signal_time DESC LIMIT $1 OFFSET $2""",
                         limit, offset,
                     )
                 else:
                     rows = await self.db.fetch(
-                        """SELECT * FROM tracked_signals
+                        f"""SELECT {self._SIGNAL_COLS} FROM tracked_signals
                            WHERE status = $1
                            ORDER BY signal_time DESC LIMIT $2 OFFSET $3""",
                         status, limit, offset,
                     )
             else:
                 rows = await self.db.fetch(
-                    "SELECT * FROM tracked_signals ORDER BY signal_time DESC LIMIT $1 OFFSET $2",
+                    f"SELECT {self._SIGNAL_COLS} FROM tracked_signals ORDER BY signal_time DESC LIMIT $1 OFFSET $2",
                     limit, offset,
                 )
 
@@ -503,6 +546,52 @@ class SignalTracker:
             logger.error("Failed to get stats: %s", e)
             return {"total": 0}
 
+    async def get_concept_stats(self) -> list[dict]:
+        """Get per-concept performance statistics."""
+        if not self.db or not self.db.is_connected:
+            return []
+        try:
+            rows = await self.db.fetch(
+                """SELECT
+                    strategy_name,
+                    COUNT(*) as total,
+                    COUNT(*) FILTER (WHERE status LIKE 'tp%') as wins,
+                    COUNT(*) FILTER (WHERE status = 'sl_hit') as losses,
+                    COUNT(*) FILTER (WHERE status = 'breakeven') as be,
+                    COALESCE(SUM(pnl_pct) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl,
+                    COALESCE(AVG(pnl_pct) FILTER (WHERE pnl_pct IS NOT NULL), 0) as avg_pnl,
+                    COALESCE(SUM(
+                        CASE WHEN ABS(entry_price - stop_loss) > 0
+                        THEN pnl_pct / 100.0 * entry_price / ABS(entry_price - stop_loss)
+                        ELSE 0 END
+                    ) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl_r
+                FROM tracked_signals
+                WHERE status != 'active'
+                GROUP BY strategy_name
+                ORDER BY total DESC"""
+            )
+            result = []
+            for r in rows:
+                name = r["strategy_name"] or "unknown"
+                total = r["total"]
+                wins = r["wins"]
+                resolved = wins + r["losses"] + r["be"]
+                wr = round(wins / resolved * 100, 1) if resolved > 0 else 0
+                result.append({
+                    "concept": name,
+                    "total": total,
+                    "wins": wins,
+                    "losses": r["losses"],
+                    "be": r["be"],
+                    "win_rate": wr,
+                    "total_pnl": round(float(r["total_pnl"]), 2),
+                    "total_pnl_r": round(float(r["total_pnl_r"]), 1),
+                })
+            return result
+        except Exception as e:
+            logger.error("Failed to get concept stats: %s", e)
+            return []
+
     def _row_to_dict(self, row) -> dict:
         """Convert asyncpg Record to JSON-serializable dict."""
         d = dict(row)
@@ -511,4 +600,5 @@ class SignalTracker:
                 d[key] = val.isoformat()
             elif key == "take_profit" and isinstance(val, str):
                 d[key] = json.loads(val)
+        # has_chart is already a bool from SQL, chart_data excluded by column list
         return d

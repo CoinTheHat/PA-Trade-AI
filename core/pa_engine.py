@@ -271,7 +271,7 @@ class PAEngine:
         # ── TP Cap: clamp take-profits to realistic R multiples ──
         pre_cap_rrs = {id(m): m.risk_reward for m in valid}
         for m in valid:
-            self._cap_take_profits(m)
+            self._cap_take_profits(m, ltf=ltf)
         # Re-filter: TP2 cap (4.0R) may have reduced RR
         # RR is now TP2-based, so TP1 cap doesn't affect it
         _post_cap_rr = 1.0 if force else self.min_rr
@@ -344,11 +344,11 @@ class PAEngine:
     # ── TP Cap ──────────────────────────────────────────────────────
 
     @staticmethod
-    def _cap_take_profits(m: ConceptMatch) -> None:
-        """Cap TP1 at max 1.5R, TP2 = first DOL/S/R beyond TP1.
+    def _cap_take_profits(m: ConceptMatch, ltf: str = "15m") -> None:
+        """Cap TP1 at max 1.2R (15m) or 1.5R (higher TFs).
 
-        TP1: nearest DOL target, capped at max 1.5R.
-              If DOL < 1.5R → keep DOL. If DOL > 1.5R → cap to 1.5R.
+        TP1: nearest DOL target, capped at max TP1_R.
+              If DOL < cap → keep DOL. If DOL > cap → cap.
         TP2: first DOL/S/R beyond TP1, capped at 4.0R max.
         Recalculates risk_reward after adjustment.
         """
@@ -360,17 +360,20 @@ class PAEngine:
 
         is_long = m.direction == "long"
 
-        # TP1: nearest DOL, capped at MAX 1.5R (partial close + BE protection)
+        # 15m → tighter TP1 (1.2R) to catch partials before reversal
+        tp1_max_r = 1.2 if ltf in ("15m", "5m") else 1.5
+
+        # TP1: nearest DOL, capped at MAX tp1_max_r (partial close + BE protection)
         if m.take_profit:
             raw_tp1 = m.take_profit[0]
         else:
-            raw_tp1 = m.entry_price + (risk * 1.5 if is_long else -risk * 1.5)
+            raw_tp1 = m.entry_price + (risk * tp1_max_r if is_long else -risk * tp1_max_r)
 
         if is_long:
-            max_tp1 = m.entry_price + risk * 1.5
+            max_tp1 = m.entry_price + risk * tp1_max_r
             tp1 = round(min(raw_tp1, max_tp1), 8)
         else:
-            min_tp1 = m.entry_price - risk * 1.5
+            min_tp1 = m.entry_price - risk * tp1_max_r
             tp1 = round(max(raw_tp1, min_tp1), 8)
 
         # TP2: first DOL target beyond TP1, capped at 4.0R

@@ -33,6 +33,8 @@ class DashboardServer:
         self.app.router.add_get("/", self._index)
         self.app.router.add_get("/api/signals", self._api_signals)
         self.app.router.add_get("/api/stats", self._api_stats)
+        self.app.router.add_get("/api/stats/concepts", self._api_concept_stats)
+        self.app.router.add_get("/api/chart/{signal_id}", self._api_chart)
         self.app.router.add_get("/api/status", self._api_status)
 
     async def start(self):
@@ -91,6 +93,28 @@ class DashboardServer:
         """GET /api/stats — overall signal performance."""
         stats = await self.signal_tracker.get_stats()
         return web.json_response(stats)
+
+    async def _api_concept_stats(self, request: web.Request) -> web.Response:
+        """GET /api/stats/concepts — per-concept performance breakdown."""
+        concepts = await self.signal_tracker.get_concept_stats()
+        return web.json_response({"concepts": concepts})
+
+    async def _api_chart(self, request: web.Request) -> web.Response:
+        """GET /api/chart/{signal_id} — serve chart PNG from DB."""
+        try:
+            signal_id = int(request.match_info["signal_id"])
+        except (ValueError, KeyError):
+            return web.Response(text="Invalid signal ID", status=400)
+
+        chart_data = await self.signal_tracker.get_chart(signal_id)
+        if not chart_data:
+            return web.Response(text="Chart not found", status=404)
+
+        return web.Response(
+            body=chart_data,
+            content_type="image/png",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     async def _api_status(self, request: web.Request) -> web.Response:
         """GET /api/status — bot health check."""

@@ -185,6 +185,7 @@ class TelegramBot:
 
         # Generate chart if scanner has data
         chart_path = None
+        chart_bytes = None
         try:
             if self.scanner and self.scanner.exchange:
                 from notifications.chart_generator import extract_analysis_data, generate_chart
@@ -215,7 +216,11 @@ class TelegramBot:
                 chart_data = extract_analysis_data(signal.pair, df_dict, sig_config, signal)
                 chart_data["timeframe"] = chart_tf.upper()
                 chart_data["score"] = signal.confidence_score
-                chart_path = generate_chart(signal.pair, chart_df, chart_data, signal=signal)
+                result = generate_chart(signal.pair, chart_df, chart_data, signal=signal)
+                if isinstance(result, tuple):
+                    chart_path, chart_bytes = result
+                else:
+                    chart_path = result
         except Exception as e:
             logger.warning("Signal chart generation failed: %s", e, exc_info=True)
 
@@ -242,6 +247,15 @@ class TelegramBot:
                         logger.error("Failed to send signal chart: %s", e, exc_info=True)
                 else:
                     logger.error("Signal chart file not found: %s", chart_path)
+
+            # Save chart to DB for dashboard
+            if chart_bytes and self.scanner and hasattr(self.scanner, "signal_tracker"):
+                try:
+                    await self.scanner.signal_tracker.save_chart(
+                        signal.pair, signal.direction, chart_bytes
+                    )
+                except Exception as e:
+                    logger.warning("Failed to save chart to DB: %s", e)
 
             msg = await self.app.bot.send_message(
                 chat_id=self.chat_id,

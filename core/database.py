@@ -106,6 +106,7 @@ CREATE INDEX IF NOT EXISTS idx_ts_pair ON tracked_signals(pair);
 _MIGRATION_SQL = """
 ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS confidence_breakdown JSONB;
 ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS ai_analysis JSONB;
+ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS chart_data BYTEA;
 """
 
 
