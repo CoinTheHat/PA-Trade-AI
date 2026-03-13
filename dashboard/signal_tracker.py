@@ -569,9 +569,11 @@ class SignalTracker:
         try:
             total = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals") or 0
             active = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'active'") or 0
-            tp1 = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE tp1_hit_at IS NOT NULL") or 0
-            tp2 = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE tp2_hit_at IS NOT NULL") or 0
+            # Final status counts (mutually exclusive)
+            tp1 = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'tp1_hit'") or 0
+            tp2 = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'tp2_hit'") or 0
             sl = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'sl_hit'") or 0
+            be = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'breakeven'") or 0
             expired = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'expired'") or 0
 
             resolved = total - active

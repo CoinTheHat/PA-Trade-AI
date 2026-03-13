@@ -189,7 +189,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--exchange", default="binance")
     p.add_argument("--balance", type=float, default=10000)
     p.add_argument("--risk-pct", type=float, default=1.0)
-    p.add_argument("--fee-pct", type=float, default=0.06)
+    p.add_argument("--fee-pct", type=float, default=0.0065)
     p.add_argument("--save-data", action="store_true")
     p.add_argument("--load-data", default=None)
     p.add_argument("--tp-data", default=None,
