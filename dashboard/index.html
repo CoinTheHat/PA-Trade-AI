@@ -442,16 +442,18 @@
                 document.getElementById('s-tp1').textContent = s.tp1_rate ? s.tp1_rate + '%' : '0%';
                 document.getElementById('s-sl').textContent = s.sl_rate ? s.sl_rate + '%' : '0%';
 
+                const grossR = s.total_pnl_r || 0;
+                const feesR = s.total_fees_r || 0;
+                const netR = grossR - feesR;
+
                 const pnlEl = document.getElementById('s-pnl');
-                const pnlR = s.total_pnl_r || 0;
-                pnlEl.textContent = (pnlR >= 0 ? '+' : '') + pnlR.toFixed(1) + 'R';
-                pnlEl.className = 'value ' + (pnlR >= 0 ? 'green' : 'red');
+                pnlEl.textContent = (netR >= 0 ? '+' : '') + netR.toFixed(1) + 'R';
+                pnlEl.className = 'value ' + (netR >= 0 ? 'green' : 'red');
 
                 document.getElementById('s-rr').textContent = s.avg_rr ? s.avg_rr.toFixed(1) + 'R' : '0R';
 
                 const feesEl = document.getElementById('s-fees');
-                const totalFeesR = s.total_fees_r || 0;
-                feesEl.textContent = '-' + totalFeesR.toFixed(2) + 'R';
+                feesEl.textContent = '-' + feesR.toFixed(2) + 'R';
             } catch (e) { }
         }
 
