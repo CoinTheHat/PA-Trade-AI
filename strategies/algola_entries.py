@@ -156,9 +156,19 @@ def match_fvg_poi_anchored(
                 ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
                 htf_df=htf_df,
             )
-            if len(targets) < 2:
+            if not targets:
                 continue
-            tp1, tp2 = targets[0], targets[1]
+            if len(targets) >= 2:
+                tp1, tp2 = targets[0], targets[1]
+            else:
+                # Single DOL → TP1=1.5R fixed, TP2=DOL if >1.5R
+                single = targets[0]
+                if abs(single - entry) / risk > 1.5:
+                    tp1 = round(entry + risk * 1.5 * dir_int, 8)
+                    tp2 = single
+                else:
+                    tp1 = single
+                    tp2 = round(entry + risk * 2.5 * dir_int, 8)
             tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
             if rr < 2.0:
                 continue
@@ -301,9 +311,18 @@ def match_fvg_retrace(
             ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
             htf_df=htf_df,
         )
-        if len(targets) < 2:
+        if not targets:
             continue
-        tp1, tp2 = targets[0], targets[1]
+        if len(targets) >= 2:
+            tp1, tp2 = targets[0], targets[1]
+        else:
+            single = targets[0]
+            if abs(single - entry) / risk > 1.5:
+                tp1 = round(entry + risk * 1.5 * dir_int, 8)
+                tp2 = single
+            else:
+                tp1 = single
+                tp2 = round(entry + risk * 2.5 * dir_int, 8)
         tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
         if rr < 2.0:
             continue
@@ -459,10 +478,16 @@ def match_displacement_ob(
             )
             if not targets:
                 continue
-            tp1 = targets[0]
-            tp2 = targets[1] if len(targets) > 1 else (
-                entry + risk * 3.0 * dir_int
-            )
+            if len(targets) >= 2:
+                tp1, tp2 = targets[0], targets[1]
+            else:
+                single = targets[0]
+                if abs(single - entry) / risk > 1.5:
+                    tp1 = round(entry + risk * 1.5 * dir_int, 8)
+                    tp2 = single
+                else:
+                    tp1 = single
+                    tp2 = round(entry + risk * 2.5 * dir_int, 8)
             tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
             if rr < 1.5:
                 continue
@@ -630,9 +655,18 @@ def match_ob_retest(
             ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
             htf_df=htf_df,
         )
-        if len(targets) < 2:
+        if not targets:
             continue
-        tp1, tp2 = targets[0], targets[1]
+        if len(targets) >= 2:
+            tp1, tp2 = targets[0], targets[1]
+        else:
+            single = targets[0]
+            if abs(single - entry) / risk > 1.5:
+                tp1 = round(entry + risk * 1.5 * dir_int, 8)
+                tp2 = single
+            else:
+                tp1 = single
+                tp2 = round(entry + risk * 2.5 * dir_int, 8)
         tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
         if rr < 2.0:
             continue
@@ -798,9 +832,18 @@ def match_poi_edge(
             ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
             sub_ltf_df=sub_ltf_df, htf_df=htf_df,
         )
-        if len(targets) < 2:
+        if not targets:
             continue
-        tp1, tp2 = targets[0], targets[1]
+        if len(targets) >= 2:
+            tp1, tp2 = targets[0], targets[1]
+        else:
+            single = targets[0]
+            if abs(single - entry) / risk > 1.5:
+                tp1 = round(entry + risk * 1.5 * dir_int, 8)
+                tp2 = single
+            else:
+                tp1 = single
+                tp2 = round(entry + risk * 2.5 * dir_int, 8)
         tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
         if rr < 2.0:
             continue
@@ -966,9 +1009,18 @@ def match_ftr_retest(
             ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
             htf_df=htf_df,
         )
-        if len(targets) < 2:
+        if not targets:
             continue
-        tp1, tp2 = targets[0], targets[1]
+        if len(targets) >= 2:
+            tp1, tp2 = targets[0], targets[1]
+        else:
+            single = targets[0]
+            if abs(single - entry) / risk > 1.5:
+                tp1 = round(entry + risk * 1.5 * dir_int, 8)
+                tp2 = single
+            else:
+                tp1 = single
+                tp2 = round(entry + risk * 2.5 * dir_int, 8)
         tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
         if rr < 2.0:
             continue
