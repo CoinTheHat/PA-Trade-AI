@@ -35,7 +35,6 @@ from strategies.algola_entries import (
     match_fvg_retrace,
     match_displacement_ob,
     match_ob_retest,
-    match_poi_edge,
     match_ftr_retest,
 )
 
@@ -195,17 +194,13 @@ class PAEngine:
             "fvg_retrace": lambda z, d, c, p, a: match_fvg_retrace(z, d, c, p, a, _self),
             "ftr_retest": lambda z, d, c, p, a: match_ftr_retest(z, d, c, p, a, _self),
             "displacement_ob": lambda z, d, c, p, a: match_displacement_ob(z, d, c, p, a, _self),
-            "poi_edge": lambda z, d, c, p, a: match_poi_edge(z, d, c, p, a, _self),
         }
         # Aliases: config-level concept IDs → PA engine IDs
         _aliases = {
             "sweep_fvg": "fvg_retrace",
             "po3_crypto": "displacement_ob",
-            "breakout_retest": "poi_edge",
             # Legacy → Algola mapping
-            # ftr_retest is now a real matcher (no longer aliased to poi_edge)
             "liq_sweep_reversal": "fvg_retrace",
-            "range_bounce": "poi_edge",
             "po3_amd": "displacement_ob",
         }
         active_concepts = self.config.get("active_concepts")
@@ -284,10 +279,9 @@ class PAEngine:
             logger.debug("PA_DBG: valid=%d → %s score=%d rr=%.2f", len(valid), valid[0].concept_name, valid[0].total_score, valid[0].risk_reward)
 
         # ── Signal Validation: TP1 Collapse + Commission/Slippage check ──
-        # Tight SL strategies: skip R010 (min SL distance) + R016 (commission vs SL)
-        # R016 is too blunt for crypto tight-SL setups (0.5-1.0% SL → 25-50% cost ratio)
+        # R016 (commission vs SL) is too blunt for crypto tight-SL setups (0.5-1.0% SL)
         # R017 (weighted net_rr with 0.33*TP1 + 0.67*TP2) is the real profitability guard
-        _skip_sl_commission = {"displacement_ob", "ob_retest", "poi_edge", "fvg_poi_anchored", "fvg_retrace", "ftr_retest"}
+        # R010 (SL_MIN_DISTANCE) is kept active — must enforce 0.5% min SL
         validated = []
         for m in valid:
             vr = validate_signal(
@@ -300,11 +294,11 @@ class PAEngine:
                 commission_rate=self._commission_rate,
                 slippage_pct=self._slippage_pct,
             )
-            # Skip R010 + R016 for tight-SL concepts; R017 weighted check is sufficient
-            if m.concept_name in _skip_sl_commission and not vr.passed:
+            # Skip only R016 for all concepts; R010 (min SL) stays enforced
+            if not vr.passed:
                 vr.rejections = [
                     r for r in vr.rejections
-                    if r not in (RejectionCode.SL_MIN_DISTANCE, RejectionCode.COMMISSION_EXCEEDS_SL)
+                    if r != RejectionCode.COMMISSION_EXCEEDS_SL
                 ]
                 if not vr.rejections:
                     vr.passed = True
@@ -401,6 +395,14 @@ class PAEngine:
                 tp2 = round(m.entry_price + risk * 4.0, 8)
             else:
                 tp2 = round(m.entry_price - risk * 4.0, 8)
+
+        # Log if cap was applied
+        raw_tp1_r = abs(raw_tp1 - m.entry_price) / risk if risk > 0 else 0
+        if raw_tp1_r > tp1_max_r + 0.01:
+            logger.info(
+                "TP_CAP: %s TP1 %.2fR capped to %.1fR (ltf=%s)",
+                m.concept_name, raw_tp1_r, tp1_max_r, ltf,
+            )
 
         m.take_profit = [tp1, tp2]
 

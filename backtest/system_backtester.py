@@ -190,12 +190,16 @@ class SystemBacktester(Backtester):
         last_sl_time = None  # 4h cooldown after stop loss
 
         replay_total = total_bars - cfg.window_size
+        import sys as _sys
         for i in range(cfg.window_size, total_bars):
-            # Progress log every 500 bars
+            # Progress log every 500 bars — write to stderr so it shows in terminal
+            # even when stdout is redirected to file
             done = i - cfg.window_size
             if done % 500 == 0:
                 pct = done / replay_total * 100
                 print(f"  [{done}/{replay_total}] {pct:.0f}% -- trades: {len(trades)}", flush=True)
+                _sys.stderr.write(f"\r  {pair} [{done}/{replay_total}] {pct:.0f}% -- trades: {len(trades)}  ")
+                _sys.stderr.flush()
 
             bar = ltf_df.iloc[i]
             bar_time = ltf_df.index[i]
@@ -658,6 +662,9 @@ class SystemBacktester(Backtester):
             self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
             balance += pnl
             equity_curve.append(balance)
+
+        _sys.stderr.write(f"\r  {pair} [DONE] 100% -- {len(trades)} trades, balance: {balance:.0f}          \n")
+        _sys.stderr.flush()
 
         strategy_stub = SimpleNamespace(name=result_name)
         return self._build_result(strategy_stub, pair, ltf_key, ltf_df, trades, equity_curve, balance)

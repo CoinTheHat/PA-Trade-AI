@@ -300,8 +300,11 @@ class MarketScanner:
             expiry_timestamp=now + expiry,
         )
 
-    def _setup_to_signal(self, setup: TradeSetup, current_price: float) -> Signal:
-        """Convert a triggered TradeSetup back to Signal for notification."""
+    def _setup_to_signal(self, setup: TradeSetup, current_price: float) -> Optional[Signal]:
+        """Convert a triggered TradeSetup back to Signal for notification.
+        
+        Returns None if the shifted entry invalidates the setup (e.g., SL too tight).
+        """
         metadata = dict(setup.metadata)
         metadata["scan_hierarchy"] = setup.scan_ltf
         metadata["scan_htf"] = setup.scan_htf
@@ -317,16 +320,46 @@ class MarketScanner:
         if tps and setup.stop_loss:
             new_risk = abs(current_price - setup.stop_loss)
             if new_risk > 0:
+                # 1. Enforce minimum SL distance (0.5% default, 1.0% for displacement_ob)
+                min_sl_pct = 0.010 if setup.strategy_name == "PA (displacement_ob)" else 0.005
+                if new_risk / current_price < min_sl_pct:
+                    logger.debug("Monitored setup %s rejected: SL distance %.2f%% < %.1f%%", 
+                                 setup.pair, (new_risk / current_price) * 100, min_sl_pct * 100)
+                    return None
+
+                # 2. Re-cap TP1 and TP2 based on new entry!
+                is_long = setup.direction == "long"
+                tp1_max_r = 1.2 if setup.scan_ltf in ("15m", "5m") else 1.5
+                raw_tp1 = tps[0]
+                
+                if is_long:
+                    max_tp1 = current_price + new_risk * tp1_max_r
+                    tps[0] = round(min(raw_tp1, max_tp1), 8)
+                else:
+                    min_tp1 = current_price - new_risk * tp1_max_r
+                    tps[0] = round(max(raw_tp1, min_tp1), 8)
+                    
+                if len(tps) > 1:
+                    raw_tp2 = tps[1]
+                    if is_long:
+                        max_tp2 = current_price + new_risk * 4.0
+                        tps[1] = round(min(raw_tp2, max_tp2), 8)
+                    else:
+                        min_tp2 = current_price - new_risk * 4.0
+                        tps[1] = round(max(raw_tp2, min_tp2), 8)
+
+                # 3. Collapse TP1 if necessary
                 new_tps, collapsed = collapse_tp1(setup.direction, current_price, tps, risk=new_risk)
                 if collapsed:
                     tps = new_tps
-                    # Recalculate RR based on TP2
-                    if len(tps) >= 2:
-                        rr = round(abs(tps[1] - current_price) / new_risk, 2)
-                    elif tps:
-                        rr = round(abs(tps[0] - current_price) / new_risk, 2)
-                    logger.info("TP1 re-collapsed after entry shift: %s %s → %s (RR %.2f)",
-                                setup.pair, setup.take_profit, tps, rr)
+                    
+                # Recalculate RR based on TP2
+                if len(tps) >= 2:
+                    rr = round(abs(tps[1] - current_price) / new_risk, 2)
+                elif tps:
+                    rr = round(abs(tps[0] - current_price) / new_risk, 2)
+                logger.debug("TP re-capped after entry shift: %s %s → %s (RR %.2f)",
+                            setup.pair, setup.take_profit, tps, rr)
 
         return Signal(
             pair=setup.pair,
@@ -2375,6 +2408,10 @@ class MarketScanner:
             )
 
             signal = self._setup_to_signal(setup, current_price=price)
+            if signal is None:
+                logger.info("Monitored setup %s validation failed on trigger (SL too tight or invalid)", setup.pair)
+                continue
+                
             try:
                 await self._handle_signal(signal)
             except Exception as e:

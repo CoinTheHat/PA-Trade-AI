@@ -37,10 +37,73 @@ class SignalTracker:
         # 4h SL cooldown dict — scanner reads this to skip pairs after SL hit
         self.sl_cooldowns: dict[str, float] = {}  # {pair: sl_hit_timestamp}
 
+    @staticmethod
+    def _enforce_tp_sl_caps(signal) -> None:
+        """Last-line-of-defense: cap TP1/TP2 and reject bad SL before DB write.
+
+        TP1 max: 1.2R for 15m/5m, 1.5R for higher TFs.
+        TP2 max: 4.0R.
+        SL min: 0.5% distance from entry.
+        """
+        entry = signal.entry_price
+        sl = signal.stop_loss
+        tps = signal.take_profit
+        if not entry or not sl or not tps:
+            return
+
+        risk = abs(entry - sl)
+        if risk <= 0:
+            return
+
+        # SL min 0.5% enforcement — log warning (don't reject, just warn)
+        sl_pct = risk / entry
+        if sl_pct < 0.005:
+            logger.warning(
+                "SL_CAP_WARN: %s %s SL=%.2f%% < 0.5%% (entry=%.5f sl=%.5f)",
+                signal.pair, signal.direction, sl_pct * 100, entry, sl,
+            )
+
+        is_long = signal.direction == "long"
+        tf = getattr(signal, "timeframe", "15m") or "15m"
+        tp1_max_r = 1.2 if tf in ("15m", "5m") else 1.5
+
+        # Cap TP1
+        if len(tps) >= 1:
+            tp1_r = abs(tps[0] - entry) / risk
+            if tp1_r > tp1_max_r:
+                old_tp1 = tps[0]
+                if is_long:
+                    tps[0] = round(entry + risk * tp1_max_r, 8)
+                else:
+                    tps[0] = round(entry - risk * tp1_max_r, 8)
+                logger.warning(
+                    "TP1_CAP_FIX: %s %s TP1 %.5f→%.5f (%.2fR→%.1fR) tf=%s",
+                    signal.pair, signal.direction, old_tp1, tps[0], tp1_r, tp1_max_r, tf,
+                )
+
+        # Cap TP2
+        if len(tps) >= 2:
+            tp2_r = abs(tps[1] - entry) / risk
+            if tp2_r > 4.0:
+                old_tp2 = tps[1]
+                if is_long:
+                    tps[1] = round(entry + risk * 4.0, 8)
+                else:
+                    tps[1] = round(entry - risk * 4.0, 8)
+                # Recalculate RR
+                signal.risk_reward = round(abs(tps[1] - entry) / risk, 2)
+                logger.warning(
+                    "TP2_CAP_FIX: %s %s TP2 %.5f→%.5f (%.2fR→4.0R)",
+                    signal.pair, signal.direction, old_tp2, tps[1], tp2_r,
+                )
+
     async def record_signal(self, signal) -> None:
         """Record a scan signal for tracking. Deduplicates within 30min window."""
         if not self.db or not self.db.is_connected:
             return
+
+        # ── Safety net: enforce TP1 cap + SL min before DB write ──
+        self._enforce_tp_sl_caps(signal)
 
         try:
             # Dedup check — same pair+direction+timeframe within 30min

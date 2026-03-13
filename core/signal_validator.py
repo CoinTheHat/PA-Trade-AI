@@ -153,20 +153,26 @@ def collapse_tp1(
 
     # Check minimum distance (0.8%)
     if tp1_dist_pct < min_tp1_dist_pct:
-        # Move TP1 to minimum distance
+        # Move TP1 to minimum distance, but cap at 1.5R max
+        dist_to_use = entry * min_tp1_dist_pct
+        if risk > 0 and (dist_to_use / risk) > 1.5:
+            dist_to_use = risk * 1.5
+            
         if direction == "long":
-            new_tp1 = entry + entry * min_tp1_dist_pct
+            new_tp1 = entry + dist_to_use
         else:
-            new_tp1 = entry - entry * min_tp1_dist_pct
-        logger.debug("TP1 moved: %.2f → %.2f (min dist %.1f%%)", tp1, new_tp1, min_tp1_dist_pct * 100)
+            new_tp1 = entry - dist_to_use
+        logger.debug("TP1 moved: %.2f → %.2f", tp1, new_tp1)
         return [new_tp1] + tps[1:], True
 
     # Check minimum R (1.0R)
     if risk > 0 and tp1_dist / risk < min_tp1_rr:
+        # Move TP1 to minimum R, but cap at 1.5R max
+        r_to_use = min(min_tp1_rr, 1.5)
         if direction == "long":
-            new_tp1 = entry + risk * min_tp1_rr
+            new_tp1 = entry + risk * r_to_use
         else:
-            new_tp1 = entry - risk * min_tp1_rr
+            new_tp1 = entry - risk * r_to_use
         # Make sure new TP1 doesn't exceed TP2
         if len(tps) > 1:
             tp2 = tps[1]
