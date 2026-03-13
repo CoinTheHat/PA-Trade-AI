@@ -1168,7 +1168,7 @@ class PAEngine:
                 "fvg_retrace": -10,
                 "displacement_ob": -8,
                 "poi_edge": -10,
-                "liq_sweep_cisd": -8,
+                "liq_sweep_cisd": -3,  # inherently reversal (sweep → reverse), 5-stage chain confirms
             }
             concept = match.concept_name
             if concept in _REVERSAL_PENALTIES:
