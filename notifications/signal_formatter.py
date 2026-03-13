@@ -31,7 +31,7 @@ CONCEPT_DISPLAY = {
     "ob_retest": "OB Retest",
     "fvg_retrace": "FVG Retrace (CE)",
     "displacement_ob": "Displacement OB",
-    "ftr_retest": "FTR Retest",
+    "liq_sweep_cisd": "Liq Sweep CISD",
     # Disabled
     "fvg_poi_anchored": "FVG+POI Anchored",
     "poi_edge": "POI Edge",

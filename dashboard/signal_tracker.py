@@ -23,8 +23,9 @@ SIGNAL_EXPIRY_DAYS = 7
 DEDUP_MINUTES = 30
 
 # Trading fee per side (taker). Total round-trip = 2x this value.
-# Bitget futures taker: 0.06%, entry + exit = 0.12% total deducted from PnL.
-FEE_PCT_PER_SIDE = 0.06
+# Bitget futures taker: 0.0065% (VIP tier), maker: 0%.
+# Conservative: use taker for both sides. Real round-trip = 0.013%.
+FEE_PCT_PER_SIDE = 0.0065
 
 
 class SignalTracker:
@@ -106,15 +107,17 @@ class SignalTracker:
         self._enforce_tp_sl_caps(signal)
 
         try:
-            # Dedup check — same pair+direction+timeframe within 30min
-            recent = await self.db.fetch_one(
+            # Dedup check — no new signal if same pair+direction already active
+            active_dup = await self.db.fetch_one(
                 """SELECT id FROM tracked_signals
-                   WHERE pair = $1 AND direction = $2 AND timeframe = $3
-                   AND signal_time > NOW() - INTERVAL '30 minutes'
+                   WHERE pair = $1 AND direction = $2
+                   AND status IN ('active', 'tp1_hit')
                    LIMIT 1""",
-                signal.pair, signal.direction, signal.timeframe,
+                signal.pair, signal.direction,
             )
-            if recent:
+            if active_dup:
+                logger.info("Dedup: %s %s already active (signal #%s) — skipping",
+                            signal.pair, signal.direction, active_dup["id"])
                 return
 
             tp_json = json.dumps(signal.take_profit or [])
@@ -250,7 +253,13 @@ class SignalTracker:
                         sig[col] = candle_time
                         any_tp_hit = True
                         tp1_hit_time = tp1_hit_time or candle_time
-                        be_eligible = True
+
+                # Determine if BE is eligible. If TP1 was hit on this EXACT candle,
+                # do not trigger BE immediately unless we are sure it fell back.
+                # Simplest fix: BE is only eligible for future candles, 
+                # or if the candle close is <= entry.
+                is_same_candle = (tp1_hit_time == candle_time)
+                be_eligible = any_tp_hit and (not is_same_candle)
 
                 # ── SL / Breakeven checks AFTER ──
                 if be_eligible:
@@ -258,8 +267,12 @@ class SignalTracker:
                         await self._mark_breakeven(sig, candle_time)
                         return
                 elif not any_tp_hit and low <= sl:
-                    await self._mark_sl_hit(sig, candle_time, sl)
-                    return
+                    if is_same_candle and float(candle["open"]) < tp_list[0]:
+                        # TP1 hit before SL check
+                        pass
+                    else:
+                        await self._mark_sl_hit(sig, candle_time, sl)
+                        return
 
                 # Track best R:R
                 favorable = high - entry
@@ -277,7 +290,9 @@ class SignalTracker:
                         sig[col] = candle_time
                         any_tp_hit = True
                         tp1_hit_time = tp1_hit_time or candle_time
-                        be_eligible = True
+
+                is_same_candle = (tp1_hit_time == candle_time)
+                be_eligible = any_tp_hit and (not is_same_candle)
 
                 # ── SL / Breakeven checks AFTER ──
                 if be_eligible:
@@ -285,8 +300,11 @@ class SignalTracker:
                         await self._mark_breakeven(sig, candle_time)
                         return
                 elif not any_tp_hit and high >= sl:
-                    await self._mark_sl_hit(sig, candle_time, sl)
-                    return
+                    if is_same_candle and float(candle["open"]) > tp_list[0]:
+                        pass
+                    else:
+                        await self._mark_sl_hit(sig, candle_time, sl)
+                        return
 
                 favorable = entry - low
                 rr = favorable / risk if risk > 0 else 0

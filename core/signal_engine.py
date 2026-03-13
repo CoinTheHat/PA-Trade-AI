@@ -16,7 +16,7 @@ from typing import Optional
 import pandas as pd
 
 from core.utils import get_logger
-from core import market_structure, fvg_detector, order_block, liquidity, ftr_detector
+from core import market_structure, fvg_detector, order_block, liquidity
 
 logger = get_logger(__name__)
 
@@ -74,8 +74,6 @@ def run_core_analysis(
         ("ob", lambda: order_block.detect_order_blocks(df, swing_length)),
         ("ob_mitigation", lambda: order_block.check_ob_mitigation(df)),
         ("breaker", lambda: order_block.detect_breaker_blocks(df, swing_length)),
-        ("ftr", lambda: ftr_detector.detect_ftr(df)),
-        ("ftr_mitigation", lambda: ftr_detector.check_ftr_mitigation(df)),
         ("liquidity_pools", lambda: liquidity.detect_liquidity_pools(df, swing_length)),
         ("liquidity_sweep", lambda: liquidity.detect_liquidity_sweep(df)),
         ("equal_hl", lambda: liquidity.detect_equal_highs_lows(df, swing_length)),

@@ -389,7 +389,7 @@ def match_displacement_ob(
             direction = "long" if dir_int == 1 else "short"
             entry = disp["open"]
 
-            # --- MSB validation (3-tier) ---
+            # --- MSB validation (BOS/CHoCH required) ---
             has_msb = False
             disp_idx = disp["index"]
 
@@ -405,19 +405,6 @@ def match_displacement_ob(
                     if dir_int == -1 and (bos_val == -1 or choch_val == -1):
                         has_msb = True
                         break
-
-            # Tier 2: Current trend matches displacement direction
-            if not has_msb and "trend" in df.columns:
-                current_trend = int(df["trend"].values[-1])
-                if current_trend == dir_int:
-                    has_msb = True
-
-            # Tier 3: Strong displacement = implicit structure break
-            # body >= 2.0x ATR AND body_ratio >= 0.70
-            if not has_msb:
-                atr_local = float(df["close"].diff().abs().rolling(14).mean().iloc[-1])
-                if atr_local > 0 and disp["body"] >= atr_local * 2.0 and disp["body_ratio"] >= 0.70:
-                    has_msb = True
 
             if not has_msb:
                 continue
@@ -461,7 +448,13 @@ def match_displacement_ob(
                 "bottom": min(disp["open"], disp["close"]),
                 "midpoint": (disp["open"] + disp["close"]) / 2,
                 "timeframe": tf_key,
+                "age": disp_age,
             })()
+            
+            # Must have impulse and retest (prevent fading momentum directly)
+            if not pa_engine._has_impulse_and_retest(df, disp_zone, atr, min_away_mult=1.0):
+                continue
+                
             sl = pa_engine._structural_sl(direction, entry, disp_zone, df_dict, ctx, atr,
                                           concept_name="displacement_ob")
             if sl is None:
@@ -490,7 +483,7 @@ def match_displacement_ob(
                     tp1 = single
                     tp2 = round(entry + risk * 2.5 * dir_int, 8)
             tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
-            if rr < 1.5:
+            if rr < 1.8:
                 continue
 
             matches.append(ConceptMatch(
@@ -878,181 +871,163 @@ def match_poi_edge(
     return matches
 
 
-def match_ftr_retest(
+def match_liq_sweep_cisd(
     zones: list, df_dict: dict, ctx: dict,
     price: float, atr: float,
     pa_engine,
 ) -> list:
-    """FTR_RETEST: Entry at FTR zone proximal edge on retest.
+    """LIQ_SWEEP_CISD: Liquidity Sweep → CISD → Displacement → Inversed FVG entry.
 
-    FTR (Failure to Return) = impulse → bekleme mumu → continuation.
-    Zone = bekleme mumunun body aralığı. Dar, kesin retest noktası.
+    5-stage sequential ICT model:
+      1. Equal highs/lows form liquidity pool
+      2. Price sweeps the liquidity (wick beyond, close back)
+      3. CISD: candle closes beyond last opposite-direction candle's open
+      4. Displacement creates FVG (imbalance)
+      5. Price retraces to FVG zone — entry at CE (midpoint)
 
-    Setup conditions:
-      1. Active, unmitigated FTR zone (zone_type == "ftr")
-      2. Zone strength >= 1.5 (impulse / ATR)
-      3. Zone width <= 1.5 ATR (FTR zones are tight by nature)
-      4. Price left zone and returned (impulse-retest, min 1.0 ATR away)
-      5. Max 2 touches (fresh zone = stronger)
-      6. BOS/CHoCH or trend alignment on LTF/MTF
-      7. LTF confirmation (engulfing/pinbar) or market conditions
-      8. Entry at proximal edge
+    SL: below sweep low (bullish) or above sweep high (bearish) + ATR buffer.
     """
-    from core.pa_engine import ConceptMatch, CONCEPT_SCORES
-
-    ltf = ctx.get("ltf", "15m")
-    ltf_df = df_dict.get(ltf)
-
-    if ltf_df is None or len(ltf_df) < 20:
-        return []
+    from core.pa_engine import ConceptMatch, Zone, CONCEPT_SCORES
+    from core.cisd_detector import find_cisd_setups
 
     matches = []
+    ltf_df = df_dict.get(ctx["ltf"])
+    mtf_df = df_dict.get(ctx.get("mtf"))
+    if ltf_df is None or len(ltf_df) < 30:
+        return matches
 
-    # Collect FTR zones only
-    ftr_zones = [z for z in zones if z.zone_type == "ftr"]
-    if not ftr_zones:
-        return []
+    bar_high = float(ltf_df["high"].iloc[-1])
+    bar_low = float(ltf_df["low"].iloc[-1])
 
-    for ftr in ftr_zones:
-        # Zone width check — FTR zones should be tight
-        zone_width = ftr.top - ftr.bottom
-        if zone_width <= 0 or zone_width > atr * 1.5:
+    # Search on LTF and MTF
+    for tf_key, df in [(ctx["ltf"], ltf_df), (ctx.get("mtf"), mtf_df)]:
+        if df is None or len(df) < 30:
             continue
 
-        # Strength filter — need real displacement behind the zone
-        if ftr.strength < 1.5:
+        # require_retrace=False: return pending setups (Stages 1-4 done, price
+        # not yet at FVG). The proximity checks below handle Stage 5 in real-time.
+        setups = find_cisd_setups(df, atr, require_retrace=False)
+        if not setups:
             continue
 
-        # Touch count — fresh zones only (max 2)
-        touches = ftr.source_data.get("touches", 0) if ftr.source_data else 0
-        if touches > 2:
-            continue
+        for setup in setups:
+            direction = "long" if setup["direction"] == 1 else "short"
+            dir_int = setup["direction"]
 
-        # Age filter — not too old (max 100 bars)
-        if ftr.age > 100:
-            continue
+            # Entry at FVG CE (Consequent Encroachment)
+            entry = setup["fvg_ce"]
+            fvg_top = setup["fvg_top"]
+            fvg_bot = setup["fvg_bottom"]
 
-        # Price proximity — must be near the zone
-        if not pa_engine._price_in_zone(price, ftr, atr, buffer_mult=0.5):
-            continue
+            # Directional proximity: price must be approaching from the correct side.
+            # For bullish CISD: price must be above or within the FVG (not already below it).
+            # For bearish CISD: price must be below or within the FVG.
+            # Replaced abs(price - entry) > atr*2 because that check passes even when
+            # price is on the wrong side of the FVG (e.g., price > fvg_top + 2*ATR for short).
+            if dir_int == 1:  # long: price should be above fvg_bot and within 3 ATR of fvg_top
+                if price < fvg_bot - atr * 0.3:
+                    continue  # already broken below FVG
+                if price > fvg_top + atr * 3.0:
+                    continue  # too far above — not yet pulling back
+            else:             # short: price should be below fvg_top and within 3 ATR of fvg_bot
+                if price > fvg_top + atr * 0.3:
+                    continue  # already broken above FVG
+                if price < fvg_bot - atr * 3.0:
+                    continue  # too far below — not yet pulling back
 
-        # Impulse-retest: price must have left zone and returned
-        retest_df = df_dict.get(ftr.timeframe, ltf_df)
-        if not pa_engine._has_impulse_and_retest(retest_df, ftr, atr, min_away_mult=1.0):
-            continue
+            # Bar must be touching / entering the FVG zone
+            if not (bar_low <= fvg_top + atr * 0.3 and bar_high >= fvg_bot - atr * 0.3):
+                continue
 
-        direction = "long" if ftr.direction == 1 else "short"
-        dir_int = ftr.direction
-
-        # BOS/CHoCH or trend alignment
-        has_msb = False
-        tf_df = df_dict.get(ftr.timeframe, ltf_df)
-        if tf_df is not None and "bos" in tf_df.columns:
-            recent_bos = tf_df.iloc[-25:]
-            for i in range(len(recent_bos)):
-                bos_val = int(recent_bos["bos"].values[i])
-                choch_val = int(recent_bos["choch"].values[i]) if "choch" in recent_bos.columns else 0
-                if dir_int == 1 and (bos_val == 1 or choch_val == 1):
-                    has_msb = True
-                    break
-                if dir_int == -1 and (bos_val == -1 or choch_val == -1):
-                    has_msb = True
-                    break
-        if not has_msb and tf_df is not None and "trend" in tf_df.columns:
-            current_trend = int(tf_df["trend"].values[-1])
-            if current_trend == dir_int:
-                has_msb = True
-        if not has_msb:
-            continue
-
-        # Entry at proximal edge
-        entry = ftr.top if direction == "long" else ftr.bottom
-
-        # LTF confirmation
-        confirm = pa_engine._get_ltf_confirmation(ltf_df, dir_int)
-
-        # Confluence: OB or FVG overlapping the FTR zone
-        ob_conf = [
-            z for z in zones
-            if z.zone_type == "ob" and z.direction == dir_int
-            and _zones_overlap(ftr, z)
-        ]
-        fvg_conf = [
-            z for z in zones
-            if z.zone_type == "fvg" and z.direction == dir_int
-            and _zones_overlap(ftr, z)
-        ]
-        confluence = ob_conf + fvg_conf
-
-        first_return = touches <= 1
-        market_conds = [
-            first_return and ftr.strength >= 2.0,
-            bool(confluence),
-        ]
-        if confirm is None and sum(market_conds) < 1:
-            continue
-        if confirm is None:
-            confirm = "zone_touch"
-
-        # Structural SL — None means zone too tight, reject
-        sl = pa_engine._structural_sl(direction, entry, ftr, df_dict, ctx, atr)
-        if sl is None:
-            continue
-        risk = abs(entry - sl)
-        if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
-            continue
-
-        # DOL targets
-        mtf_df = df_dict.get(ctx["mtf"])
-        htf_df = df_dict.get(ctx.get("htf"))
-        targets = BaseStrategy.find_dol_targets(
-            direction=dir_int, entry_price=entry, risk=risk,
-            ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
-            htf_df=htf_df,
-        )
-        if not targets:
-            continue
-        if len(targets) >= 2:
-            tp1, tp2 = targets[0], targets[1]
-        else:
-            single = targets[0]
-            if abs(single - entry) / risk > 1.5:
-                tp1 = round(entry + risk * 1.5 * dir_int, 8)
-                tp2 = single
+            # SL: beyond sweep extreme + buffer
+            sl_buffer = atr * 0.3
+            if direction == "long":
+                sweep_sl = setup["sweep_price"] - sl_buffer
             else:
-                tp1 = single
-                tp2 = round(entry + risk * 2.5 * dir_int, 8)
-        tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
-        if rr < 2.0:
-            continue
+                sweep_sl = setup["sweep_price"] + sl_buffer
 
-        trigger = f"FTR Retest: {ftr.timeframe} FTR @ {entry:.2f} [{confirm}]"
-        if first_return:
-            trigger += " [1st touch]"
-        if confluence:
-            trigger += f" [+{'OB' if ob_conf else 'FVG'} confluence]"
+            # Also get structural SL for comparison
+            fvg_zone = Zone(
+                zone_type="fvg",
+                direction=dir_int,
+                top=fvg_top,
+                bottom=fvg_bot,
+                strength=setup["fvg_size_atr"],
+                age=len(df) - 1 - setup["fvg_bar"],
+                timeframe=tf_key,
+                source_data=setup,
+            )
+            structural_sl = pa_engine._structural_sl(direction, entry, fvg_zone, df_dict, ctx, atr)
 
-        matches.append(ConceptMatch(
-            concept_name="ftr_retest",
-            direction=direction,
-            primary_zone=ftr,
-            confluence_zones=confluence,
-            confirmation_type=confirm,
-            entry_price=entry,
-            stop_loss=sl,
-            take_profit=tp_list,
-            risk_reward=rr,
-            base_score=CONCEPT_SCORES.get("ftr_retest", 75),
-            trigger_reason=trigger,
-            metadata={
-                "entry_method": "FTR_RETEST",
-                "ftr_timeframe": ftr.timeframe,
-                "ftr_strength": ftr.strength,
-                "first_return": first_return,
-                "has_msb": has_msb,
-                "touches": touches,
-                "wait_candles": ftr.source_data.get("wait_candles", 0) if ftr.source_data else 0,
-            },
-        ))
+            # Pick the safer (further from entry) SL
+            if structural_sl is not None:
+                if direction == "long":
+                    sl = min(sweep_sl, structural_sl)
+                else:
+                    sl = max(sweep_sl, structural_sl)
+            else:
+                sl = sweep_sl
+
+            risk = abs(entry - sl)
+            if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
+                continue
+
+            # LTF confirmation
+            confirm = pa_engine._get_ltf_confirmation(ltf_df, dir_int)
+            if confirm is None:
+                confirm = "zone_touch"  # sweep+CISD chain is strong confirmation
+
+            # DOL targets
+            htf_df = df_dict.get(ctx.get("htf"))
+            targets = BaseStrategy.find_dol_targets(
+                direction=dir_int, entry_price=entry, risk=risk,
+                ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
+                htf_df=htf_df,
+            )
+            if not targets:
+                continue
+            if len(targets) >= 2:
+                tp1, tp2 = targets[0], targets[1]
+            else:
+                single = targets[0]
+                if abs(single - entry) / risk > 1.5:
+                    tp1 = round(entry + risk * 1.5 * dir_int, 8)
+                    tp2 = single
+                else:
+                    tp1 = single
+                    tp2 = round(entry + risk * 2.5 * dir_int, 8)
+            tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
+            if rr < 2.0:
+                continue
+
+            # Build trigger reason
+            trigger = (
+                f"Liq Sweep CISD: EQ {setup['eq_level']:.2f} → "
+                f"Sweep → CISD → FVG CE @ {entry:.2f} ({tf_key}) [{confirm}]"
+            )
+
+            matches.append(ConceptMatch(
+                concept_name="liq_sweep_cisd",
+                direction=direction,
+                primary_zone=fvg_zone,
+                confirmation_type=confirm,
+                entry_price=entry,
+                stop_loss=sl,
+                take_profit=tp_list,
+                risk_reward=rr,
+                base_score=CONCEPT_SCORES.get("liq_sweep_cisd", 77),
+                trigger_reason=trigger,
+                metadata={
+                    "entry_method": "LIQ_SWEEP_CISD",
+                    "sweep_bar": setup["sweep_bar"],
+                    "sweep_price": setup["sweep_price"],
+                    "eq_level": setup["eq_level"],
+                    "cisd_level": setup["cisd_level"],
+                    "cisd_body_ratio": setup["cisd_body_ratio"],
+                    "fvg_size_atr": setup["fvg_size_atr"],
+                    "confidence": setup["confidence"],
+                    "scoring": setup["scoring"],
+                },
+            ))
 
     return matches

@@ -88,7 +88,7 @@ class Backtester:
     def __init__(
         self,
         slippage_pct: float = 0.05,
-        fee_pct: float = 0.06,
+        fee_pct: float = 0.0065,
         initial_balance: float = 10000.0,
         risk_per_trade_pct: float = 1.0,
         leverage: int = 1,
@@ -519,7 +519,7 @@ class Backtester:
         if sl_hit and tp_hit:
             dist_to_sl = abs(bar_open - sl)
             dist_to_tp = abs(bar_open - target_tp)
-            if dist_to_tp <= dist_to_sl:
+            if dist_to_tp < dist_to_sl:
                 sl_hit = False
             else:
                 tp_hit = False

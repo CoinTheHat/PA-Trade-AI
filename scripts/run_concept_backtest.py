@@ -37,11 +37,11 @@ ALL_CONCEPTS = [
     "ob_retest",
     "liq_sweep_reversal",
     "po3_amd",
-    "ftr_retest",
 ]
 
 # Devre dışı (referans):
-# "ftr_retest", "range_bounce" — poi_edge'e alias'tı, poi_edge devre dışı
+# "ftr_retest" — FTR detector broken, concept removed
+# "range_bounce" — poi_edge'e alias'tı, poi_edge devre dışı
 # "fvg_poi_anchored" — düşük performans (80% BE trap), devre dışı
 # "dragon_fruit", "qml_pattern", "ote_retest", "breaker_retest", "tt3", "failure_swing"
 

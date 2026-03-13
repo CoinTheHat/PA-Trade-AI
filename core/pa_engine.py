@@ -35,7 +35,7 @@ from strategies.algola_entries import (
     match_fvg_retrace,
     match_displacement_ob,
     match_ob_retest,
-    match_ftr_retest,
+    match_liq_sweep_cisd,
 )
 
 logger = get_logger(__name__)
@@ -131,14 +131,15 @@ CONCEPT_SCORES = {
     "displacement_ob":    79,   # Displacement candle open retest — PF 5.08
     "ob_retest":          74,   # Order Block proximal edge retest — classic ICT (was 77, PF 1.94)
     "fvg_retrace":        76,   # FVG CE midpoint — imbalance fill (PF 1.58)
-    "ftr_retest":         65,   # FTR zone proximal edge — DISABLED (PF 0.22)
     "poi_edge":           73,   # POI proximal edge — conservative, highest fill (DISABLED)
+    "liq_sweep_cisd":     77,   # Liq Sweep → CISD → Inversed FVG entry (5-stage chain)
 }
 
 # Concepts that already include certain features — skip double-counting bonuses
 _SKIP_BONUS = {
     "fvg_poi_anchored": {"zone_confluence"},   # FVG+POI overlap IS the concept
     "displacement_ob": {"zone_confluence"},    # Displacement+FVG IS the concept
+    "liq_sweep_cisd": {"zone_confluence"},    # FVG is part of the chain
 }
 
 _MAX_BONUS = 20  # Maximum total bonus on top of base score
@@ -192,8 +193,8 @@ class PAEngine:
             "fvg_poi_anchored": lambda z, d, c, p, a: match_fvg_poi_anchored(z, d, c, p, a, _self),
             "ob_retest": lambda z, d, c, p, a: match_ob_retest(z, d, c, p, a, _self),
             "fvg_retrace": lambda z, d, c, p, a: match_fvg_retrace(z, d, c, p, a, _self),
-            "ftr_retest": lambda z, d, c, p, a: match_ftr_retest(z, d, c, p, a, _self),
             "displacement_ob": lambda z, d, c, p, a: match_displacement_ob(z, d, c, p, a, _self),
+            "liq_sweep_cisd": lambda z, d, c, p, a: match_liq_sweep_cisd(z, d, c, p, a, _self),
         }
         # Aliases: config-level concept IDs → PA engine IDs
         _aliases = {
@@ -243,7 +244,7 @@ class PAEngine:
 
         # Per-concept min RR overrides (match algola_entries.py internal thresholds)
         _concept_min_rr: dict[str, float] = {
-            "displacement_ob": 1.5,
+            "displacement_ob": 1.8,
             "fvg_retrace": 1.8,
         }
 
@@ -339,9 +340,9 @@ class PAEngine:
 
     @staticmethod
     def _cap_take_profits(m: ConceptMatch, ltf: str = "15m") -> None:
-        """Cap TP1 at max 1.2R (15m) or 1.5R (higher TFs).
+        """Cap TP1 at max 1.2R for all TFs.
 
-        TP1: nearest DOL target, capped at max TP1_R.
+        TP1: nearest DOL target, capped at max 1.2R.
               If DOL < cap → keep DOL. If DOL > cap → cap.
         TP2: first DOL/S/R beyond TP1, capped at 4.0R max.
         Recalculates risk_reward after adjustment.
@@ -354,8 +355,8 @@ class PAEngine:
 
         is_long = m.direction == "long"
 
-        # 15m → tighter TP1 (1.2R) to catch partials before reversal
-        tp1_max_r = 1.2 if ltf in ("15m", "5m") else 1.5
+        # Fixed 1.2R cap for all TFs — catch partials before reversal
+        tp1_max_r = 1.2
 
         # TP1: nearest DOL, capped at MAX tp1_max_r (partial close + BE protection)
         if m.take_profit:
@@ -685,7 +686,6 @@ class PAEngine:
     ) -> list[Zone]:
         from core.order_block import get_active_obs, get_active_breakers
         from core.fvg_detector import get_active_fvgs
-        from core.ftr_detector import get_active_ftrs
         from core.structure_patterns import get_active_qml
         from core.sr_channels import get_sr_channels
         from core.ote_detector import get_active_otes
@@ -757,22 +757,6 @@ class PAEngine:
                     ))
             except Exception as e:
                 logger.warning("FVG collection failed on %s: %s", tf_key, e)
-
-            # FTR zones
-            try:
-                for ftr in get_active_ftrs(df, lookback=n)[:6]:
-                    zones.append(Zone(
-                        zone_type="ftr",
-                        direction=ftr["direction"],
-                        top=ftr["top"],
-                        bottom=ftr["bottom"],
-                        strength=ftr.get("strength", 1.0),
-                        age=ftr.get("age", 0),
-                        timeframe=tf_key,
-                        source_data=ftr,
-                    ))
-            except Exception as e:
-                logger.warning("FTR collection failed on %s: %s", tf_key, e)
 
             # QML
             try:
@@ -1182,9 +1166,9 @@ class PAEngine:
                 "fvg_poi_anchored": -8,
                 "ob_retest": -8,
                 "fvg_retrace": -10,
-                "ftr_retest": -8,
                 "displacement_ob": -8,
                 "poi_edge": -10,
+                "liq_sweep_cisd": -8,
             }
             concept = match.concept_name
             if concept in _REVERSAL_PENALTIES:
@@ -1377,9 +1361,17 @@ class PAEngine:
             breakdown["weak_confirm"] = -2
         elif match.confirmation_type == "zone_touch":
             # displacement_ob uses zone_touch by default (displacement candle IS confirmation)
+            # displacement_ob: displacement candle IS the confirmation — mild penalty.
+            # liq_sweep_cisd: 5-stage sequential chain (eq → sweep → CISD → FVG → retrace)
+            # provides structural confirmation equivalent to LTF confirmation; -3 only.
             if match.concept_name == "displacement_ob":
-                score -= 3
-                breakdown["no_confirm"] = -3
+                score -= 8
+                breakdown["no_confirm"] = -8
+            elif match.concept_name == "liq_sweep_cisd":
+                # 5-stage sequential chain = güçlü structural confirmation
+                # 77 - 5 = 72 > 70 min_score
+                score -= 5
+                breakdown["no_confirm"] = -5
             elif match.concept_name == "fvg_poi_anchored":
                 # Dual confluence (FVG+OB overlap) acts as confirmation
                 score -= 5
