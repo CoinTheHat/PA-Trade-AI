@@ -33,14 +33,16 @@ from strategies.base_strategy import calc_atr, BaseStrategy
 logger = get_logger(__name__)
 
 
-def _collapse_tp1(entry: float, sl: float, tp1: float, tp2: float, risk: float) -> tuple[list[float], float]:
+def _collapse_tp1(entry: float, sl: float, tp1: float, tp2: float, risk: float,
+                  concept_name: str = "") -> tuple[list[float], float]:
     """Collapse TP1 into TP2 if TP1 is too close to entry.
 
     Delegates to core.signal_validator.collapse_tp1 (single source of truth).
     Returns (take_profit_list, rr) where rr is based on the final TP structure.
     """
     direction = "long" if tp1 > entry else "short"
-    new_tps, collapsed = _sv_collapse_tp1(direction, entry, [tp1, tp2], risk=risk)
+    new_tps, collapsed = _sv_collapse_tp1(direction, entry, [tp1, tp2], risk=risk,
+                                           concept_name=concept_name)
     # Calculate RR based on TP2 (or the remaining target)
     final_tp = new_tps[-1] if new_tps else tp2
     rr = abs(final_tp - entry) / risk if risk > 0 else 0
@@ -482,7 +484,25 @@ def match_displacement_ob(
                 else:
                     tp1 = single
                     tp2 = round(entry + risk * 2.5 * dir_int, 8)
-            tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
+            # TP1 floor: minimum 1.0R from entry
+            tp1_dist = abs(tp1 - entry)
+            tp1_correct_side = (dir_int == 1 and tp1 > entry) or (dir_int == -1 and tp1 < entry)
+            if risk > 0 and (not tp1_correct_side or tp1_dist / risk < 1.0):
+                tp1 = round(entry + risk * 1.5 * dir_int, 8)
+                if abs(tp2 - entry) <= abs(tp1 - entry):
+                    tp2 = round(entry + risk * 2.5 * dir_int, 8)
+
+            tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk,
+                                        concept_name="displacement_ob")
+
+            # Safety: ensure at least 2 TPs
+            if len(tp_list) < 2:
+                if len(tp_list) == 1:
+                    fallback_tp2 = round(entry + risk * 2.5 * dir_int, 8)
+                    tp_list.append(fallback_tp2)
+                else:
+                    continue
+
             if rr < 1.8:
                 continue
 
@@ -936,7 +956,7 @@ def match_liq_sweep_cisd(
                     continue  # too far below — not yet pulling back
 
             # Bar must be touching / entering the FVG zone
-            if not (bar_low <= fvg_top + atr * 0.3 and bar_high >= fvg_bot - atr * 0.3):
+            if not (bar_low <= fvg_top + atr * 0.5 and bar_high >= fvg_bot - atr * 0.5):
                 continue
 
             # SL: beyond sweep extreme + buffer
@@ -959,17 +979,23 @@ def match_liq_sweep_cisd(
             )
             structural_sl = pa_engine._structural_sl(direction, entry, fvg_zone, df_dict, ctx, atr)
 
-            # Pick the safer (further from entry) SL
+            # SL: prefer sweep-based SL. Only use structural_sl if it's
+            # between entry and sweep_sl (tighter, not wider).
+            sl = sweep_sl
             if structural_sl is not None:
                 if direction == "long":
-                    sl = min(sweep_sl, structural_sl)
+                    if structural_sl > sweep_sl and structural_sl < entry:
+                        sl = structural_sl
                 else:
-                    sl = max(sweep_sl, structural_sl)
-            else:
-                sl = sweep_sl
+                    if structural_sl < sweep_sl and structural_sl > entry:
+                        sl = structural_sl
 
             risk = abs(entry - sl)
-            if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
+            if risk <= 0:
+                continue
+            # For CISD: skip atr*0.2 min check (tight geometry) and
+            # raise max SL to 3% (sweep-based SL is well-defined).
+            if risk / entry > 0.03:
                 continue
 
             # LTF confirmation
@@ -984,11 +1010,9 @@ def match_liq_sweep_cisd(
                 ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
                 htf_df=htf_df,
             )
-            if not targets:
-                continue
-            if len(targets) >= 2:
+            if targets and len(targets) >= 2:
                 tp1, tp2 = targets[0], targets[1]
-            else:
+            elif targets and len(targets) == 1:
                 single = targets[0]
                 if abs(single - entry) / risk > 1.5:
                     tp1 = round(entry + risk * 1.5 * dir_int, 8)
@@ -996,7 +1020,14 @@ def match_liq_sweep_cisd(
                 else:
                     tp1 = single
                     tp2 = round(entry + risk * 2.5 * dir_int, 8)
-            tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
+            else:
+                # Fallback: no DOL found — use fixed RR multiples.
+                # 5-stage chain has strong structural basis; risk-based TPs
+                # are acceptable when no liquidity draw is nearby.
+                tp1 = round(entry + risk * 1.5 * dir_int, 8)
+                tp2 = round(entry + risk * 2.5 * dir_int, 8)
+            tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk,
+                                        concept_name="liq_sweep_cisd")
             if rr < 2.0:
                 continue
 

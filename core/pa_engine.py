@@ -132,13 +132,13 @@ CONCEPT_SCORES = {
     "ob_retest":          74,   # Order Block proximal edge retest — classic ICT (was 77, PF 1.94)
     "fvg_retrace":        76,   # FVG CE midpoint — imbalance fill (PF 1.58)
     "poi_edge":           73,   # POI proximal edge — conservative, highest fill (DISABLED)
-    "liq_sweep_cisd":     77,   # Liq Sweep → CISD → Inversed FVG entry (5-stage chain)
+    "liq_sweep_cisd":     82,   # Liq Sweep → CISD → Inversed FVG entry (5-stage chain)
 }
 
 # Concepts that already include certain features — skip double-counting bonuses
 _SKIP_BONUS = {
     "fvg_poi_anchored": {"zone_confluence"},   # FVG+POI overlap IS the concept
-    "displacement_ob": {"zone_confluence"},    # Displacement+FVG IS the concept
+    "displacement_ob": {"zone_confluence", "displacement"},  # Displacement+FVG IS the concept
     "liq_sweep_cisd": {"zone_confluence"},    # FVG is part of the chain
 }
 
@@ -294,6 +294,7 @@ class PAEngine:
                 atr=atr,
                 commission_rate=self._commission_rate,
                 slippage_pct=self._slippage_pct,
+                concept_name=m.concept_name,
             )
             # Skip R016 for all concepts; skip R010 for liq_sweep_cisd
             # (5-stage chain uses sweep-level SL which can be < 0.5% on BTC 15m)
@@ -1282,7 +1283,7 @@ class PAEngine:
                     breakdown["recent_sweep"] = 4
 
         # ── Displacement bonus ──
-        if ltf_df is not None:
+        if ltf_df is not None and "displacement" not in skip:
             from core.candle_patterns import has_displacement
             if has_displacement(ltf_df, dir_int, lookback=5):
                 score += 3
@@ -1373,9 +1374,9 @@ class PAEngine:
                 breakdown["no_confirm"] = -8
             elif match.concept_name == "liq_sweep_cisd":
                 # 5-stage sequential chain = güçlü structural confirmation
-                # 77 - 5 = 72 > 70 min_score
-                score -= 5
-                breakdown["no_confirm"] = -5
+                # 82 - 3 = 79 > 70 min_score
+                score -= 3
+                breakdown["no_confirm"] = -3
             elif match.concept_name == "fvg_poi_anchored":
                 # Dual confluence (FVG+OB overlap) acts as confirmation
                 score -= 5
