@@ -240,7 +240,7 @@ class PAEngine:
                     info += f",REJ={rejected}"
                 info += ")"
                 details.append(info)
-            logger.debug("PA_DBG: raw=%d | %s", len(matches), details)
+            logger.info("PA_DBG: raw=%d | %s", len(matches), details)
 
         # Per-concept min RR overrides (match algola_entries.py internal thresholds)
         _concept_min_rr: dict[str, float] = {
@@ -260,7 +260,7 @@ class PAEngine:
             ]
 
         if matches and not valid:
-            logger.debug("PA_DBG: ALL FILTERED — min_rr=%s, min_score=%s", self.min_rr, self.min_score)
+            logger.info("PA_DBG: ALL FILTERED — min_rr=%s, min_score=%s", self.min_rr, self.min_score)
 
         valid.sort(key=lambda m: -m.total_score)
 
@@ -277,7 +277,7 @@ class PAEngine:
         ]
 
         if valid:
-            logger.debug("PA_DBG: valid=%d → %s score=%d rr=%.2f", len(valid), valid[0].concept_name, valid[0].total_score, valid[0].risk_reward)
+            logger.info("PA_DBG: valid=%d → %s score=%d rr=%.2f", len(valid), valid[0].concept_name, valid[0].total_score, valid[0].risk_reward)
 
         # ── Signal Validation: TP1 Collapse + Commission/Slippage check ──
         # R016 (commission vs SL) is too blunt for crypto tight-SL setups (0.5-1.0% SL)
