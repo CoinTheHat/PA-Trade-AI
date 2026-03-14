@@ -617,7 +617,7 @@ class SignalTracker:
             expired = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'expired'") or 0
 
             resolved = total - active
-            win_rate = round((tp1 + tp2) / resolved * 100, 1) if resolved > 0 else 0
+            win_rate = round((tp1 + tp2 + be) / resolved * 100, 1) if resolved > 0 else 0
             sl_rate = round(sl / resolved * 100, 1) if resolved > 0 else 0
             be_rate = round(be / resolved * 100, 1) if resolved > 0 else 0
 
@@ -700,7 +700,7 @@ class SignalTracker:
                 total = r["total"]
                 wins = r["wins"]
                 resolved = wins + r["losses"] + r["be"]
-                wr = round(wins / resolved * 100, 1) if resolved > 0 else 0
+                wr = round((wins + r["be"]) / resolved * 100, 1) if resolved > 0 else 0
                 result.append({
                     "concept": name,
                     "total": total,
