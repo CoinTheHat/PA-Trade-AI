@@ -328,7 +328,7 @@ def _find_displacement_candle(
         # Displacement criteria: large body + small wicks
         if body < atr_val * atr_mult:
             continue
-        if body_ratio < 0.6:
+        if body_ratio < 0.7:
             continue
 
         # Direction check

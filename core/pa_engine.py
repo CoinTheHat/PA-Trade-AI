@@ -1385,6 +1385,27 @@ class PAEngine:
                 match.metadata["score_breakdown"] = {"rejected": "zone_touch_no_confirm"}
                 return
 
+        # ── Killzone / session bonus (ICT killzones: London, NY) ──
+        # London 02:00-05:00 EST, NY 07:00-11:00 EST → +3 bonus
+        # Crypto also benefits from these windows (institutional volume peaks)
+        from datetime import timezone as _tz
+        signal_time = None
+        if df_dict:
+            ltf_key = ctx.get("ltf", "")
+            _ltf = df_dict.get(ltf_key)
+            if _ltf is not None and len(_ltf) > 0:
+                last_ts = _ltf.index[-1]
+                if hasattr(last_ts, "hour"):
+                    signal_time = last_ts
+        if signal_time is not None:
+            # Convert to EST (UTC-5) for killzone check
+            utc_hour = signal_time.hour if hasattr(signal_time, "hour") else 12
+            est_hour = (utc_hour - 5) % 24
+            # London: 02-05 EST, NY: 07-11 EST
+            if (2 <= est_hour < 5) or (7 <= est_hour < 11):
+                score += 3
+                breakdown["killzone"] = 3
+
         # ── Apply bonus cap (dynamic, based on bias alignment) ──
         # Cap applied AFTER all bonuses (including confirmation) to prevent bypass
         _BIAS_CAP = {4: 20, 3: 18, 2: 15, 1: 12, 0: 10}

@@ -25,7 +25,7 @@ DEFAULT_PARAMS = {
     "eq_sweep_tolerance": 0.008,   # max distance between eq level and sweep price
                                    # Raised 0.005→0.008: pool level (single swing) vs eq_level
                                    # (cluster average) can diverge 0.5-0.8% on BTC.
-    "max_cisd_bars": 8,            # max bars after sweep for CISD confirmation
+    "max_cisd_bars": 5,            # max bars after sweep for CISD confirmation (ideal: 1-2)
     "max_fvg_bars": 10,            # max bars after CISD for FVG formation
     "max_retrace_bars": 20,        # max bars after FVG for price retrace (historical scan)
     "max_fvg_age_bars": 60,        # max bars since FVG formation for pending setups
@@ -43,6 +43,7 @@ def find_cisd_setups(
     params: dict | None = None,
     volume_available: bool = True,
     require_retrace: bool = False,
+    htf_trend: int = 0,
 ) -> list[dict]:
     """Find valid Liquidity Sweep → CISD → FVG (→ optional Retrace) chains.
 
@@ -194,8 +195,17 @@ def find_cisd_setups(
         # Displacement strength: consecutive large-body candles after CISD
         disp_strength = _displacement_strength(open_vals, close_vals, high_vals, low_vals, cisd_bar, direction, fvg_bar)
 
-        # HTF alignment placeholder — will be filled by matcher from ctx
-        htf_score = 5.0  # neutral default
+        # HTF alignment scoring from real trend data
+        if htf_trend == direction:
+            htf_score = 10.0   # aligned
+        elif htf_trend == 0:
+            htf_score = 5.0    # neutral
+        else:
+            htf_score = 1.0    # counter-trend
+
+        # Sweep depth penalty: > 2.0 ATR may be liquidity run, not sweep
+        if sweep_depth_atr > 2.0:
+            htf_score = max(htf_score - 3.0, 0.0)
 
         # Volume score
         vol_score = 5.0  # neutral default
@@ -289,19 +299,41 @@ def _find_cisd_level(
     sweep_bar: int,
     direction: int,
 ) -> float | None:
-    """Find the CISD level — the open of the last opposite-direction candle before sweep.
+    """Find the CISD level — the open of the opposite-direction candle SERIES before sweep.
 
-    For bullish (direction=1): last bearish candle (close < open) before sweep → its open price
-    For bearish (direction=-1): last bullish candle (close > open) before sweep → its open price
+    ICT definition: the open of the candle that STARTED the most recent
+    opposite-direction delivery series, not just the last single candle.
+
+    For bullish (direction=1): find bearish candle series before sweep → open of FIRST candle
+    For bearish (direction=-1): find bullish candle series before sweep → open of FIRST candle
     """
+    # Step 1: find the last opposite candle (end of the series)
+    series_end = None
     for i in range(sweep_bar, max(sweep_bar - 10, -1), -1):
         o = float(open_vals[i])
         c = float(close_vals[i])
         if direction == 1 and c < o:  # bearish candle
-            return o
+            series_end = i
+            break
         if direction == -1 and c > o:  # bullish candle
-            return o
-    return None
+            series_end = i
+            break
+    if series_end is None:
+        return None
+
+    # Step 2: walk back to find the START of this consecutive series
+    series_start = series_end
+    for i in range(series_end - 1, max(sweep_bar - 10, -1), -1):
+        o = float(open_vals[i])
+        c = float(close_vals[i])
+        if direction == 1 and c < o:  # still bearish
+            series_start = i
+        elif direction == -1 and c > o:  # still bullish
+            series_start = i
+        else:
+            break  # series broken
+
+    return float(open_vals[series_start])
 
 
 def _find_cisd_confirmation(

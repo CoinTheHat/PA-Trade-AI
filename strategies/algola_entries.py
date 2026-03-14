@@ -391,6 +391,14 @@ def match_displacement_ob(
             direction = "long" if dir_int == 1 else "short"
             entry = disp["open"]
 
+            # --- Premium/Discount filter (ICT golden rule) ---
+            # Long only in discount (pd=1), short only in premium (pd=-1)
+            pd_val = ctx.get("premium_discount", 0)
+            if dir_int == 1 and pd_val == -1:
+                continue  # long in premium → skip
+            if dir_int == -1 and pd_val == 1:
+                continue  # short in discount → skip
+
             # --- MSB validation (BOS/CHoCH required) ---
             has_msb = False
             disp_idx = disp["index"]
@@ -409,6 +417,20 @@ def match_displacement_ob(
                         break
 
             if not has_msb:
+                continue
+
+            # --- Liquidity sweep required before displacement ---
+            # Without sweep, displacement is just volatility, not institutional
+            has_sweep = False
+            if "sweep" in df.columns:
+                sweep_lookback = max(0, disp_idx - 20)
+                for si in range(sweep_lookback, disp_idx + 1):
+                    sv = int(df["sweep"].values[si])
+                    # Sellside sweep (sv=-1) → bullish; buyside sweep (sv=1) → bearish
+                    if (dir_int == 1 and sv == -1) or (dir_int == -1 and sv == 1):
+                        has_sweep = True
+                        break
+            if not has_sweep:
                 continue
 
             # FVG must exist near the displacement
@@ -571,6 +593,14 @@ def match_ob_retest(
     # OB zones only — including HTF (unlike poi_edge which excludes HTF)
     ob_zones = [z for z in zones if z.zone_type == "ob"]
 
+    # --- Premium/Discount filter (ICT golden rule) ---
+    pd_val = ctx.get("premium_discount", 0)
+
+    # --- Preload active breaker blocks for conflict check ---
+    from core.order_block import get_active_breakers
+    breaker_df = df_dict.get(ctx["ltf"], ltf_df)
+    active_breakers = get_active_breakers(breaker_df) if "breaker" in breaker_df.columns else []
+
     for ob in ob_zones:
         # Quality: strength >= 0.45 (volume-backed OBs more reliable)
         if ob.strength < 0.45:
@@ -580,6 +610,23 @@ def match_ob_retest(
             continue
         # Freshness: skip stale OBs
         if ob.age > 100:
+            continue
+
+        # Premium/Discount: long only in discount, short only in premium
+        if ob.direction == 1 and pd_val == -1:
+            continue  # bullish OB in premium → skip
+        if ob.direction == -1 and pd_val == 1:
+            continue  # bearish OB in discount → skip
+
+        # Breaker block conflict: skip if opposing breaker overlaps this OB
+        breaker_conflict = False
+        for brk in active_breakers:
+            if brk["direction"] == -ob.direction:
+                # Check zone overlap
+                if ob.bottom <= brk["top"] and ob.top >= brk["bottom"]:
+                    breaker_conflict = True
+                    break
+        if breaker_conflict:
             continue
 
         # First return emphasis — OBs weaken after multiple touches
@@ -926,7 +973,8 @@ def match_liq_sweep_cisd(
 
         # require_retrace=False: return pending setups (Stages 1-4 done, price
         # not yet at FVG). The proximity checks below handle Stage 5 in real-time.
-        setups = find_cisd_setups(df, atr, require_retrace=False)
+        setups = find_cisd_setups(df, atr, require_retrace=False,
+                                  htf_trend=ctx.get("htf_trend", 0))
         if not setups:
             continue
 
