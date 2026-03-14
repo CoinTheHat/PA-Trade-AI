@@ -65,8 +65,7 @@ class SignalTracker:
             )
 
         is_long = signal.direction == "long"
-        tf = getattr(signal, "timeframe", "15m") or "15m"
-        tp1_max_r = 1.2 if tf in ("15m", "5m") else 1.5
+        tp1_max_r = 1.2
 
         # Cap TP1
         if len(tps) >= 1:
@@ -98,26 +97,36 @@ class SignalTracker:
                     signal.pair, signal.direction, old_tp2, tps[1], tp2_r,
                 )
 
-    async def record_signal(self, signal) -> None:
-        """Record a scan signal for tracking. Deduplicates within 30min window."""
+    async def record_signal(self, signal, shadow=False) -> None:
+        """Record a scan signal for tracking. Deduplicates within 30min window.
+
+        Args:
+            shadow: If truthy, record with status='shadow' for outcome tracking
+                    without affecting dashboard stats or Telegram notifications.
+        """
         if not self.db or not self.db.is_connected:
             return
 
         # ── Safety net: enforce TP1 cap + SL min before DB write ──
         self._enforce_tp_sl_caps(signal)
 
+        initial_status = "shadow" if shadow else "active"
+
+        # Dedup statuses depend on whether this is a shadow or normal signal
+        dedup_statuses = ("shadow", "shadow_tp1") if shadow else ("active", "tp1_hit")
+
         try:
-            # Dedup check — no new signal if same pair+direction already active
+            # Dedup check — no new signal if same pair+direction already active/shadow
             active_dup = await self.db.fetch_one(
                 """SELECT id FROM tracked_signals
                    WHERE pair = $1 AND direction = $2
-                   AND status IN ('active', 'tp1_hit')
+                   AND status IN ($3, $4)
                    LIMIT 1""",
-                signal.pair, signal.direction,
+                signal.pair, signal.direction, dedup_statuses[0], dedup_statuses[1],
             )
             if active_dup:
-                logger.info("Dedup: %s %s already active (signal #%s) — skipping",
-                            signal.pair, signal.direction, active_dup["id"])
+                logger.info("Dedup: %s %s already %s (signal #%s) — skipping",
+                            signal.pair, signal.direction, initial_status, active_dup["id"])
                 return
 
             tp_json = json.dumps(signal.take_profit or [])
@@ -127,9 +136,9 @@ class SignalTracker:
                 """INSERT INTO tracked_signals
                    (pair, direction, entry_price, stop_loss, take_profit,
                     risk_reward, confidence, strategy_name, timeframe, signal_time,
-                    confidence_breakdown, ai_analysis)
+                    confidence_breakdown, ai_analysis, status)
                    VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10,
-                           $11::jsonb, $12::jsonb)""",
+                           $11::jsonb, $12::jsonb, $13)""",
                 signal.pair,
                 signal.direction,
                 signal.entry_price,
@@ -142,8 +151,10 @@ class SignalTracker:
                 signal.timestamp or datetime.now(timezone.utc),
                 bd_json,
                 ai_json,
+                initial_status,
             )
-            logger.info("Tracked signal: %s %s (conf=%d)", signal.pair, signal.direction, signal.confidence_score)
+            label = "SHADOW signal" if shadow else "Tracked signal"
+            logger.info("%s: %s %s (conf=%d)", label, signal.pair, signal.direction, signal.confidence_score)
         except Exception as e:
             logger.error("Failed to record tracked signal: %s", e)
 
@@ -158,7 +169,7 @@ class SignalTracker:
 
         try:
             active = await self.db.fetch(
-                "SELECT * FROM tracked_signals WHERE status IN ('active', 'tp1_hit') ORDER BY signal_time DESC"
+                "SELECT * FROM tracked_signals WHERE status IN ('active', 'tp1_hit', 'shadow', 'shadow_tp1') ORDER BY signal_time DESC"
             )
         except Exception as e:
             logger.error("Failed to fetch active signals: %s", e)
@@ -188,15 +199,27 @@ class SignalTracker:
                     continue
 
                 for sig in signals:
-                    await self._check_signal(sig, df)
+                    try:
+                        await self._check_signal(sig, df)
+                    except Exception as e:
+                        logger.error("_check_signal EXCEPTION for #%s %s: %s", sig.get("id", "?"), pair, e, exc_info=True)
             except Exception as e:
-                logger.error("Outcome check failed for %s: %s", pair, e)
+                logger.error("Outcome check failed for %s: %s", pair, e, exc_info=True)
 
     async def _check_signal(self, sig: dict, df) -> None:
         """Check a single signal against candle data."""
+        # Shadow signals use shadow-prefixed statuses
+        self._is_shadow = sig["status"].startswith("shadow")
+
         signal_time = sig["signal_time"]
         if signal_time.tzinfo is None:
             signal_time = signal_time.replace(tzinfo=timezone.utc)
+
+        logger.debug(
+            "OUTCOME_CHECK #%s %s %s status=%s | df=%d bars, last=%s",
+            sig["id"], sig["pair"], sig["direction"], sig["status"],
+            len(df), df.index[-1] if len(df) > 0 else "empty",
+        )
 
         direction = sig["direction"]
         sl = sig["stop_loss"]
@@ -214,6 +237,8 @@ class SignalTracker:
 
         recent = df[df.index >= signal_time]
         if recent.empty:
+            logger.debug("OUTCOME_CHECK #%s: no candles after signal_time %s (df range %s to %s)",
+                         sig["id"], signal_time, df.index[0] if len(df) > 0 else "?", df.index[-1] if len(df) > 0 else "?")
             # Check expiry
             age = datetime.now(timezone.utc) - signal_time
             if age.days >= SIGNAL_EXPIRY_DAYS:
@@ -361,16 +386,19 @@ class SignalTracker:
                 pnl_pct = round(this_tp_pnl, 2)
 
         col = f"tp{tp_num}_hit_at"
+        is_shadow = getattr(self, "_is_shadow", False)
+        status_val = f"shadow_tp{tp_num}" if is_shadow else f"tp{tp_num}_hit"
         try:
             await self.db.execute(
                 f"""UPDATE tracked_signals
                     SET {col} = $1, status = $2, pnl_pct = $3, exit_price = $4
                     WHERE id = $5""",
-                hit_time, f"tp{tp_num}_hit", pnl_pct, tp_price, sig["id"],
+                hit_time, status_val, pnl_pct, tp_price, sig["id"],
             )
+            prefix = "SHADOW " if is_shadow else ""
             logger.info(
-                "Signal #%d %s: TP%d hit at %s (PnL: %.2f%%) | stop → %.4f (BE in memory)",
-                sig["id"], sig["pair"], tp_num, tp_price, pnl_pct, entry,
+                "%sSignal #%d %s: TP%d hit at %s (PnL: %.2f%%) | stop → %.4f (BE in memory)",
+                prefix, sig["id"], sig["pair"], tp_num, tp_price, pnl_pct, entry,
             )
         except Exception as e:
             logger.error("Failed to mark TP hit: %s", e)
@@ -381,11 +409,11 @@ class SignalTracker:
         tp_raw = sig["take_profit"]
         tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
 
-        # 1/3 closed at TP1 (profit locked), 2/3 closed at entry (0)
+        # BE = TP1 was hit (1/3 partial closed), then price returned to entry.
         # PnL = TP1 profit / 3  (aligned with backtest: 1/3 partial close)
-        # Fees are calculated separately on dashboard
+        # Always calculate from TP1 — BE by definition means TP1 was hit.
         pnl_pct = 0.0
-        if tp_list and (sig.get("tp1_hit_at") is not None or sig.get("status") == "tp1_hit"):
+        if tp_list:
             tp1 = tp_list[0]
             if sig["direction"] == "long":
                 tp1_pnl = (tp1 - entry) / entry * 100
@@ -393,16 +421,19 @@ class SignalTracker:
                 tp1_pnl = (entry - tp1) / entry * 100
             pnl_pct = round(tp1_pnl / 3, 2)
 
+        is_shadow = getattr(self, "_is_shadow", False)
+        status_val = "shadow_be" if is_shadow else "breakeven"
         try:
             await self.db.execute(
                 """UPDATE tracked_signals
-                   SET status = 'breakeven', pnl_pct = $1, exit_price = $2
-                   WHERE id = $3""",
-                pnl_pct, entry, sig["id"],
+                   SET status = $1, pnl_pct = $2, exit_price = $3
+                   WHERE id = $4""",
+                status_val, pnl_pct, entry, sig["id"],
             )
+            prefix = "SHADOW " if is_shadow else ""
             logger.info(
-                "Signal #%d %s: Breakeven at entry (TP1 profit kept: %.2f%%)",
-                sig["id"], sig["pair"], pnl_pct,
+                "%sSignal #%d %s: Breakeven at entry (TP1 profit kept: %.2f%%)",
+                prefix, sig["id"], sig["pair"], pnl_pct,
             )
         except Exception as e:
             logger.error("Failed to mark breakeven: %s", e)
@@ -417,21 +448,25 @@ class SignalTracker:
         else:
             pnl_pct = round((entry - sl_price) / entry * 100, 2)
 
+        is_shadow = getattr(self, "_is_shadow", False)
+        status_val = "shadow_sl" if is_shadow else "sl_hit"
         try:
             await self.db.execute(
                 """UPDATE tracked_signals
-                   SET sl_hit_at = $1, status = 'sl_hit', pnl_pct = $2, exit_price = $3
-                   WHERE id = $4""",
-                hit_time, pnl_pct, sl_price, sig["id"],
+                   SET sl_hit_at = $1, status = $2, pnl_pct = $3, exit_price = $4
+                   WHERE id = $5""",
+                hit_time, status_val, pnl_pct, sl_price, sig["id"],
             )
+            prefix = "SHADOW " if is_shadow else ""
             logger.info(
-                "Signal #%d %s: SL hit at %s (PnL: %.2f%%)",
-                sig["id"], sig["pair"], sl_price, pnl_pct,
+                "%sSignal #%d %s: SL hit at %s (PnL: %.2f%%)",
+                prefix, sig["id"], sig["pair"], sl_price, pnl_pct,
             )
-            # 4h SL cooldown — notify scanner (aligned with backtest)
-            import time
-            self.sl_cooldowns[sig["pair"]] = time.time()
-            logger.info("SL cooldown started for %s (4h)", sig["pair"])
+            # 4h SL cooldown — only for real signals, not shadow
+            if not is_shadow:
+                import time
+                self.sl_cooldowns[sig["pair"]] = time.time()
+                logger.info("SL cooldown started for %s (4h)", sig["pair"])
         except Exception as e:
             logger.error("Failed to mark SL hit: %s", e)
 
@@ -455,13 +490,16 @@ class SignalTracker:
                 else:
                     pnl = round((entry - current_price) / entry * 100, 2)
 
+            is_shadow = getattr(self, "_is_shadow", False)
+            status_val = "shadow_expired" if is_shadow else "expired"
             await self.db.execute(
                 """UPDATE tracked_signals
-                   SET status = 'expired', pnl_pct = $1, exit_price = $2
-                   WHERE id = $3""",
-                pnl, current_price, sig["id"],
+                   SET status = $1, pnl_pct = $2, exit_price = $3
+                   WHERE id = $4""",
+                status_val, pnl, current_price, sig["id"],
             )
-            logger.info("Signal #%d %s expired", sig["id"], sig["pair"])
+            prefix = "SHADOW " if is_shadow else ""
+            logger.info("%sSignal #%d %s expired", prefix, sig["id"], sig["pair"])
         except Exception as e:
             logger.error("Failed to expire signal: %s", e)
 
@@ -514,7 +552,7 @@ class SignalTracker:
                 if status == "tp_hit":
                     rows = await self.db.fetch(
                         f"""SELECT {self._SIGNAL_COLS} FROM tracked_signals
-                           WHERE status LIKE 'tp%'
+                           WHERE status LIKE 'tp%' AND status NOT LIKE 'shadow%'
                            ORDER BY signal_time DESC LIMIT $1 OFFSET $2""",
                         limit, offset,
                     )
@@ -534,7 +572,9 @@ class SignalTracker:
                     )
             else:
                 rows = await self.db.fetch(
-                    f"SELECT {self._SIGNAL_COLS} FROM tracked_signals ORDER BY signal_time DESC LIMIT $1 OFFSET $2",
+                    f"""SELECT {self._SIGNAL_COLS} FROM tracked_signals
+                       WHERE status NOT LIKE 'shadow%'
+                       ORDER BY signal_time DESC LIMIT $1 OFFSET $2""",
                     limit, offset,
                 )
 
@@ -551,12 +591,12 @@ class SignalTracker:
             if status and status != "all":
                 if status == "tp_hit":
                     return await self.db.fetch_val(
-                        "SELECT COUNT(*) FROM tracked_signals WHERE status LIKE 'tp%'"
+                        "SELECT COUNT(*) FROM tracked_signals WHERE status LIKE 'tp%' AND status NOT LIKE 'shadow%'"
                     )
                 return await self.db.fetch_val(
                     "SELECT COUNT(*) FROM tracked_signals WHERE status = $1", status
                 )
-            return await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals")
+            return await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status NOT LIKE 'shadow%'")
         except Exception:
             return 0
 
@@ -567,7 +607,7 @@ class SignalTracker:
             return {"total": 0}
 
         try:
-            total = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals") or 0
+            total = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status NOT LIKE 'shadow%'") or 0
             active = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'active'") or 0
             # Final status counts (mutually exclusive)
             tp1 = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'tp1_hit'") or 0
@@ -582,13 +622,13 @@ class SignalTracker:
             be_rate = round(be / resolved * 100, 1) if resolved > 0 else 0
 
             avg_pnl = await self.db.fetch_val(
-                "SELECT AVG(pnl_pct) FROM tracked_signals WHERE pnl_pct IS NOT NULL"
+                "SELECT AVG(pnl_pct) FROM tracked_signals WHERE pnl_pct IS NOT NULL AND status NOT LIKE 'shadow%'"
             )
             total_pnl = await self.db.fetch_val(
-                "SELECT SUM(pnl_pct) FROM tracked_signals WHERE pnl_pct IS NOT NULL"
+                "SELECT SUM(pnl_pct) FROM tracked_signals WHERE pnl_pct IS NOT NULL AND status NOT LIKE 'shadow%'"
             )
             avg_rr = await self.db.fetch_val(
-                "SELECT AVG(highest_rr) FROM tracked_signals WHERE highest_rr > 0"
+                "SELECT AVG(highest_rr) FROM tracked_signals WHERE highest_rr > 0 AND status NOT LIKE 'shadow%'"
             )
             # Total PnL in R (pnl% * entry / |entry - sl| / 100)
             total_pnl_r = await self.db.fetch_val(
@@ -596,7 +636,7 @@ class SignalTracker:
                     CASE WHEN ABS(entry_price - stop_loss) > 0
                     THEN pnl_pct / 100 * entry_price / ABS(entry_price - stop_loss)
                     ELSE 0 END
-                ) FROM tracked_signals WHERE pnl_pct IS NOT NULL"""
+                ) FROM tracked_signals WHERE pnl_pct IS NOT NULL AND status NOT LIKE 'shadow%'"""
             )
 
             # Fee stats in R: fee_pct / sl_pct per trade, summed
@@ -606,7 +646,7 @@ class SignalTracker:
                     CASE WHEN ABS(entry_price - stop_loss) > 0
                     THEN ({total_fee_pct} / 100.0 * entry_price) / ABS(entry_price - stop_loss)
                     ELSE 0 END
-                ) FROM tracked_signals WHERE pnl_pct IS NOT NULL"""
+                ) FROM tracked_signals WHERE pnl_pct IS NOT NULL AND status NOT LIKE 'shadow%'"""
             )
 
             return {
@@ -650,7 +690,7 @@ class SignalTracker:
                         ELSE 0 END
                     ) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl_r
                 FROM tracked_signals
-                WHERE status != 'active'
+                WHERE status NOT IN ('active') AND status NOT LIKE 'shadow%'
                 GROUP BY strategy_name
                 ORDER BY total DESC"""
             )

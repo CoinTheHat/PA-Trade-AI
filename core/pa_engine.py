@@ -1238,14 +1238,11 @@ class PAEngine:
             score -= penalty
             breakdown["range_bound_penalty"] = -penalty
 
-        # ── BTC correlation — HARD FILTER for crypto altcoins only ──
+        # ── BTC correlation — shadow trade for crypto altcoins ──
         pair = ctx.get("pair", "")
         if market_type == "crypto" and btc_trend != 0 and btc_trend == -dir_int:
             if pair != "BTC/USDT":
-                match.total_score = 0
-                match.metadata["score_breakdown"] = {"rejected": "btc_trend_conflict"}
-                return
-            # BTC/USDT itself: soft penalty only
+                match.metadata["shadow"] = "btc_trend_conflict"
             score -= 10
             breakdown["btc_conflict"] = -10
 

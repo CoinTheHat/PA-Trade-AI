@@ -329,7 +329,7 @@ class MarketScanner:
 
                 # 2. Re-cap TP1 and TP2 based on new entry!
                 is_long = setup.direction == "long"
-                tp1_max_r = 1.2 if setup.scan_ltf in ("15m", "5m") else 1.5
+                tp1_max_r = 1.2
                 raw_tp1 = tps[0]
                 
                 if is_long:
@@ -982,6 +982,7 @@ class MarketScanner:
                         "scan_htf": htf,
                         "scan_mtf": mtf,
                         "scan_ltf": ltf,
+                        "shadow": match.metadata.get("shadow"),
                     },
                 )
 
@@ -2498,12 +2499,21 @@ class MarketScanner:
 
     async def _handle_signal(self, signal: Signal) -> None:
         """Handle a generated signal based on operating mode."""
+        is_shadow = signal.metadata.get("shadow") if signal.metadata else None
+
         # Record for dashboard tracking
         if self.signal_tracker:
             try:
-                await self.signal_tracker.record_signal(signal)
+                await self.signal_tracker.record_signal(signal, shadow=is_shadow)
             except Exception as e:
                 logger.error("Signal tracking failed: %s", e)
+
+        if is_shadow:
+            logger.info(
+                "SHADOW signal recorded: %s %s (conf=%d, reason=%s)",
+                signal.pair, signal.direction, signal.confidence_score, is_shadow,
+            )
+            return  # No Telegram, no auto-trade
 
         auto_config = self.config.get("auto_trade", {})
         auto_enabled = auto_config.get("enabled", False)
