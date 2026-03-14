@@ -295,11 +295,15 @@ class PAEngine:
                 commission_rate=self._commission_rate,
                 slippage_pct=self._slippage_pct,
             )
-            # Skip only R016 for all concepts; R010 (min SL) stays enforced
+            # Skip R016 for all concepts; skip R010 for liq_sweep_cisd
+            # (5-stage chain uses sweep-level SL which can be < 0.5% on BTC 15m)
+            _skip_codes = {RejectionCode.COMMISSION_EXCEEDS_SL}
+            if m.concept_name == "liq_sweep_cisd":
+                _skip_codes.add(RejectionCode.SL_MIN_DISTANCE)
             if not vr.passed:
                 vr.rejections = [
                     r for r in vr.rejections
-                    if r != RejectionCode.COMMISSION_EXCEEDS_SL
+                    if r not in _skip_codes
                 ]
                 if not vr.rejections:
                     vr.passed = True
