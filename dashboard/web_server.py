@@ -65,7 +65,7 @@ class DashboardServer:
 
         # Attach real-time current market price for active trades
         if signals:
-            crypto_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "breakeven") and "/" in s["pair"]})
+            crypto_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit") and "/" in s["pair"]})
 
             current_prices = {}
 
