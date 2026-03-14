@@ -129,6 +129,7 @@ def collapse_tp1(
     collapse_threshold_pct: float = 0.005,  # 0.5% — auto-collapse if closer
     min_tp1_rr: float = 0.8,            # minimum 0.8R for TP1
     risk: float = 0.0,
+    concept_name: str = "",
 ) -> tuple[list[float], bool]:
     """Collapse TP1 if too close to entry.
 
@@ -139,6 +140,15 @@ def collapse_tp1(
 
     Returns: (modified_tps, was_collapsed)
     """
+    # Concept-aware collapse thresholds — tight-geometry concepts
+    # use much smaller thresholds since their FVG CE entries are naturally close
+    _CONCEPT_COLLAPSE = {
+        "liq_sweep_cisd": 0.0015,   # 0.15% — FVG CE entry, tight geometry
+    }
+    if concept_name in _CONCEPT_COLLAPSE:
+        collapse_threshold_pct = _CONCEPT_COLLAPSE[concept_name]
+        min_tp1_dist_pct = min(min_tp1_dist_pct, collapse_threshold_pct * 2)
+
     if not tps or len(tps) < 2:
         return tps, False
 
@@ -294,6 +304,7 @@ def validate_signal(
     atr: float = 0.0,
     commission_rate: float = 0.001,
     slippage_pct: float = 0.0005,
+    concept_name: str = "",
 ) -> ValidationResult:
     """Run all validation checks on a signal before emission.
 
@@ -315,7 +326,7 @@ def validate_signal(
         result.passed = False
 
     # 2. TP1 Collapse
-    new_tps, collapsed = collapse_tp1(direction, entry, list(tps), risk=risk)
+    new_tps, collapsed = collapse_tp1(direction, entry, list(tps), risk=risk, concept_name=concept_name)
     if collapsed:
         result.take_profit = new_tps
         result.modified = True
