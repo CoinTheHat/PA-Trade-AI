@@ -10,7 +10,7 @@
     "strategy_allowlist": [],
     "active_strategy": "",
     "scan_interval": 60,
-    "analysis_interval": 60,
+    "analysis_interval": 600,
     "setup_expiry_seconds": 14400,
     "setup_expiry_by_tf": {
         "1w/1d/4h": 259200,
