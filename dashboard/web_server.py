@@ -146,7 +146,7 @@ class DashboardServer:
         try:
             rows = await self.db.fetch(
                 """SELECT pair, concept, direction, score, risk_reward,
-                          entry_price, stop_loss, reason, confirmation,
+                          entry_price, stop_loss, take_profit, reason, confirmation,
                           timeframe, outcome, highest_rr, created_at
                    FROM filtered_signals
                    WHERE created_at > NOW() - INTERVAL '1 hour' * $1
