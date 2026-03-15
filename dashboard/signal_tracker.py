@@ -257,6 +257,21 @@ class SignalTracker:
         if tp1_hit_time is not None and hasattr(tp1_hit_time, "tzinfo") and tp1_hit_time.tzinfo is None:
             tp1_hit_time = tp1_hit_time.replace(tzinfo=timezone.utc)
 
+        # ── Entry fill check ──────────────────────────────────────────
+        # The signal's entry_price is a limit order level. Price must
+        # reach entry before we can start checking TP/SL.
+        # For long: candle low <= entry  (price dipped to our buy level)
+        # For short: candle high >= entry (price rose to our sell level)
+        # Always verify from candle data — never assume entry was filled
+        # just because TP was previously (possibly incorrectly) marked.
+        entry_filled = False
+        if len(recent) > 0:
+            first_open = float(recent.iloc[0]["open"])
+            if direction == "long" and first_open <= entry:
+                entry_filled = True  # price was already at/below entry at signal time
+            elif direction == "short" and first_open >= entry:
+                entry_filled = True  # price was already at/above entry at signal time
+
         for _, candle in recent.iterrows():
             high = float(candle["high"])
             low = float(candle["low"])
@@ -265,6 +280,20 @@ class SignalTracker:
                 candle_time = candle_time.to_pydatetime()
             if candle_time.tzinfo is None:
                 candle_time = candle_time.replace(tzinfo=timezone.utc)
+
+            # Phase 1: Wait for entry to be filled
+            if not entry_filled:
+                if direction == "long" and low <= entry:
+                    entry_filled = True
+                    logger.debug("ENTRY_FILL #%s %s LONG filled at candle %s (low=%.6f <= entry=%.6f)",
+                                 sig["id"], sig["pair"], candle_time, low, entry)
+                elif direction == "short" and high >= entry:
+                    entry_filled = True
+                    logger.debug("ENTRY_FILL #%s %s SHORT filled at candle %s (high=%.6f >= entry=%.6f)",
+                                 sig["id"], sig["pair"], candle_time, high, entry)
+                else:
+                    # Entry not reached yet — check for expiry on next iteration
+                    continue
 
             be_eligible = any_tp_hit and (tp1_hit_time is None or candle_time > tp1_hit_time)
 
@@ -281,7 +310,7 @@ class SignalTracker:
 
                 # Determine if BE is eligible. If TP1 was hit on this EXACT candle,
                 # do not trigger BE immediately unless we are sure it fell back.
-                # Simplest fix: BE is only eligible for future candles, 
+                # Simplest fix: BE is only eligible for future candles,
                 # or if the candle close is <= entry.
                 is_same_candle = (tp1_hit_time == candle_time)
                 be_eligible = any_tp_hit and (not is_same_candle)
