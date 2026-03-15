@@ -1001,7 +1001,7 @@ class PAEngine:
         )
 
         if direction == "long":
-            sl = zone.bottom - mtf_atr * 0.2
+            sl = zone.bottom - mtf_atr * 0.4
             # If SL too close, try widening to min_sl_pct floor
             min_sl_price = entry * (1 - min_sl_pct)
             if sl > min_sl_price:
@@ -1020,7 +1020,7 @@ class PAEngine:
                     )
                     return None
         else:
-            sl = zone.top + mtf_atr * 0.2
+            sl = zone.top + mtf_atr * 0.4
             max_sl_price = entry * (1 + min_sl_pct)
             if sl < max_sl_price:
                 if min_sl_pct > PAEngine._DEFAULT_MIN_SL_PCT:
@@ -1259,12 +1259,12 @@ class PAEngine:
                 breakdown["counter_trend_penalty"] = penalty
 
         if htf_trend == dir_int:
-            score += 4
-            breakdown["htf_trend"] = 4
+            score += 1
+            breakdown["htf_trend"] = 1
 
         if mtf_trend == dir_int:
-            score += 3
-            breakdown["mtf_trend"] = 3
+            score += 1
+            breakdown["mtf_trend"] = 1
 
         if ltf_trend == dir_int:
             score += 2
@@ -1299,6 +1299,11 @@ class PAEngine:
             score -= penalty
             breakdown["range_bound_penalty"] = -penalty
 
+        # ── MTF momentum veto — 1H actively against trade direction ──
+        if mtf_trend == -dir_int:
+            score -= 15
+            breakdown["mtf_momentum_veto"] = -15
+
         # ── BTC correlation — shadow trade for crypto altcoins ──
         pair = ctx.get("pair", "")
         if market_type == "crypto" and btc_trend != 0 and btc_trend == -dir_int:
@@ -1321,7 +1326,7 @@ class PAEngine:
                 conf_count += 1
                 match.confluence_zones.append(z)
         if conf_count > 0 and "zone_confluence" not in skip:
-            bonus = min(conf_count * 3, 6)
+            bonus = min(conf_count * 4, 8)
             # Halve confluence bonus when counter-trend (zones less reliable)
             if "counter_trend_penalty" in breakdown:
                 bonus = bonus // 2
@@ -1345,12 +1350,7 @@ class PAEngine:
             score -= 10
             breakdown["no_sweep_penalty"] = -10
 
-        # ── Displacement bonus ──
-        if ltf_df is not None and "displacement" not in skip:
-            from core.candle_patterns import has_displacement
-            if has_displacement(ltf_df, dir_int, lookback=5):
-                score += 3
-                breakdown["displacement"] = 3
+        # ── Displacement bonus — REMOVED (50% WR, no predictive value) ──
 
         # ── Premium / Discount (swing range based, not RSI) ──
         pd_val = ctx.get("premium_discount", 0)
@@ -1419,8 +1419,7 @@ class PAEngine:
                 score += 3
                 breakdown["ltf_bos_confirm"] = 3
             elif match.confirmation_type == "engulfing":
-                score += 2
-                breakdown["engulfing_confirm"] = 2
+                pass  # 50% WR — no predictive value, removed
         elif match.confirmation_type == "inside_bar":
             score -= 2
             breakdown["weak_confirm"] = -2
