@@ -955,6 +955,22 @@ class MarketScanner:
             pa_engine = PAEngine(config, self.risk_config)
             pa_result = pa_engine.scan(df_dict, pair, config.get("market_type", "crypto"), btc_df=btc_df)
 
+            # Save filtered (near-miss) setups to DB for analysis
+            if pa_result.filtered_matches and self.db and self.db.is_connected:
+                for fm in pa_result.filtered_matches:
+                    try:
+                        await self.db.execute(
+                            """INSERT INTO filtered_signals
+                               (pair, concept, direction, score, risk_reward,
+                                entry_price, stop_loss, reason, confirmation, timeframe)
+                               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
+                            fm.pair, fm.concept, fm.direction, fm.score,
+                            fm.risk_reward, fm.entry_price, fm.stop_loss,
+                            fm.reason, fm.confirmation, fm.timeframe,
+                        )
+                    except Exception as e:
+                        logger.debug("filtered_signal insert failed: %s", e)
+
             if pa_result.best_match:
                 match = pa_result.best_match
                 signal = Signal(

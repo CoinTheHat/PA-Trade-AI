@@ -100,6 +100,23 @@ CREATE TABLE IF NOT EXISTS tracked_signals (
 );
 CREATE INDEX IF NOT EXISTS idx_ts_status ON tracked_signals(status);
 CREATE INDEX IF NOT EXISTS idx_ts_pair ON tracked_signals(pair);
+
+CREATE TABLE IF NOT EXISTS filtered_signals (
+    id            SERIAL PRIMARY KEY,
+    pair          TEXT NOT NULL,
+    concept       TEXT NOT NULL,
+    direction     TEXT NOT NULL,
+    score         INTEGER,
+    risk_reward   DOUBLE PRECISION,
+    entry_price   DOUBLE PRECISION,
+    stop_loss     DOUBLE PRECISION,
+    reason        TEXT,
+    confirmation  TEXT,
+    timeframe     TEXT,
+    created_at    TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_fs_created ON filtered_signals(created_at);
+CREATE INDEX IF NOT EXISTS idx_fs_concept ON filtered_signals(concept);
 """
 
 # Migration SQL for existing tables (safe to run multiple times)
@@ -107,6 +124,9 @@ _MIGRATION_SQL = """
 ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS confidence_breakdown JSONB;
 ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS ai_analysis JSONB;
 ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS chart_data BYTEA;
+
+-- Keep filtered_signals table lean: auto-delete records older than 30 days
+DELETE FROM filtered_signals WHERE created_at < NOW() - INTERVAL '30 days';
 """
 
 

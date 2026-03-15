@@ -36,6 +36,7 @@ class DashboardServer:
         self.app.router.add_get("/api/stats/concepts", self._api_concept_stats)
         self.app.router.add_get("/api/chart/{signal_id}", self._api_chart)
         self.app.router.add_get("/api/status", self._api_status)
+        self.app.router.add_get("/api/near-misses", self._api_near_misses)
 
     async def start(self):
         """Start the web server (non-blocking for asyncio.gather)."""
@@ -115,6 +116,66 @@ class DashboardServer:
             content_type="image/png",
             headers={"Cache-Control": "public, max-age=86400"},
         )
+
+    async def _api_near_misses(self, request: web.Request) -> web.Response:
+        """GET /api/near-misses?hours=24 — filtered setups that didn't pass quality filters."""
+        hours = int(request.query.get("hours", 24))
+        if not self.db or not self.db.is_connected:
+            return web.json_response({"items": [], "summary": {}})
+
+        try:
+            rows = await self.db.fetch(
+                """SELECT pair, concept, direction, score, risk_reward,
+                          entry_price, stop_loss, reason, confirmation,
+                          timeframe, created_at
+                   FROM filtered_signals
+                   WHERE created_at > NOW() - INTERVAL '1 hour' * $1
+                   ORDER BY created_at DESC
+                   LIMIT 200""",
+                hours,
+            )
+            items = [dict(r) for r in rows]
+            for item in items:
+                if item.get("created_at"):
+                    item["created_at"] = item["created_at"].isoformat()
+
+            # Summary stats
+            summary_rows = await self.db.fetch(
+                """SELECT concept,
+                          COUNT(*) as total,
+                          ROUND(AVG(score)) as avg_score,
+                          ROUND(AVG(risk_reward)::numeric, 2) as avg_rr,
+                          COUNT(DISTINCT pair) as unique_pairs
+                   FROM filtered_signals
+                   WHERE created_at > NOW() - INTERVAL '1 hour' * $1
+                   GROUP BY concept
+                   ORDER BY total DESC""",
+                hours,
+            )
+            summary = [dict(r) for r in summary_rows]
+
+            # Reason breakdown
+            reason_rows = await self.db.fetch(
+                """SELECT reason, COUNT(*) as cnt
+                   FROM filtered_signals
+                   WHERE created_at > NOW() - INTERVAL '1 hour' * $1
+                   GROUP BY reason
+                   ORDER BY cnt DESC
+                   LIMIT 10""",
+                hours,
+            )
+            reasons = [dict(r) for r in reason_rows]
+
+            return web.json_response({
+                "items": items,
+                "summary": summary,
+                "reasons": reasons,
+                "total": len(items),
+                "hours": hours,
+            })
+        except Exception as e:
+            logger.error("near-misses API error: %s", e)
+            return web.json_response({"items": [], "summary": [], "error": str(e)})
 
     async def _api_status(self, request: web.Request) -> web.Response:
         """GET /api/status — bot health check."""

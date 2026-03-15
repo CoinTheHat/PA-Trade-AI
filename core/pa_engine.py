@@ -117,11 +117,27 @@ class LimitZone:
 
 
 @dataclass
+class FilteredMatch:
+    """A setup that was found but didn't pass quality filters."""
+    pair: str
+    concept: str
+    direction: str
+    score: int
+    risk_reward: float
+    entry_price: float
+    stop_loss: float
+    reason: str  # why it was filtered
+    confirmation: str = ""
+    timeframe: str = "15m"
+
+
+@dataclass
 class PAEngineResult:
     matches: list[ConceptMatch] = field(default_factory=list)
     best_match: Optional[ConceptMatch] = None
     market_context: dict = field(default_factory=dict)
     limit_zones: list[LimitZone] = field(default_factory=list)
+    filtered_matches: list[FilteredMatch] = field(default_factory=list)
 
 
 # ── Concept base scores ─────────────────────────────────────────────
@@ -256,16 +272,43 @@ class PAEngine:
             "fvg_retrace": 1.8,
         }
 
+        # ── Track filtered (near-miss) setups ──
+        _filtered: list[FilteredMatch] = []
+
+        def _add_filtered(m, reason: str) -> None:
+            bd = m.metadata.get("score_breakdown", {})
+            rej = bd.get("rejected", "")
+            _filtered.append(FilteredMatch(
+                pair=pair,
+                concept=m.concept_name,
+                direction=m.direction,
+                score=m.total_score,
+                risk_reward=round(m.risk_reward, 2),
+                entry_price=m.entry_price,
+                stop_loss=m.stop_loss,
+                reason=f"{reason}" + (f" | hard_reject={rej}" if rej else ""),
+                confirmation=m.confirmation_type or "",
+                timeframe=ltf,
+            ))
+
         # Filter (relaxed in force mode for /analyze)
         _concept_min_score = {"poi_edge": 78}
         if force:
             valid = [m for m in matches if m.risk_reward >= 1.0 and m.total_score > 0]
         else:
-            valid = [
-                m for m in matches
-                if m.risk_reward >= _concept_min_rr.get(m.concept_name, self.min_rr)
-                and m.total_score >= _concept_min_score.get(m.concept_name, self.min_score)
-            ]
+            valid = []
+            for m in matches:
+                min_rr = _concept_min_rr.get(m.concept_name, self.min_rr)
+                min_sc = _concept_min_score.get(m.concept_name, self.min_score)
+                if m.risk_reward >= min_rr and m.total_score >= min_sc:
+                    valid.append(m)
+                else:
+                    reasons = []
+                    if m.total_score < min_sc:
+                        reasons.append(f"score {m.total_score}<{min_sc}")
+                    if m.risk_reward < min_rr:
+                        reasons.append(f"RR {m.risk_reward:.2f}<{min_rr}")
+                    _add_filtered(m, " & ".join(reasons))
 
         if matches and not valid:
             logger.info("PA_DBG: ALL FILTERED — min_rr=%s, min_score=%s", self.min_rr, self.min_score)
@@ -279,10 +322,14 @@ class PAEngine:
         # Re-filter: TP2 cap (4.0R) may have reduced RR
         # RR is now TP2-based, so TP1 cap doesn't affect it
         _post_cap_rr = 1.0 if force else self.min_rr
+        pre_tp_cap = valid[:]
         valid = [
             m for m in valid
             if m.risk_reward >= _post_cap_rr
         ]
+        for m in pre_tp_cap:
+            if m not in valid:
+                _add_filtered(m, f"tp_cap RR {m.risk_reward:.2f}<{_post_cap_rr}")
 
         if valid:
             logger.info("PA_DBG: valid=%d → %s score=%d rr=%.2f", len(valid), valid[0].concept_name, valid[0].total_score, valid[0].risk_reward)
@@ -328,11 +375,16 @@ class PAEngine:
                 m.metadata["rejection_codes"] = vr.rejections
                 logger.debug("SIGNAL_REJECTED: %s %s — %s",
                              m.concept_name, m.direction, vr.rejection_summary)
+                _add_filtered(m, f"validation: {vr.rejection_summary}")
         # Re-filter by min RR after validation changes (per-concept overrides apply)
+        pre_final = validated[:]
         valid = [
             m for m in validated
             if m.risk_reward >= _concept_min_rr.get(m.concept_name, _post_cap_rr)
         ]
+        for m in pre_final:
+            if m not in valid:
+                _add_filtered(m, f"post_validation RR {m.risk_reward:.2f}<min")
 
         # Collect pending limit zones in force (analyze) mode
         limit_zones: list[LimitZone] = []
@@ -347,6 +399,7 @@ class PAEngine:
             best_match=valid[0] if valid else None,
             market_context=context,
             limit_zones=limit_zones,
+            filtered_matches=_filtered,
         )
 
     # ── TP Cap ──────────────────────────────────────────────────────

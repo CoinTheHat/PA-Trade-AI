@@ -442,6 +442,37 @@
 
     <div class="concept-row" id="concept-row"></div>
 
+    <!-- Near Misses Section -->
+    <div id="near-misses-section" style="margin-bottom:20px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+            <h2 style="font-size:16px;color:var(--text2)">🎯 Near Misses <span id="nm-count" style="font-size:13px;color:var(--yellow)"></span></h2>
+            <select id="nm-hours" style="background:var(--bg2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:12px">
+                <option value="6">Son 6 saat</option>
+                <option value="24" selected>Son 24 saat</option>
+                <option value="72">Son 3 gun</option>
+                <option value="168">Son 7 gun</option>
+            </select>
+        </div>
+        <div class="concept-row" id="nm-summary"></div>
+        <div id="nm-table-wrap" class="table-wrap" style="display:none">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Zaman</th>
+                        <th>Pair</th>
+                        <th>Konsept</th>
+                        <th>Yon</th>
+                        <th>Skor</th>
+                        <th>R:R</th>
+                        <th>Giris</th>
+                        <th>Neden Elendi</th>
+                    </tr>
+                </thead>
+                <tbody id="nm-body"></tbody>
+            </table>
+        </div>
+    </div>
+
     <div class="filters">
         <button class="filter-btn active" data-status="all">Hepsi</button>
         <button class="filter-btn" data-status="active">Aktif</button>
@@ -831,8 +862,82 @@
             }
         }
 
+        // Near Misses
+        document.getElementById('nm-hours').addEventListener('change', loadNearMisses);
+
+        async function loadNearMisses() {
+            const hours = document.getElementById('nm-hours').value;
+            try {
+                const res = await fetch(`/api/near-misses?hours=${hours}`);
+                const data = await res.json();
+                renderNearMisses(data);
+            } catch (e) {
+                document.getElementById('nm-summary').innerHTML = '';
+                document.getElementById('nm-table-wrap').style.display = 'none';
+            }
+        }
+
+        function renderNearMisses(data) {
+            const countEl = document.getElementById('nm-count');
+            const summaryEl = document.getElementById('nm-summary');
+            const tableWrap = document.getElementById('nm-table-wrap');
+            const tbody = document.getElementById('nm-body');
+
+            if (!data.items || !data.items.length) {
+                countEl.textContent = '(0)';
+                summaryEl.innerHTML = '<div class="concept-card" style="opacity:0.5"><div class="concept-header"><span>Filtrelenen setup yok</span></div></div>';
+                tableWrap.style.display = 'none';
+                return;
+            }
+
+            countEl.textContent = `(${data.total})`;
+
+            // Summary cards per concept
+            let summaryHtml = '';
+            (data.summary || []).forEach(s => {
+                const cClass = CONCEPT_DISPLAY[s.concept] ? 'concept-' + s.concept : 'concept-default';
+                const cLabel = CONCEPT_DISPLAY[s.concept] || s.concept.replace(/_/g, ' ');
+                summaryHtml += `<div class="concept-card">
+                    <div class="concept-header">
+                        <span class="concept-badge ${cClass}">${cLabel}</span>
+                        <span style="color:var(--yellow);font-weight:700">${s.total}x</span>
+                    </div>
+                    <div class="concept-stats">
+                        <span>Ort Skor: ${s.avg_score}</span>
+                        <span>Ort RR: ${s.avg_rr}R</span>
+                        <span>${s.unique_pairs} pair</span>
+                    </div>
+                </div>`;
+            });
+            summaryEl.innerHTML = summaryHtml;
+
+            // Table (show last 50)
+            const items = data.items.slice(0, 50);
+            tableWrap.style.display = 'block';
+            let html = '';
+            items.forEach(item => {
+                const cClass = CONCEPT_DISPLAY[item.concept] ? 'concept-' + item.concept : 'concept-default';
+                const cLabel = CONCEPT_DISPLAY[item.concept] || item.concept.replace(/_/g, ' ');
+                const dir = item.direction === 'long'
+                    ? '<span class="badge badge-long">LONG</span>'
+                    : '<span class="badge badge-short">SHORT</span>';
+                const scoreCls = item.score >= 65 ? 'color:var(--yellow)' : 'color:var(--text2)';
+                html += `<tr>
+                    <td class="time-relative" title="${fmtTime(item.created_at)}">${timeAgo(item.created_at)}</td>
+                    <td><strong>${(item.pair || '').replace('/USDT', '')}</strong></td>
+                    <td><span class="concept-badge ${cClass}">${cLabel}</span></td>
+                    <td>${dir}</td>
+                    <td style="${scoreCls};font-weight:600">${item.score}</td>
+                    <td>${item.risk_reward}R</td>
+                    <td>${fmtPrice(item.entry_price)}</td>
+                    <td style="color:var(--text2);font-size:12px;max-width:200px;overflow:hidden;text-overflow:ellipsis">${item.reason}</td>
+                </tr>`;
+            });
+            tbody.innerHTML = html;
+        }
+
         async function refresh() {
-            await Promise.all([loadSignals(), loadStats(), loadStatus(), loadConcepts()]);
+            await Promise.all([loadSignals(), loadStats(), loadStatus(), loadConcepts(), loadNearMisses()]);
             document.getElementById('footer').textContent =
                 'Son guncelleme: ' + new Date().toLocaleTimeString('tr-TR');
         }
