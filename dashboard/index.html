@@ -444,10 +444,8 @@
 
     <!-- Shadow Positions Section -->
     <div id="shadow-section" style="margin-bottom:20px">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-            <h2 style="font-size:16px;color:var(--text2)">👻 Shadow Positions</h2>
-            <div class="concept-row" id="shadow-stats" style="margin:0;gap:8px"></div>
-        </div>
+        <h2 style="font-size:16px;color:var(--text2);margin-bottom:10px">👻 Shadow Positions</h2>
+        <div class="stats-row" id="shadow-stats" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin-bottom:12px"></div>
         <div id="shadow-active-wrap" class="table-wrap" style="display:none">
             <table>
                 <thead>
@@ -502,6 +500,7 @@
                 <option value="168">Son 7 gun</option>
             </select>
         </div>
+        <div class="stats-row" id="nm-stats" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin-bottom:12px"></div>
         <div class="concept-row" id="nm-summary"></div>
         <div id="nm-table-wrap" class="table-wrap" style="display:none">
             <table>
@@ -514,6 +513,7 @@
                         <th>Skor</th>
                         <th>R:R</th>
                         <th>Giris</th>
+                        <th>Sonuc</th>
                         <th>Neden Elendi</th>
                     </tr>
                 </thead>
@@ -936,7 +936,7 @@
             const resolved = data.resolved || [];
             const s = data.stats || {};
 
-            if (!active.length && !resolved.length) {
+            if (!active.length && !resolved.length && !(s.wins || s.losses)) {
                 emptyEl.style.display = 'block';
                 activeWrap.style.display = 'none';
                 resolvedWrap.style.display = 'none';
@@ -945,22 +945,34 @@
             }
             emptyEl.style.display = 'none';
 
-            // Stats cards
+            // Stats cards — separate small cards
             const wr = s.win_rate || 0;
-            const wrColor = wr >= 60 ? 'var(--green)' : wr >= 40 ? 'var(--yellow)' : 'var(--red)';
+            const wrColor = wr >= 60 ? 'green' : wr >= 40 ? 'yellow' : 'red';
             const verdict = wr >= 60 ? 'Filtreleri gevset!' : wr < 40 ? 'Filtreler dogru' : 'Sinirda';
             statsEl.innerHTML = `
-                <div class="concept-card" style="border-color:${wrColor}30;min-width:160px">
-                    <div class="concept-header">
-                        <span style="font-weight:600;font-size:12px">Shadow WR</span>
-                        <span style="color:${wrColor};font-size:20px;font-weight:700">${wr}%</span>
-                    </div>
-                    <div class="concept-stats">
-                        <span style="color:var(--green)">W:${s.wins||0}</span>
-                        <span style="color:var(--red)">L:${s.losses||0}</span>
-                        <span style="color:var(--yellow)">A:${s.active_count||0}</span>
-                        <span style="color:var(--text2)">${verdict}</span>
-                    </div>
+                <div class="stat-card" style="padding:12px">
+                    <div class="label">Shadow WR</div>
+                    <div class="value ${wrColor}" style="font-size:22px">${wr}%</div>
+                </div>
+                <div class="stat-card" style="padding:12px">
+                    <div class="label">Wins</div>
+                    <div class="value green" style="font-size:22px">${s.wins||0}</div>
+                </div>
+                <div class="stat-card" style="padding:12px">
+                    <div class="label">Losses</div>
+                    <div class="value red" style="font-size:22px">${s.losses||0}</div>
+                </div>
+                <div class="stat-card" style="padding:12px">
+                    <div class="label">Aktif</div>
+                    <div class="value yellow" style="font-size:22px">${s.active_count||0}</div>
+                </div>
+                <div class="stat-card" style="padding:12px">
+                    <div class="label">Ort Win R:R</div>
+                    <div class="value blue" style="font-size:22px">${s.avg_win_rr ? s.avg_win_rr + 'R' : '-'}</div>
+                </div>
+                <div class="stat-card" style="padding:12px">
+                    <div class="label">Karar</div>
+                    <div class="value" style="font-size:14px;color:var(--${wrColor})">${verdict}</div>
                 </div>`;
 
             // Active shadow positions
@@ -1037,6 +1049,7 @@
                 const data = await res.json();
                 renderNearMisses(data);
             } catch (e) {
+                document.getElementById('nm-stats').innerHTML = '';
                 document.getElementById('nm-summary').innerHTML = '<div class="concept-card" style="opacity:0.5"><div class="concept-header"><span>Near miss verisi yuklenemedi</span></div></div>';
                 document.getElementById('nm-table-wrap').style.display = 'none';
                 document.getElementById('nm-count').textContent = '';
@@ -1046,8 +1059,44 @@
         function renderNearMisses(data) {
             const countEl = document.getElementById('nm-count');
             const summaryEl = document.getElementById('nm-summary');
+            const statsEl = document.getElementById('nm-stats');
             const tableWrap = document.getElementById('nm-table-wrap');
             const tbody = document.getElementById('nm-body');
+
+            // Outcome stat cards for near misses
+            const os = data.outcome_stats || {};
+            if (os.total_resolved > 0 || os.active > 0) {
+                const nmWr = os.win_rate || 0;
+                const nmWrColor = nmWr >= 60 ? 'green' : nmWr >= 40 ? 'yellow' : 'red';
+                const nmVerdict = nmWr >= 60 ? 'Filtreleri gevset!' : nmWr < 40 ? 'Filtreler dogru' : 'Sinirda';
+                statsEl.innerHTML = `
+                    <div class="stat-card" style="padding:12px">
+                        <div class="label">NM Win Rate</div>
+                        <div class="value ${nmWrColor}" style="font-size:22px">${nmWr}%</div>
+                    </div>
+                    <div class="stat-card" style="padding:12px">
+                        <div class="label">TP Hit</div>
+                        <div class="value green" style="font-size:22px">${os.wins||0}</div>
+                    </div>
+                    <div class="stat-card" style="padding:12px">
+                        <div class="label">SL Hit</div>
+                        <div class="value red" style="font-size:22px">${os.losses||0}</div>
+                    </div>
+                    <div class="stat-card" style="padding:12px">
+                        <div class="label">Entry Bekleniyor</div>
+                        <div class="value yellow" style="font-size:22px">${os.active||0}</div>
+                    </div>
+                    <div class="stat-card" style="padding:12px">
+                        <div class="label">Expired</div>
+                        <div class="value" style="font-size:22px;color:var(--text2)">${os.expired||0}</div>
+                    </div>
+                    <div class="stat-card" style="padding:12px">
+                        <div class="label">Karar</div>
+                        <div class="value" style="font-size:14px;color:var(--${nmWrColor})">${nmVerdict}</div>
+                    </div>`;
+            } else {
+                statsEl.innerHTML = '';
+            }
 
             if (!data.items || !data.items.length) {
                 countEl.textContent = '(0)';
@@ -1088,6 +1137,12 @@
                     ? '<span class="badge badge-long">LONG</span>'
                     : '<span class="badge badge-short">SHORT</span>';
                 const scoreCls = item.score >= 65 ? 'color:var(--yellow)' : 'color:var(--text2)';
+                let outcBadge = '';
+                if (item.outcome === 'tp1_hit') outcBadge = '<span class="badge badge-tp">TP ✓</span>';
+                else if (item.outcome === 'sl_hit') outcBadge = '<span class="badge badge-sl">SL ✗</span>';
+                else if (item.outcome === 'entry_reached') outcBadge = '<span class="badge badge-active">AKTIF</span>';
+                else if (item.outcome === 'expired') outcBadge = '<span class="badge badge-expired">EXP</span>';
+                else outcBadge = '<span class="badge" style="color:var(--text2)">Bekliyor</span>';
                 html += `<tr>
                     <td class="time-relative" title="${fmtTime(item.created_at)}">${timeAgo(item.created_at)}</td>
                     <td><strong>${(item.pair || '').replace('/USDT', '')}</strong></td>
@@ -1096,6 +1151,7 @@
                     <td style="${scoreCls};font-weight:600">${item.score}</td>
                     <td>${item.risk_reward}R</td>
                     <td>${fmtPrice(item.entry_price)}</td>
+                    <td>${outcBadge}</td>
                     <td style="color:var(--text2);font-size:12px;max-width:200px;overflow:hidden;text-overflow:ellipsis">${item.reason}</td>
                 </tr>`;
             });

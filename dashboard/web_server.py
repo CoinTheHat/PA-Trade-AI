@@ -41,6 +41,14 @@ class DashboardServer:
 
     async def start(self):
         """Start the web server (non-blocking for asyncio.gather)."""
+        # Ensure DB migrations are applied (adds outcome/take_profit columns if missing)
+        if self.db and self.db.is_connected:
+            try:
+                await self.db.ensure_tables()
+                logger.info("Dashboard: DB migration check complete")
+            except Exception as e:
+                logger.warning("Dashboard: DB migration failed (non-fatal): %s", e)
+
         runner = web.AppRunner(self.app)
         await runner.setup()
         site = web.TCPSite(runner, "0.0.0.0", self.port)
@@ -187,11 +195,29 @@ class DashboardServer:
             )
             outcomes = [_clean(dict(r)) for r in outcome_rows]
 
+            # Build outcome stats for stat cards
+            outcome_map = {o["outcome"]: o["cnt"] for o in outcomes}
+            nm_wins = outcome_map.get("tp1_hit", 0)
+            nm_losses = outcome_map.get("sl_hit", 0)
+            nm_active = outcome_map.get("entry_reached", 0)
+            nm_expired = outcome_map.get("expired", 0)
+            nm_total_resolved = nm_wins + nm_losses
+            nm_wr = round(nm_wins / nm_total_resolved * 100) if nm_total_resolved > 0 else 0
+            outcome_stats = {
+                "wins": nm_wins,
+                "losses": nm_losses,
+                "active": nm_active,
+                "expired": nm_expired,
+                "win_rate": nm_wr,
+                "total_resolved": nm_total_resolved,
+            }
+
             return web.json_response({
                 "items": items,
                 "summary": summary,
                 "reasons": reasons,
                 "outcomes": outcomes,
+                "outcome_stats": outcome_stats,
                 "total": len(items),
                 "hours": hours,
             })
