@@ -156,6 +156,22 @@ class DashboardServer:
             )
             items = [_clean(dict(r)) for r in rows]
 
+            # Fetch live prices for active near-miss pairs
+            if items and self.signal_tracker and self.signal_tracker.exchange:
+                ex = self.signal_tracker.exchange
+                pairs_needed = list({it["pair"] for it in items if it.get("outcome") in ("pending", "entry_reached")})
+                price_map = {}
+                for pair in pairs_needed:
+                    try:
+                        t = await ex.get_ticker(pair)
+                        if t and t.last:
+                            price_map[pair] = t.last
+                    except Exception:
+                        pass
+                for it in items:
+                    if it["pair"] in price_map:
+                        it["current_price"] = price_map[it["pair"]]
+
             # Summary stats
             summary_rows = await self.db.fetch(
                 """SELECT concept,

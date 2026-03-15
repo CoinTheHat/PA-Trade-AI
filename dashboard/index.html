@@ -513,6 +513,7 @@
                         <th>Skor</th>
                         <th>R:R</th>
                         <th>Giris</th>
+                        <th>Fiyat</th>
                         <th>Stop</th>
                         <th>TP1</th>
                         <th>TP2</th>
@@ -1150,6 +1151,7 @@
                 const tp1 = tpList.length >= 1 ? fmtPrice(tpList[0]) : '-';
                 const tp2 = tpList.length >= 2 ? fmtPrice(tpList[1]) : '-';
                 const slPrice = item.stop_loss ? fmtPrice(item.stop_loss) : '-';
+                const curPrice = item.current_price ? fmtPrice(item.current_price) : '-';
                 html += `<tr>
                     <td class="time-relative" title="${fmtTime(item.created_at)}">${timeAgo(item.created_at)}</td>
                     <td><strong>${(item.pair || '').replace('/USDT', '')}</strong></td>
@@ -1158,6 +1160,7 @@
                     <td style="${scoreCls};font-weight:600">${item.score}</td>
                     <td>${item.risk_reward}R</td>
                     <td>${fmtPrice(item.entry_price)}</td>
+                    <td><strong>${curPrice}</strong></td>
                     <td style="color:var(--red)">${slPrice}</td>
                     <td style="color:var(--green)">${tp1}</td>
                     <td style="color:var(--green)">${tp2}</td>
