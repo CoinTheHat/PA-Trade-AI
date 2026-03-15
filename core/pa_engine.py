@@ -328,10 +328,10 @@ class PAEngine:
                 m.metadata["rejection_codes"] = vr.rejections
                 logger.debug("SIGNAL_REJECTED: %s %s — %s",
                              m.concept_name, m.direction, vr.rejection_summary)
-        # Re-filter by min RR after validation changes
+        # Re-filter by min RR after validation changes (per-concept overrides apply)
         valid = [
             m for m in validated
-            if m.risk_reward >= (_post_cap_rr or _concept_min_rr.get(m.concept_name, self.min_rr))
+            if m.risk_reward >= _concept_min_rr.get(m.concept_name, _post_cap_rr)
         ]
 
         # Collect pending limit zones in force (analyze) mode

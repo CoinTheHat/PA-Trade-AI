@@ -654,6 +654,13 @@ def match_ob_retest(
 
         direction = "long" if ob.direction == 1 else "short"
 
+        # Premium/Discount hard filter (ICT golden rule)
+        # Buy in discount, sell in premium — skip wrong-side entries
+        if direction == "long" and pd_val == -1:   # premium'da long = yanlış
+            continue
+        if direction == "short" and pd_val == 1:   # discount'ta short = yanlış
+            continue
+
         # Entry at proximal edge
         entry = ob.top if direction == "long" else ob.bottom
 

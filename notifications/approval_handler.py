@@ -227,11 +227,15 @@ class ApprovalHandler:
                 amount_usdt=amount_usdt,
             )
 
-            # Register TP2 + original amount for PositionManager lifecycle
+            # Register lifecycle data for PositionManager
             if result and result.status != "failed" and self.position_manager:
-                tp2 = result.raw.get("_tp2")
-                orig_amt = result.raw.get("_original_amount", 0.0)
-                self.position_manager.register_trade(pair, tp2=tp2, original_amount=orig_amt)
+                self.position_manager.register_trade(
+                    pair,
+                    tp1=result.raw.get("_tp1"),
+                    tp2=result.raw.get("_tp2"),
+                    original_amount=result.raw.get("_original_amount", 0.0),
+                    initial_sl=result.raw.get("_initial_sl", 0.0),
+                )
 
             ps.state = "executed"
 

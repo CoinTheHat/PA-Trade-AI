@@ -58,9 +58,10 @@ class OrderManager:
         direction = signal.direction
         entry_price = signal.entry_price
         stop_loss = signal.stop_loss
-        # TP1 goes to exchange for partial close target; TP2 tracked by PositionManager
-        take_profit = signal.take_profit[0] if signal.take_profit else None
+        # TP1 managed by PositionManager polling; exchange TP = TP2 (safety net)
+        tp1 = signal.take_profit[0] if signal.take_profit else None
         tp2 = signal.take_profit[1] if signal.take_profit and len(signal.take_profit) > 1 else None
+        take_profit = tp2 if tp2 else tp1  # Exchange gets TP2; falls back to TP1 if single-target
 
         # 1. Set leverage
         try:
@@ -142,10 +143,12 @@ class OrderManager:
             except Exception as e:
                 logger.error("Journal record failed: %s", e)
 
-        # 4b. Store TP2 + original amount for PositionManager lifecycle
+        # 4b. Store lifecycle data for PositionManager
         if result.status != "failed":
+            result.raw["_tp1"] = tp1
             result.raw["_tp2"] = tp2
             result.raw["_original_amount"] = amount
+            result.raw["_initial_sl"] = signal.stop_loss
             result.raw["_all_tps"] = list(signal.take_profit) if signal.take_profit else []
 
         # 5. Notify

@@ -1,8 +1,9 @@
 """
 Position Manager — monitors and manages open positions.
 
-Handles SL/TP tracking, trailing stop (breakeven + trail),
-partial closes, and Telegram updates.
+Handles SL/TP tracking, breakeven (BE) after TP1 partial close,
+and Telegram updates. Exchange TP order is set to TP2 as safety net;
+TP1 partial close (1/3) is managed by polling.
 """
 
 import json
@@ -91,15 +92,29 @@ class PositionManager:
 
         return results
 
-    def register_trade(self, symbol: str, tp2: float | None = None, original_amount: float = 0.0) -> None:
-        """Register a new trade's TP2 and original amount for lifecycle tracking.
+    def register_trade(
+        self, symbol: str,
+        tp1: float | None = None,
+        tp2: float | None = None,
+        original_amount: float = 0.0,
+        initial_sl: float = 0.0,
+    ) -> None:
+        """Register a new trade for lifecycle tracking.
 
+        Resets any stale state from previous trades on the same symbol.
         Called by the scanner/main loop after OrderManager.execute_signal().
         """
-        state = self._trail_state.get(symbol, {})
-        state["tp2"] = tp2
-        state["original_amount"] = original_amount
-        self._trail_state[symbol] = state
+        self._trail_state[symbol] = {
+            "tp1": tp1,
+            "tp2": tp2,
+            "original_amount": original_amount,
+            "initial_sl": initial_sl,
+            "tp1_taken": False,
+            "be_moved": False,
+            "trail_active": False,
+            "trail_price": 0.0,
+            "breakeven_moved": False,
+        }
         self._save_trail_state()
 
     async def _manage_position(self, pos: Position) -> dict:
@@ -152,7 +167,7 @@ class PositionManager:
         if "initial_sl" not in trail:
             trail["initial_sl"] = sl
 
-        tp1 = pos.take_profit  # exchange TP = TP1
+        tp1 = trail.get("tp1") or pos.take_profit  # TP1 from trail state (exchange TP = TP2 safety net)
         tp2 = trail.get("tp2")
 
         actions_taken = []
@@ -174,8 +189,18 @@ class PositionManager:
                     trail["be_moved"] = True
                     trail["breakeven_moved"] = True  # legacy compat
                     actions_taken.append(f"TP1 partial close 1/3 @ {current_price:.4f}")
-                    # Immediate BE: move SL to entry
-                    be_success = await self._update_sl(symbol, pos, entry)
+                    # Refetch position for current amount after partial close
+                    try:
+                        fresh_positions = await self.exchange.get_open_positions(symbol)
+                        fresh_pos = fresh_positions[0] if fresh_positions else None
+                    except Exception:
+                        fresh_pos = None
+                    # Immediate BE: move SL to entry, preserve TP2
+                    if fresh_pos:
+                        be_success = await self._update_sl(symbol, fresh_pos, entry, tp=tp2)
+                    else:
+                        logger.warning("Position gone after TP1 partial for %s — exchange may have closed full position", symbol)
+                        be_success = False
                     if be_success:
                         actions_taken.append(f"Immediate BE: SL → {entry:.4f}")
                     await self._notify(
@@ -217,12 +242,17 @@ class PositionManager:
         }
 
     async def _update_sl(
-        self, symbol: str, pos: Position, new_sl: float
+        self, symbol: str, pos: Position, new_sl: float,
+        tp: float | None = None,
     ) -> bool:
         """Update stop-loss for a position via exchange API.
 
         Uses exchange-specific SL modification. For CCXT exchanges this
         places a new stop-market order after cancelling the old one.
+
+        Args:
+            tp: Explicit TP to set (e.g. TP2 after partial close).
+                Falls back to pos.take_profit if not provided.
         """
         try:
             old_sl = pos.stop_loss or 0
@@ -234,23 +264,24 @@ class PositionManager:
             # Build exchange-specific SL params
             exchange = self.exchange
             exchange_id = getattr(exchange, "exchange_id", "")
+            tp_price = tp if tp is not None else pos.take_profit
 
             if exchange_id == "bitget":
                 params = {"stopLossPrice": new_sl}
-                if pos.take_profit:
-                    params["takeProfitPrice"] = pos.take_profit
+                if tp_price:
+                    params["takeProfitPrice"] = tp_price
             elif exchange_id == "bybit":
                 params = {"stopLoss": str(new_sl)}
-                if pos.take_profit:
-                    params["takeProfit"] = str(pos.take_profit)
+                if tp_price:
+                    params["takeProfit"] = str(tp_price)
             elif exchange_id == "binance":
                 params = {"stopLoss": {"triggerPrice": new_sl}}
-                if pos.take_profit:
-                    params["takeProfit"] = {"triggerPrice": pos.take_profit}
+                if tp_price:
+                    params["takeProfit"] = {"triggerPrice": tp_price}
             else:
                 params = {"stopLoss": new_sl}
-                if pos.take_profit:
-                    params["takeProfit"] = pos.take_profit
+                if tp_price:
+                    params["takeProfit"] = tp_price
 
             # Use CCXT's edit_order or set_position_mode to update SL
             ccxt_exchange = getattr(exchange, "exchange", None)

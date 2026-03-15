@@ -167,11 +167,18 @@ def collapse_tp1(
         dist_to_use = entry * min_tp1_dist_pct
         if risk > 0 and (dist_to_use / risk) > 1.5:
             dist_to_use = risk * 1.5
-            
+
         if direction == "long":
             new_tp1 = entry + dist_to_use
         else:
             new_tp1 = entry - dist_to_use
+        # Guard: ensure TP1 doesn't cross TP2 (inversion)
+        if len(tps) > 1:
+            tp2 = tps[1]
+            if direction == "long" and new_tp1 >= tp2:
+                return tps, False  # can't fix without exceeding TP2
+            if direction == "short" and new_tp1 <= tp2:
+                return tps, False  # can't fix without crossing below TP2
         logger.debug("TP1 moved: %.2f → %.2f", tp1, new_tp1)
         return [new_tp1] + tps[1:], True
 
