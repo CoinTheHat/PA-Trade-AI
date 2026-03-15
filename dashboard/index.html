@@ -442,6 +442,55 @@
 
     <div class="concept-row" id="concept-row"></div>
 
+    <!-- Shadow Positions Section -->
+    <div id="shadow-section" style="margin-bottom:20px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+            <h2 style="font-size:16px;color:var(--text2)">👻 Shadow Positions</h2>
+            <div class="concept-row" id="shadow-stats" style="margin:0;gap:8px"></div>
+        </div>
+        <div id="shadow-active-wrap" class="table-wrap" style="display:none">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Pair</th>
+                        <th>Konsept</th>
+                        <th>Yon</th>
+                        <th>Skor</th>
+                        <th>Giris</th>
+                        <th>Fiyat</th>
+                        <th>Stop</th>
+                        <th>TP1</th>
+                        <th>Live R:R</th>
+                        <th>Max R:R</th>
+                        <th>Zaman</th>
+                    </tr>
+                </thead>
+                <tbody id="shadow-active-body"></tbody>
+            </table>
+        </div>
+        <div id="shadow-resolved-wrap" class="table-wrap" style="display:none;margin-top:8px">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Pair</th>
+                        <th>Konsept</th>
+                        <th>Yon</th>
+                        <th>Skor</th>
+                        <th>Giris</th>
+                        <th>Cikis</th>
+                        <th>Sonuc</th>
+                        <th>Max R:R</th>
+                        <th>Zaman</th>
+                    </tr>
+                </thead>
+                <tbody id="shadow-resolved-body"></tbody>
+            </table>
+        </div>
+        <div id="shadow-empty" class="concept-card" style="opacity:0.5;display:none">
+            <div class="concept-header"><span>Henuz shadow pozisyon yok</span></div>
+        </div>
+    </div>
+
     <!-- Near Misses Section -->
     <div id="near-misses-section" style="margin-bottom:20px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
@@ -453,7 +502,6 @@
                 <option value="168">Son 7 gun</option>
             </select>
         </div>
-        <div class="concept-row" id="nm-outcomes"></div>
         <div class="concept-row" id="nm-summary"></div>
         <div id="nm-table-wrap" class="table-wrap" style="display:none">
             <table>
@@ -467,7 +515,6 @@
                         <th>R:R</th>
                         <th>Giris</th>
                         <th>Neden Elendi</th>
-                        <th>Sonuc</th>
                     </tr>
                 </thead>
                 <tbody id="nm-body"></tbody>
@@ -864,7 +911,123 @@
             }
         }
 
-        // Near Misses
+        // ── Shadow Positions ──
+        async function loadShadow() {
+            try {
+                const res = await fetch('/api/shadow-positions');
+                const data = await res.json();
+                renderShadow(data);
+            } catch (e) {
+                document.getElementById('shadow-empty').style.display = 'block';
+                document.getElementById('shadow-active-wrap').style.display = 'none';
+                document.getElementById('shadow-resolved-wrap').style.display = 'none';
+            }
+        }
+
+        function renderShadow(data) {
+            const statsEl = document.getElementById('shadow-stats');
+            const activeWrap = document.getElementById('shadow-active-wrap');
+            const activeBody = document.getElementById('shadow-active-body');
+            const resolvedWrap = document.getElementById('shadow-resolved-wrap');
+            const resolvedBody = document.getElementById('shadow-resolved-body');
+            const emptyEl = document.getElementById('shadow-empty');
+
+            const active = data.active || [];
+            const resolved = data.resolved || [];
+            const s = data.stats || {};
+
+            if (!active.length && !resolved.length) {
+                emptyEl.style.display = 'block';
+                activeWrap.style.display = 'none';
+                resolvedWrap.style.display = 'none';
+                statsEl.innerHTML = '';
+                return;
+            }
+            emptyEl.style.display = 'none';
+
+            // Stats cards
+            const wr = s.win_rate || 0;
+            const wrColor = wr >= 60 ? 'var(--green)' : wr >= 40 ? 'var(--yellow)' : 'var(--red)';
+            const verdict = wr >= 60 ? 'Filtreleri gevset!' : wr < 40 ? 'Filtreler dogru' : 'Sinirda';
+            statsEl.innerHTML = `
+                <div class="concept-card" style="border-color:${wrColor}30;min-width:160px">
+                    <div class="concept-header">
+                        <span style="font-weight:600;font-size:12px">Shadow WR</span>
+                        <span style="color:${wrColor};font-size:20px;font-weight:700">${wr}%</span>
+                    </div>
+                    <div class="concept-stats">
+                        <span style="color:var(--green)">W:${s.wins||0}</span>
+                        <span style="color:var(--red)">L:${s.losses||0}</span>
+                        <span style="color:var(--yellow)">A:${s.active_count||0}</span>
+                        <span style="color:var(--text2)">${verdict}</span>
+                    </div>
+                </div>`;
+
+            // Active shadow positions
+            if (active.length) {
+                activeWrap.style.display = 'block';
+                let html = '';
+                active.forEach(a => {
+                    const cClass = CONCEPT_DISPLAY[a.concept] ? 'concept-' + a.concept : 'concept-default';
+                    const cLabel = CONCEPT_DISPLAY[a.concept] || a.concept.replace(/_/g, ' ');
+                    const dir = a.direction === 'long'
+                        ? '<span class="badge badge-long">LONG</span>'
+                        : '<span class="badge badge-short">SHORT</span>';
+                    const liveRR = a.live_rr !== undefined ? a.live_rr : '-';
+                    const liveRRcls = liveRR >= 0 ? 'pnl-pos' : 'pnl-neg';
+                    const tps = a.take_profit || [];
+                    const tp1 = tps[0] || null;
+                    html += `<tr>
+                        <td><strong>${(a.pair||'').replace('/USDT','')}</strong></td>
+                        <td><span class="concept-badge ${cClass}">${cLabel}</span></td>
+                        <td>${dir}</td>
+                        <td style="color:var(--yellow);font-weight:600">${a.score}</td>
+                        <td>${fmtPrice(a.entry_price)}</td>
+                        <td><strong>${fmtPrice(a.current_price)}</strong></td>
+                        <td style="color:var(--red)">${fmtPrice(a.stop_loss)}</td>
+                        <td style="color:var(--green)">${fmtPrice(tp1)}</td>
+                        <td class="${liveRRcls}" style="font-weight:700">${typeof liveRR === 'number' ? (liveRR >= 0 ? '+' : '') + liveRR.toFixed(1) + 'R' : '-'}</td>
+                        <td style="color:var(--blue)">${a.highest_rr ? a.highest_rr.toFixed(1) + 'R' : '-'}</td>
+                        <td class="time-relative" title="${fmtTime(a.created_at)}">${timeAgo(a.created_at)}</td>
+                    </tr>`;
+                });
+                activeBody.innerHTML = html;
+            } else {
+                activeWrap.style.display = 'none';
+            }
+
+            // Resolved shadow positions
+            if (resolved.length) {
+                resolvedWrap.style.display = 'block';
+                let html = '';
+                resolved.forEach(r => {
+                    const cClass = CONCEPT_DISPLAY[r.concept] ? 'concept-' + r.concept : 'concept-default';
+                    const cLabel = CONCEPT_DISPLAY[r.concept] || r.concept.replace(/_/g, ' ');
+                    const dir = r.direction === 'long'
+                        ? '<span class="badge badge-long">LONG</span>'
+                        : '<span class="badge badge-short">SHORT</span>';
+                    const outcBadge = r.outcome === 'tp1_hit'
+                        ? '<span class="badge badge-tp">TP1 ✓</span>'
+                        : '<span class="badge badge-sl">SL ✗</span>';
+                    html += `<tr>
+                        <td><strong>${(r.pair||'').replace('/USDT','')}</strong></td>
+                        <td><span class="concept-badge ${cClass}">${cLabel}</span></td>
+                        <td>${dir}</td>
+                        <td style="color:var(--text2)">${r.score}</td>
+                        <td>${fmtPrice(r.entry_price)}</td>
+                        <td>${fmtPrice(r.outcome_price)}</td>
+                        <td>${outcBadge}</td>
+                        <td style="color:var(--blue)">${r.highest_rr ? r.highest_rr.toFixed(1) + 'R' : '-'}</td>
+                        <td class="time-relative" title="${fmtTime(r.outcome_at)}">${timeAgo(r.outcome_at)}</td>
+                    </tr>`;
+                });
+                resolvedBody.innerHTML = html;
+            } else {
+                resolvedWrap.style.display = 'none';
+            }
+        }
+
+        // ── Near Misses ──
         document.getElementById('nm-hours').addEventListener('change', loadNearMisses);
 
         async function loadNearMisses() {
@@ -874,7 +1037,6 @@
                 const data = await res.json();
                 renderNearMisses(data);
             } catch (e) {
-                document.getElementById('nm-outcomes').innerHTML = '';
                 document.getElementById('nm-summary').innerHTML = '<div class="concept-card" style="opacity:0.5"><div class="concept-header"><span>Near miss verisi yuklenemedi</span></div></div>';
                 document.getElementById('nm-table-wrap').style.display = 'none';
                 document.getElementById('nm-count').textContent = '';
@@ -883,49 +1045,18 @@
 
         function renderNearMisses(data) {
             const countEl = document.getElementById('nm-count');
-            const outcomesEl = document.getElementById('nm-outcomes');
             const summaryEl = document.getElementById('nm-summary');
             const tableWrap = document.getElementById('nm-table-wrap');
             const tbody = document.getElementById('nm-body');
 
             if (!data.items || !data.items.length) {
                 countEl.textContent = '(0)';
-                outcomesEl.innerHTML = '';
                 summaryEl.innerHTML = '<div class="concept-card" style="opacity:0.5"><div class="concept-header"><span>Filtrelenen setup yok</span></div></div>';
                 tableWrap.style.display = 'none';
                 return;
             }
 
             countEl.textContent = `(${data.total})`;
-
-            // Outcome summary card (would these filtered setups have been profitable?)
-            const outcomes = data.outcomes || [];
-            if (outcomes.length > 0) {
-                const tp = outcomes.find(o => o.outcome === 'tp1_hit');
-                const sl = outcomes.find(o => o.outcome === 'sl_hit');
-                const entered = outcomes.find(o => o.outcome === 'entry_reached');
-                const tpCnt = tp ? tp.cnt : 0;
-                const slCnt = sl ? sl.cnt : 0;
-                const entCnt = entered ? entered.cnt : 0;
-                const resolved = tpCnt + slCnt;
-                const wr = resolved > 0 ? Math.round(tpCnt / resolved * 100) : 0;
-                const wrColor = wr >= 60 ? 'var(--green)' : wr >= 40 ? 'var(--yellow)' : 'var(--red)';
-                const verdict = wr >= 60 ? 'Filtreleri gevsetebilin!' : wr < 40 ? 'Filtreler dogru calisiyor' : 'Sinirda';
-                outcomesEl.innerHTML = `<div class="concept-card" style="border-color:${wrColor}30">
-                    <div class="concept-header">
-                        <span style="font-weight:700">Shadow WR</span>
-                        <span style="color:${wrColor};font-size:22px;font-weight:700">${wr}%</span>
-                    </div>
-                    <div class="concept-stats">
-                        <span style="color:var(--green)">TP: ${tpCnt}</span>
-                        <span style="color:var(--red)">SL: ${slCnt}</span>
-                        <span style="color:var(--yellow)">Bekleyen: ${entCnt}</span>
-                        <span style="color:var(--text2)">${verdict}</span>
-                    </div>
-                </div>`;
-            } else {
-                outcomesEl.innerHTML = '';
-            }
 
             // Summary cards per concept
             let summaryHtml = '';
@@ -966,21 +1097,13 @@
                     <td>${item.risk_reward}R</td>
                     <td>${fmtPrice(item.entry_price)}</td>
                     <td style="color:var(--text2);font-size:12px;max-width:200px;overflow:hidden;text-overflow:ellipsis">${item.reason}</td>
-                    <td>${(() => {
-                        const o = item.outcome || 'pending';
-                        if (o === 'tp1_hit') return '<span class="badge badge-tp">TP1 ✓</span>';
-                        if (o === 'sl_hit') return '<span class="badge badge-sl">SL ✗</span>';
-                        if (o === 'entry_reached') return '<span class="badge badge-active">AKTIF</span>';
-                        if (o === 'expired') return '<span class="badge badge-expired">-</span>';
-                        return '<span class="badge" style="opacity:0.4">bekliyor</span>';
-                    })()}</td>
                 </tr>`;
             });
             tbody.innerHTML = html;
         }
 
         async function refresh() {
-            await Promise.all([loadSignals(), loadStats(), loadStatus(), loadConcepts(), loadNearMisses()]);
+            await Promise.all([loadSignals(), loadStats(), loadStatus(), loadConcepts(), loadShadow(), loadNearMisses()]);
             document.getElementById('footer').textContent =
                 'Son guncelleme: ' + new Date().toLocaleTimeString('tr-TR');
         }

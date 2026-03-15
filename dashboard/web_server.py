@@ -37,6 +37,7 @@ class DashboardServer:
         self.app.router.add_get("/api/chart/{signal_id}", self._api_chart)
         self.app.router.add_get("/api/status", self._api_status)
         self.app.router.add_get("/api/near-misses", self._api_near_misses)
+        self.app.router.add_get("/api/shadow-positions", self._api_shadow_positions)
 
     async def start(self):
         """Start the web server (non-blocking for asyncio.gather)."""
@@ -197,6 +198,94 @@ class DashboardServer:
         except Exception as e:
             logger.error("near-misses API error: %s", e)
             return web.json_response({"items": [], "summary": [], "error": str(e)})
+
+    async def _api_shadow_positions(self, request: web.Request) -> web.Response:
+        """GET /api/shadow-positions — active + resolved shadow trades from filtered signals."""
+        from decimal import Decimal
+
+        def _clean(d: dict) -> dict:
+            for k, v in d.items():
+                if isinstance(v, Decimal):
+                    d[k] = float(v)
+                elif hasattr(v, "isoformat"):
+                    d[k] = v.isoformat()
+            return d
+
+        if not self.db or not self.db.is_connected:
+            return web.json_response({"active": [], "resolved": [], "stats": {}})
+
+        try:
+            # Active shadow positions (entry reached, waiting for TP/SL)
+            active_rows = await self.db.fetch(
+                """SELECT id, pair, concept, direction, score, risk_reward,
+                          entry_price, stop_loss, take_profit, confirmation,
+                          highest_rr, created_at
+                   FROM filtered_signals
+                   WHERE outcome = 'entry_reached'
+                   ORDER BY created_at DESC
+                   LIMIT 50""",
+            )
+            active = [_clean(dict(r)) for r in active_rows]
+
+            # Fetch live prices for active shadow positions
+            if active and self.signal_tracker and self.signal_tracker.exchange:
+                ex = self.signal_tracker.exchange
+                pairs_needed = list({a["pair"] for a in active})
+                for pair in pairs_needed:
+                    try:
+                        t = await ex.get_ticker(pair)
+                        if t and t.last:
+                            for a in active:
+                                if a["pair"] == pair:
+                                    a["current_price"] = t.last
+                                    # Calculate live RR
+                                    risk = abs(a["entry_price"] - a["stop_loss"])
+                                    if risk > 0:
+                                        if a["direction"] == "long":
+                                            a["live_rr"] = round((t.last - a["entry_price"]) / risk, 2)
+                                        else:
+                                            a["live_rr"] = round((a["entry_price"] - t.last) / risk, 2)
+                    except Exception:
+                        pass
+
+            # Resolved shadow positions (tp1_hit or sl_hit, last 7 days)
+            resolved_rows = await self.db.fetch(
+                """SELECT id, pair, concept, direction, score, risk_reward,
+                          entry_price, stop_loss, take_profit, outcome,
+                          outcome_price, outcome_at, highest_rr, created_at
+                   FROM filtered_signals
+                   WHERE outcome IN ('tp1_hit', 'sl_hit')
+                     AND outcome_at > NOW() - INTERVAL '7 days'
+                   ORDER BY outcome_at DESC
+                   LIMIT 50""",
+            )
+            resolved = [_clean(dict(r)) for r in resolved_rows]
+
+            # Stats
+            stats_row = await self.db.fetch_one(
+                """SELECT
+                       COUNT(*) FILTER (WHERE outcome = 'tp1_hit') as wins,
+                       COUNT(*) FILTER (WHERE outcome = 'sl_hit') as losses,
+                       COUNT(*) FILTER (WHERE outcome = 'entry_reached') as active_count,
+                       ROUND(AVG(highest_rr) FILTER (WHERE outcome = 'tp1_hit')::numeric, 2) as avg_win_rr,
+                       ROUND(AVG(score) FILTER (WHERE outcome = 'tp1_hit')::numeric, 0) as avg_win_score,
+                       ROUND(AVG(score) FILTER (WHERE outcome = 'sl_hit')::numeric, 0) as avg_loss_score
+                   FROM filtered_signals
+                   WHERE outcome IN ('tp1_hit', 'sl_hit', 'entry_reached')
+                     AND created_at > NOW() - INTERVAL '30 days'""",
+            )
+            stats = _clean(dict(stats_row)) if stats_row else {}
+            total = (stats.get("wins") or 0) + (stats.get("losses") or 0)
+            stats["win_rate"] = round((stats.get("wins") or 0) / total * 100) if total > 0 else 0
+
+            return web.json_response({
+                "active": active,
+                "resolved": resolved,
+                "stats": stats,
+            })
+        except Exception as e:
+            logger.error("shadow-positions API error: %s", e)
+            return web.json_response({"active": [], "resolved": [], "stats": {}, "error": str(e)})
 
     async def _api_status(self, request: web.Request) -> web.Response:
         """GET /api/status — bot health check."""
