@@ -955,11 +955,22 @@ class MarketScanner:
             pa_engine = PAEngine(config, self.risk_config)
             pa_result = pa_engine.scan(df_dict, pair, config.get("market_type", "crypto"), btc_df=btc_df)
 
-            # Save filtered (near-miss) setups to DB for analysis
+            # Save filtered (near-miss) setups to DB for analysis (with dedup)
             if pa_result.filtered_matches and self.db and self.db.is_connected:
                 for fm in pa_result.filtered_matches:
                     try:
                         import json as _json
+                        # Dedup: skip if same pair+concept+direction+entry already pending/entry_reached
+                        existing = await self.db.fetch_one(
+                            """SELECT id FROM filtered_signals
+                               WHERE pair=$1 AND concept=$2 AND direction=$3
+                               AND entry_price=$4
+                               AND outcome IN ('pending','entry_reached')
+                               LIMIT 1""",
+                            fm.pair, fm.concept, fm.direction, fm.entry_price,
+                        )
+                        if existing:
+                            continue
                         await self.db.execute(
                             """INSERT INTO filtered_signals
                                (pair, concept, direction, score, risk_reward,
