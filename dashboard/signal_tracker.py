@@ -262,15 +262,21 @@ class SignalTracker:
         # reach entry before we can start checking TP/SL.
         # For long: candle low <= entry  (price dipped to our buy level)
         # For short: candle high >= entry (price rose to our sell level)
-        # Always verify from candle data — never assume entry was filled
-        # just because TP was previously (possibly incorrectly) marked.
         entry_filled = False
+        entry_fill_time = None
         if len(recent) > 0:
             first_open = float(recent.iloc[0]["open"])
+            first_time = recent.index[0]
+            if hasattr(first_time, "to_pydatetime"):
+                first_time = first_time.to_pydatetime()
+            if hasattr(first_time, "tzinfo") and first_time.tzinfo is None:
+                first_time = first_time.replace(tzinfo=timezone.utc)
             if direction == "long" and first_open <= entry:
-                entry_filled = True  # price was already at/below entry at signal time
+                entry_filled = True
+                entry_fill_time = first_time
             elif direction == "short" and first_open >= entry:
-                entry_filled = True  # price was already at/above entry at signal time
+                entry_filled = True
+                entry_fill_time = first_time
 
         for _, candle in recent.iterrows():
             high = float(candle["high"])
@@ -285,14 +291,17 @@ class SignalTracker:
             if not entry_filled:
                 if direction == "long" and low <= entry:
                     entry_filled = True
+                    entry_fill_time = candle_time
                     logger.debug("ENTRY_FILL #%s %s LONG filled at candle %s (low=%.6f <= entry=%.6f)",
                                  sig["id"], sig["pair"], candle_time, low, entry)
                 elif direction == "short" and high >= entry:
                     entry_filled = True
+                    entry_fill_time = candle_time
                     logger.debug("ENTRY_FILL #%s %s SHORT filled at candle %s (high=%.6f >= entry=%.6f)",
                                  sig["id"], sig["pair"], candle_time, high, entry)
-                else:
-                    # Entry not reached yet — check for expiry on next iteration
+                # Entry fill candle: allow TP check below but NOT BE
+                # (entry fill candle by definition touches entry price)
+                if not entry_filled:
                     continue
 
             be_eligible = any_tp_hit and (tp1_hit_time is None or candle_time > tp1_hit_time)
@@ -313,14 +322,21 @@ class SignalTracker:
                 # Simplest fix: BE is only eligible for future candles,
                 # or if the candle close is <= entry.
                 is_same_candle = (tp1_hit_time == candle_time)
-                be_eligible = any_tp_hit and (not is_same_candle)
+                is_entry_candle = (entry_fill_time == candle_time)
+                # BE only valid AFTER TP1 hit (not on same candle, not before TP1, not on entry candle)
+                be_eligible = (any_tp_hit
+                               and (not is_same_candle)
+                               and (not is_entry_candle)
+                               and (tp1_hit_time is not None and candle_time > tp1_hit_time))
 
                 # ── SL / Breakeven checks AFTER ──
                 if be_eligible:
                     if low <= entry:
+                        logger.info("BE_TRIGGER #%s %s LONG: candle=%s low=%.8f <= entry=%.8f",
+                                    sig["id"], sig["pair"], candle_time, low, entry)
                         await self._mark_breakeven(sig, candle_time)
                         return
-                elif not any_tp_hit and low <= sl:
+                elif not any_tp_hit and not is_entry_candle and low <= sl:
                     if is_same_candle and float(candle["open"]) < tp_list[0]:
                         # TP1 hit before SL check
                         pass
@@ -346,14 +362,21 @@ class SignalTracker:
                         tp1_hit_time = tp1_hit_time or candle_time
 
                 is_same_candle = (tp1_hit_time == candle_time)
-                be_eligible = any_tp_hit and (not is_same_candle)
+                is_entry_candle = (entry_fill_time == candle_time)
+                # BE only valid AFTER TP1 hit (not on same candle, not before TP1, not on entry candle)
+                be_eligible = (any_tp_hit
+                               and (not is_same_candle)
+                               and (not is_entry_candle)
+                               and (tp1_hit_time is not None and candle_time > tp1_hit_time))
 
                 # ── SL / Breakeven checks AFTER ──
                 if be_eligible:
                     if high >= entry:
+                        logger.info("BE_TRIGGER #%s %s SHORT: candle=%s high=%.8f >= entry=%.8f",
+                                    sig["id"], sig["pair"], candle_time, high, entry)
                         await self._mark_breakeven(sig, candle_time)
                         return
-                elif not any_tp_hit and high >= sl:
+                elif not any_tp_hit and not is_entry_candle and high >= sl:
                     if is_same_candle and float(candle["open"]) > tp_list[0]:
                         pass
                     else:

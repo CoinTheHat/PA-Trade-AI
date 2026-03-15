@@ -191,8 +191,19 @@ class DatabaseManager:
         if not self._pool:
             return
         try:
+            # Step 1: Run migrations FIRST to add missing columns
+            # (must happen before CREATE INDEX which references new columns)
+            for stmt in _MIGRATION_SQL.strip().split(";"):
+                stmt = stmt.strip()
+                if not stmt or stmt.startswith("--"):
+                    continue
+                try:
+                    await self._pool.execute(stmt + ";")
+                except Exception:
+                    pass  # table might not exist yet, that's OK
+
+            # Step 2: Create tables + indexes (safe if tables/columns already exist)
             await self._pool.execute(_SCHEMA_SQL)
-            await self._pool.execute(_MIGRATION_SQL)
             logger.info("Database tables ensured")
         except Exception as e:
             logger.error("Failed to create tables: %s", e)
