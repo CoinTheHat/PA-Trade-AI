@@ -874,8 +874,10 @@
                 const data = await res.json();
                 renderNearMisses(data);
             } catch (e) {
-                document.getElementById('nm-summary').innerHTML = '';
+                document.getElementById('nm-outcomes').innerHTML = '';
+                document.getElementById('nm-summary').innerHTML = '<div class="concept-card" style="opacity:0.5"><div class="concept-header"><span>Near miss verisi yuklenemedi</span></div></div>';
                 document.getElementById('nm-table-wrap').style.display = 'none';
+                document.getElementById('nm-count').textContent = '';
             }
         }
 
