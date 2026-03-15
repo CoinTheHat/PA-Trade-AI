@@ -226,7 +226,7 @@ class DashboardServer:
             return web.json_response({"items": [], "summary": [], "error": str(e)})
 
     async def _api_shadow_positions(self, request: web.Request) -> web.Response:
-        """GET /api/shadow-positions — active + resolved shadow trades from filtered signals."""
+        """GET /api/shadow-positions — BTC counter-trend shadow trades from tracked_signals."""
         from decimal import Decimal
 
         def _clean(d: dict) -> dict:
@@ -241,14 +241,15 @@ class DashboardServer:
             return web.json_response({"active": [], "resolved": [], "stats": {}})
 
         try:
-            # Active shadow positions (entry reached, waiting for TP/SL)
+            # Active shadow positions (BTC counter-trend, still open)
             active_rows = await self.db.fetch(
-                """SELECT id, pair, concept, direction, score, risk_reward,
-                          entry_price, stop_loss, take_profit, confirmation,
-                          highest_rr, created_at
-                   FROM filtered_signals
-                   WHERE outcome = 'entry_reached'
-                   ORDER BY created_at DESC
+                """SELECT id, pair, strategy_name as concept, direction,
+                          confidence as score, risk_reward,
+                          entry_price, stop_loss, take_profit,
+                          highest_rr, signal_time as created_at
+                   FROM tracked_signals
+                   WHERE status IN ('shadow', 'shadow_tp1')
+                   ORDER BY signal_time DESC
                    LIMIT 50""",
             )
             active = [_clean(dict(r)) for r in active_rows]
@@ -274,15 +275,16 @@ class DashboardServer:
                     except Exception:
                         pass
 
-            # Resolved shadow positions (tp1_hit or sl_hit, last 7 days)
+            # Resolved shadow positions (last 7 days)
             resolved_rows = await self.db.fetch(
-                """SELECT id, pair, concept, direction, score, risk_reward,
-                          entry_price, stop_loss, take_profit, outcome,
-                          outcome_price, outcome_at, highest_rr, created_at
-                   FROM filtered_signals
-                   WHERE outcome IN ('tp1_hit', 'sl_hit')
-                     AND outcome_at > NOW() - INTERVAL '7 days'
-                   ORDER BY outcome_at DESC
+                """SELECT id, pair, strategy_name as concept, direction,
+                          confidence as score, risk_reward,
+                          entry_price, stop_loss, take_profit, status,
+                          exit_price, pnl_pct, highest_rr, signal_time as created_at
+                   FROM tracked_signals
+                   WHERE status IN ('shadow_tp1', 'shadow_tp2', 'shadow_be', 'shadow_sl', 'shadow_expired')
+                     AND signal_time > NOW() - INTERVAL '7 days'
+                   ORDER BY signal_time DESC
                    LIMIT 50""",
             )
             resolved = [_clean(dict(r)) for r in resolved_rows]
@@ -290,19 +292,20 @@ class DashboardServer:
             # Stats
             stats_row = await self.db.fetch_one(
                 """SELECT
-                       COUNT(*) FILTER (WHERE outcome = 'tp1_hit') as wins,
-                       COUNT(*) FILTER (WHERE outcome = 'sl_hit') as losses,
-                       COUNT(*) FILTER (WHERE outcome = 'entry_reached') as active_count,
-                       ROUND(AVG(highest_rr) FILTER (WHERE outcome = 'tp1_hit')::numeric, 2) as avg_win_rr,
-                       ROUND(AVG(score) FILTER (WHERE outcome = 'tp1_hit')::numeric, 0) as avg_win_score,
-                       ROUND(AVG(score) FILTER (WHERE outcome = 'sl_hit')::numeric, 0) as avg_loss_score
-                   FROM filtered_signals
-                   WHERE outcome IN ('tp1_hit', 'sl_hit', 'entry_reached')
-                     AND created_at > NOW() - INTERVAL '30 days'""",
+                       COUNT(*) FILTER (WHERE status LIKE 'shadow_tp%') as wins,
+                       COUNT(*) FILTER (WHERE status = 'shadow_sl') as losses,
+                       COUNT(*) FILTER (WHERE status IN ('shadow', 'shadow_tp1')) as active_count,
+                       COUNT(*) FILTER (WHERE status = 'shadow_be') as be,
+                       ROUND(AVG(highest_rr) FILTER (WHERE status LIKE 'shadow_tp%')::numeric, 2) as avg_win_rr,
+                       ROUND(AVG(confidence) FILTER (WHERE status LIKE 'shadow_tp%')::numeric, 0) as avg_win_score,
+                       ROUND(AVG(confidence) FILTER (WHERE status = 'shadow_sl')::numeric, 0) as avg_loss_score
+                   FROM tracked_signals
+                   WHERE status LIKE 'shadow%'
+                     AND signal_time > NOW() - INTERVAL '30 days'""",
             )
             stats = _clean(dict(stats_row)) if stats_row else {}
-            total = (stats.get("wins") or 0) + (stats.get("losses") or 0)
-            stats["win_rate"] = round((stats.get("wins") or 0) / total * 100) if total > 0 else 0
+            total = (stats.get("wins") or 0) + (stats.get("losses") or 0) + (stats.get("be") or 0)
+            stats["win_rate"] = round(((stats.get("wins") or 0) + (stats.get("be") or 0)) / total * 100) if total > 0 else 0
 
             return web.json_response({
                 "active": active,
