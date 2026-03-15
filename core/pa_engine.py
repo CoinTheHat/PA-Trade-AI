@@ -216,13 +216,21 @@ class PAEngine:
                 matchers = list(_all_matchers.values())
         else:
             matchers = list(_all_matchers.values())
+        per_concept_counts = {}
         for fn in matchers:
             try:
                 results = fn(zones, df_dict, context, current_price, atr)
                 matches.extend(results)
+                if results:
+                    for r in results:
+                        per_concept_counts[r.concept_name] = per_concept_counts.get(r.concept_name, 0) + 1
             except Exception as e:
                 fn_name = getattr(fn, "__name__", str(fn))
                 logger.warning("Concept matcher %s failed for %s: %s", fn_name, pair, e, exc_info=True)
+
+        if not matches:
+            logger.debug("PA_DBG %s: 0 raw matches from %d matchers (zones=%d, price=%.2f)",
+                         pair, len(matchers), len(zones), current_price)
 
         # Score all matches
         for m in matches:
@@ -1279,6 +1287,11 @@ class PAEngine:
                     score += 4
                     breakdown["recent_sweep"] = 4
 
+        # ── No-sweep penalty for displacement_ob ──
+        if match.concept_name == "displacement_ob" and not match.metadata.get("has_sweep"):
+            score -= 10
+            breakdown["no_sweep_penalty"] = -10
+
         # ── Displacement bonus ──
         if ltf_df is not None and "displacement" not in skip:
             from core.candle_patterns import has_displacement
@@ -1287,17 +1300,14 @@ class PAEngine:
                 breakdown["displacement"] = 3
 
         # ── Premium / Discount (swing range based, not RSI) ──
-        # Hard reject: longs in premium, shorts in discount for reversal concepts
         pd_val = ctx.get("premium_discount", 0)
-        _reversal_concepts = {"range_bounce", "po3_amd"}
-        if match.concept_name in _reversal_concepts:
+        # Wrong-side penalty: long in premium or short in discount
+        _pd_penalty_concepts = {"range_bounce", "po3_amd", "displacement_ob", "ob_retest"}
+        if match.concept_name in _pd_penalty_concepts:
             if match.direction == "long" and pd_val == -1:
-                # Long in premium — penalty, not hard reject (range bounce at
-                # premium range low is valid)
                 score -= 5
                 breakdown["premium_discount_penalty"] = -5
             elif match.direction == "short" and pd_val == 1:
-                # Short in discount — penalty, not hard reject
                 score -= 5
                 breakdown["premium_discount_penalty"] = -5
 

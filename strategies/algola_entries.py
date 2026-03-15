@@ -391,14 +391,6 @@ def match_displacement_ob(
             direction = "long" if dir_int == 1 else "short"
             entry = disp["open"]
 
-            # --- Premium/Discount filter (ICT golden rule) ---
-            # Long only in discount (pd=1), short only in premium (pd=-1)
-            pd_val = ctx.get("premium_discount", 0)
-            if dir_int == 1 and pd_val == -1:
-                continue  # long in premium → skip
-            if dir_int == -1 and pd_val == 1:
-                continue  # short in discount → skip
-
             # --- MSB validation (BOS/CHoCH required) ---
             has_msb = False
             disp_idx = disp["index"]
@@ -419,8 +411,8 @@ def match_displacement_ob(
             if not has_msb:
                 continue
 
-            # --- Liquidity sweep required before displacement ---
-            # Without sweep, displacement is just volatility, not institutional
+            # --- Liquidity sweep check before displacement ---
+            # Without sweep, displacement may be just volatility
             has_sweep = False
             if "sweep" in df.columns:
                 sweep_lookback = max(0, disp_idx - 20)
@@ -430,8 +422,6 @@ def match_displacement_ob(
                     if (dir_int == 1 and sv == -1) or (dir_int == -1 and sv == 1):
                         has_sweep = True
                         break
-            if not has_sweep:
-                continue
 
             # FVG must exist near the displacement
             disp_age = len(df) - 1 - disp["index"]
@@ -555,6 +545,7 @@ def match_displacement_ob(
                     "body_ratio": disp["body_ratio"],
                     "has_msb": has_msb,
                     "has_fvg": has_fvg,
+                    "has_sweep": has_sweep,
                 },
             ))
 
@@ -611,12 +602,6 @@ def match_ob_retest(
         # Freshness: skip stale OBs
         if ob.age > 100:
             continue
-
-        # Premium/Discount: long only in discount, short only in premium
-        if ob.direction == 1 and pd_val == -1:
-            continue  # bullish OB in premium → skip
-        if ob.direction == -1 and pd_val == 1:
-            continue  # bearish OB in discount → skip
 
         # Breaker block conflict: skip if opposing breaker overlaps this OB
         breaker_conflict = False
