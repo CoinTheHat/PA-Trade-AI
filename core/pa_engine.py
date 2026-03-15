@@ -126,6 +126,7 @@ class FilteredMatch:
     risk_reward: float
     entry_price: float
     stop_loss: float
+    take_profit: list[float]  # [TP1, TP2] for outcome tracking
     reason: str  # why it was filtered
     confirmation: str = ""
     timeframe: str = "15m"
@@ -286,6 +287,7 @@ class PAEngine:
                 risk_reward=round(m.risk_reward, 2),
                 entry_price=m.entry_price,
                 stop_loss=m.stop_loss,
+                take_profit=list(m.take_profit) if m.take_profit else [],
                 reason=f"{reason}" + (f" | hard_reject={rej}" if rej else ""),
                 confirmation=m.confirmation_type or "",
                 timeframe=ltf,

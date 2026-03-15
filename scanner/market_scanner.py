@@ -959,13 +959,16 @@ class MarketScanner:
             if pa_result.filtered_matches and self.db and self.db.is_connected:
                 for fm in pa_result.filtered_matches:
                     try:
+                        import json as _json
                         await self.db.execute(
                             """INSERT INTO filtered_signals
                                (pair, concept, direction, score, risk_reward,
-                                entry_price, stop_loss, reason, confirmation, timeframe)
-                               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
+                                entry_price, stop_loss, take_profit,
+                                reason, confirmation, timeframe)
+                               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)""",
                             fm.pair, fm.concept, fm.direction, fm.score,
                             fm.risk_reward, fm.entry_price, fm.stop_loss,
+                            _json.dumps(fm.take_profit) if fm.take_profit else None,
                             fm.reason, fm.confirmation, fm.timeframe,
                         )
                     except Exception as e:
@@ -2261,6 +2264,12 @@ class MarketScanner:
                 self._scan_count, signals_found, len(self._active_setups),
             )
 
+            # Track outcomes of filtered (near-miss) signals
+            try:
+                await self._update_filtered_outcomes()
+            except Exception as e:
+                logger.debug("filtered outcome update error: %s", e)
+
             await asyncio.sleep(analysis_interval)
 
     async def _monitor_loop(self) -> None:
@@ -2910,6 +2919,134 @@ class MarketScanner:
             "Bot started: %d pairs (%d crypto, %d forex) | mode=%s",
             len(pairs), crypto_count, forex_count,
             self.config.get("mode", "signal_only"),
+        )
+
+    async def _update_filtered_outcomes(self) -> None:
+        """Track outcomes of filtered (near-miss) setups.
+
+        For each pending filtered signal (last 48h), check if price:
+        - Reached entry → mark 'entry_reached'
+        - After entry: hit TP1 → 'tp1_hit', hit SL → 'sl_hit'
+        - After 48h still pending → 'expired'
+        """
+        if not self.db or not self.db.is_connected:
+            return
+
+        rows = await self.db.fetch(
+            """SELECT id, pair, direction, entry_price, stop_loss,
+                      take_profit, outcome, highest_rr, created_at
+               FROM filtered_signals
+               WHERE outcome IN ('pending', 'entry_reached')
+                 AND created_at > NOW() - INTERVAL '48 hours'
+               ORDER BY created_at DESC
+               LIMIT 100""",
+        )
+
+        if not rows:
+            return
+
+        # Collect unique pairs to fetch prices
+        pairs_needed = list({r["pair"] for r in rows})
+        prices: dict[str, float] = {}
+        for pair in pairs_needed:
+            try:
+                ticker = await self.exchange.get_ticker(pair)
+                if ticker and ticker.last:
+                    prices[pair] = ticker.last
+            except Exception:
+                pass
+
+        for row in rows:
+            price = prices.get(row["pair"])
+            if price is None:
+                continue
+
+            fs_id = row["id"]
+            direction = row["direction"]
+            entry = row["entry_price"]
+            sl = row["stop_loss"]
+            tps = row["take_profit"]  # JSONB → list or None
+            if isinstance(tps, str):
+                import json as _json
+                tps = _json.loads(tps)
+            tp1 = tps[0] if tps and len(tps) > 0 else None
+            outcome = row["outcome"]
+            highest_rr = row["highest_rr"] or 0
+
+            risk = abs(entry - sl)
+            if risk == 0:
+                continue
+
+            if outcome == "pending":
+                # Check if price reached entry zone (within 0.1%)
+                entry_reached = False
+                if direction == "long" and price <= entry * 1.001:
+                    entry_reached = True
+                elif direction == "short" and price >= entry * 0.999:
+                    entry_reached = True
+
+                if entry_reached:
+                    await self.db.execute(
+                        """UPDATE filtered_signals
+                           SET outcome = 'entry_reached'
+                           WHERE id = $1""",
+                        fs_id,
+                    )
+
+            elif outcome == "entry_reached":
+                # Track current RR
+                if direction == "long":
+                    current_rr = (price - entry) / risk
+                else:
+                    current_rr = (entry - price) / risk
+
+                new_highest = max(highest_rr, current_rr)
+
+                # Check TP1 hit
+                tp1_hit = False
+                if tp1:
+                    if direction == "long" and price >= tp1:
+                        tp1_hit = True
+                    elif direction == "short" and price <= tp1:
+                        tp1_hit = True
+
+                # Check SL hit
+                sl_hit = False
+                if direction == "long" and price <= sl:
+                    sl_hit = True
+                elif direction == "short" and price >= sl:
+                    sl_hit = True
+
+                if tp1_hit:
+                    await self.db.execute(
+                        """UPDATE filtered_signals
+                           SET outcome = 'tp1_hit', outcome_at = NOW(),
+                               outcome_price = $2, highest_rr = $3
+                           WHERE id = $1""",
+                        fs_id, price, new_highest,
+                    )
+                elif sl_hit:
+                    await self.db.execute(
+                        """UPDATE filtered_signals
+                           SET outcome = 'sl_hit', outcome_at = NOW(),
+                               outcome_price = $2, highest_rr = $3
+                           WHERE id = $1""",
+                        fs_id, price, new_highest,
+                    )
+                elif new_highest != highest_rr:
+                    await self.db.execute(
+                        """UPDATE filtered_signals
+                           SET highest_rr = $2
+                           WHERE id = $1""",
+                        fs_id, new_highest,
+                    )
+
+        # Expire old pending signals (>48h)
+        await self.db.execute(
+            """UPDATE filtered_signals
+               SET outcome = 'expired'
+               WHERE outcome = 'pending'
+                 AND created_at < NOW() - INTERVAL '48 hours'""",
         )
 
     async def _restore_signal_memory(self) -> None:

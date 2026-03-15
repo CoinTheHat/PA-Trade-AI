@@ -119,25 +119,33 @@ class DashboardServer:
 
     async def _api_near_misses(self, request: web.Request) -> web.Response:
         """GET /api/near-misses?hours=24 — filtered setups that didn't pass quality filters."""
+        from decimal import Decimal
+
+        def _clean(d: dict) -> dict:
+            """Convert Decimal/datetime to JSON-safe types."""
+            for k, v in d.items():
+                if isinstance(v, Decimal):
+                    d[k] = float(v)
+                elif hasattr(v, "isoformat"):
+                    d[k] = v.isoformat()
+            return d
+
         hours = int(request.query.get("hours", 24))
         if not self.db or not self.db.is_connected:
-            return web.json_response({"items": [], "summary": {}})
+            return web.json_response({"items": [], "summary": []})
 
         try:
             rows = await self.db.fetch(
                 """SELECT pair, concept, direction, score, risk_reward,
                           entry_price, stop_loss, reason, confirmation,
-                          timeframe, created_at
+                          timeframe, outcome, highest_rr, created_at
                    FROM filtered_signals
                    WHERE created_at > NOW() - INTERVAL '1 hour' * $1
                    ORDER BY created_at DESC
                    LIMIT 200""",
                 hours,
             )
-            items = [dict(r) for r in rows]
-            for item in items:
-                if item.get("created_at"):
-                    item["created_at"] = item["created_at"].isoformat()
+            items = [_clean(dict(r)) for r in rows]
 
             # Summary stats
             summary_rows = await self.db.fetch(
@@ -152,7 +160,7 @@ class DashboardServer:
                    ORDER BY total DESC""",
                 hours,
             )
-            summary = [dict(r) for r in summary_rows]
+            summary = [_clean(dict(r)) for r in summary_rows]
 
             # Reason breakdown
             reason_rows = await self.db.fetch(
@@ -164,12 +172,25 @@ class DashboardServer:
                    LIMIT 10""",
                 hours,
             )
-            reasons = [dict(r) for r in reason_rows]
+            reasons = [_clean(dict(r)) for r in reason_rows]
+
+            # Outcome stats (how many filtered setups would have been profitable)
+            outcome_rows = await self.db.fetch(
+                """SELECT outcome, COUNT(*) as cnt
+                   FROM filtered_signals
+                   WHERE created_at > NOW() - INTERVAL '1 hour' * $1
+                     AND outcome != 'pending'
+                   GROUP BY outcome
+                   ORDER BY cnt DESC""",
+                hours,
+            )
+            outcomes = [_clean(dict(r)) for r in outcome_rows]
 
             return web.json_response({
                 "items": items,
                 "summary": summary,
                 "reasons": reasons,
+                "outcomes": outcomes,
                 "total": len(items),
                 "hours": hours,
             })

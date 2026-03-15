@@ -453,6 +453,7 @@
                 <option value="168">Son 7 gun</option>
             </select>
         </div>
+        <div class="concept-row" id="nm-outcomes"></div>
         <div class="concept-row" id="nm-summary"></div>
         <div id="nm-table-wrap" class="table-wrap" style="display:none">
             <table>
@@ -466,6 +467,7 @@
                         <th>R:R</th>
                         <th>Giris</th>
                         <th>Neden Elendi</th>
+                        <th>Sonuc</th>
                     </tr>
                 </thead>
                 <tbody id="nm-body"></tbody>
@@ -879,18 +881,49 @@
 
         function renderNearMisses(data) {
             const countEl = document.getElementById('nm-count');
+            const outcomesEl = document.getElementById('nm-outcomes');
             const summaryEl = document.getElementById('nm-summary');
             const tableWrap = document.getElementById('nm-table-wrap');
             const tbody = document.getElementById('nm-body');
 
             if (!data.items || !data.items.length) {
                 countEl.textContent = '(0)';
+                outcomesEl.innerHTML = '';
                 summaryEl.innerHTML = '<div class="concept-card" style="opacity:0.5"><div class="concept-header"><span>Filtrelenen setup yok</span></div></div>';
                 tableWrap.style.display = 'none';
                 return;
             }
 
             countEl.textContent = `(${data.total})`;
+
+            // Outcome summary card (would these filtered setups have been profitable?)
+            const outcomes = data.outcomes || [];
+            if (outcomes.length > 0) {
+                const tp = outcomes.find(o => o.outcome === 'tp1_hit');
+                const sl = outcomes.find(o => o.outcome === 'sl_hit');
+                const entered = outcomes.find(o => o.outcome === 'entry_reached');
+                const tpCnt = tp ? tp.cnt : 0;
+                const slCnt = sl ? sl.cnt : 0;
+                const entCnt = entered ? entered.cnt : 0;
+                const resolved = tpCnt + slCnt;
+                const wr = resolved > 0 ? Math.round(tpCnt / resolved * 100) : 0;
+                const wrColor = wr >= 60 ? 'var(--green)' : wr >= 40 ? 'var(--yellow)' : 'var(--red)';
+                const verdict = wr >= 60 ? 'Filtreleri gevsetebilin!' : wr < 40 ? 'Filtreler dogru calisiyor' : 'Sinirda';
+                outcomesEl.innerHTML = `<div class="concept-card" style="border-color:${wrColor}30">
+                    <div class="concept-header">
+                        <span style="font-weight:700">Shadow WR</span>
+                        <span style="color:${wrColor};font-size:22px;font-weight:700">${wr}%</span>
+                    </div>
+                    <div class="concept-stats">
+                        <span style="color:var(--green)">TP: ${tpCnt}</span>
+                        <span style="color:var(--red)">SL: ${slCnt}</span>
+                        <span style="color:var(--yellow)">Bekleyen: ${entCnt}</span>
+                        <span style="color:var(--text2)">${verdict}</span>
+                    </div>
+                </div>`;
+            } else {
+                outcomesEl.innerHTML = '';
+            }
 
             // Summary cards per concept
             let summaryHtml = '';
@@ -931,6 +964,14 @@
                     <td>${item.risk_reward}R</td>
                     <td>${fmtPrice(item.entry_price)}</td>
                     <td style="color:var(--text2);font-size:12px;max-width:200px;overflow:hidden;text-overflow:ellipsis">${item.reason}</td>
+                    <td>${(() => {
+                        const o = item.outcome || 'pending';
+                        if (o === 'tp1_hit') return '<span class="badge badge-tp">TP1 ✓</span>';
+                        if (o === 'sl_hit') return '<span class="badge badge-sl">SL ✗</span>';
+                        if (o === 'entry_reached') return '<span class="badge badge-active">AKTIF</span>';
+                        if (o === 'expired') return '<span class="badge badge-expired">-</span>';
+                        return '<span class="badge" style="opacity:0.4">bekliyor</span>';
+                    })()}</td>
                 </tr>`;
             });
             tbody.innerHTML = html;
