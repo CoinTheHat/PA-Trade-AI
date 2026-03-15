@@ -1278,14 +1278,12 @@ class PAEngine:
             bias_alignment += 1
         match.metadata["bias_alignment"] = bias_alignment
 
-        # ── Full ranging hard reject: HTF=0 AND MTF=0 AND is_ranging → score=0 ──
-        if htf_trend == 0 and mtf_trend == 0 and ctx.get("is_ranging"):
-            match.total_score = 0
-            match.metadata["score_breakdown"] = {"rejected": "range_market_hard_reject"}
-            return
-
         # ── Ranging (trendless) penalty — strengthened to prevent whipsaw ──
-        if htf_trend == 0 and mtf_trend == 0 and ltf_trend == 0:
+        if htf_trend == 0 and mtf_trend == 0 and ctx.get("is_ranging"):
+            # Full range: HTF=0 + MTF=0 + inside consolidation range → heavy penalty
+            score -= 20
+            breakdown["ranging_penalty"] = -20
+        elif htf_trend == 0 and mtf_trend == 0 and ltf_trend == 0:
             score -= 12
             breakdown["ranging_penalty"] = -12
         elif htf_trend == 0 and mtf_trend == 0:
