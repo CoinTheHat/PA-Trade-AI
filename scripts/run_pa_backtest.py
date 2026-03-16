@@ -377,10 +377,20 @@ def main() -> None:
     config["_backtest_mode"] = True  # skip risk gate for raw strategy measurement
 
     # BTC 4H for altcoin correlation filter (parity with live scan_pair)
+    # Live builds BTC 4H from 15m via resample_ohlcv — do the same here.
     pair_norm = args.pair.replace("/", "").upper()
     if pair_norm not in ("BTCUSDT", "BTCUSD"):
-        print("Fetching BTC/USDT 4h for correlation filter...")
-        btc_4h_df = fetch_ohlcv("BTC/USDT", "4h", days=args.days + 30)
+        from backtest.system_backtester import resample_ohlcv, load_ohlcv_file as _load_ohlcv
+        btc_15m_csv = f"data/BTC_USDT_15m_{args.days}d.csv"
+        if Path(btc_15m_csv).exists():
+            print(f"Loading BTC 15m from {btc_15m_csv} → building 4H (same as live)...")
+            btc_15m = _load_ohlcv(btc_15m_csv)
+            if btc_15m.index.tz is None:
+                btc_15m.index = btc_15m.index.tz_localize("UTC")
+            btc_4h_df = resample_ohlcv(btc_15m, "4h")
+        else:
+            print("BTC 15m CSV not found, fetching BTC/USDT 4h from exchange...")
+            btc_4h_df = fetch_ohlcv("BTC/USDT", "4h", days=args.days + 30)
         config["_btc_4h_df"] = btc_4h_df
         print(f"  BTC 4h: {len(btc_4h_df)} bars")
 
