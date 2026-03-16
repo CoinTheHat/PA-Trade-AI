@@ -2572,7 +2572,7 @@ class MarketScanner:
                     await self.signal_tracker.check_outcomes()
                 except Exception as e:
                     logger.error("Signal outcome check error: %s", e)
-            await asyncio.sleep(15)
+            await asyncio.sleep(10)  # 10s polling — TP2 kaçırma riski azaltılır
 
     async def _handle_signal(self, signal: Signal) -> None:
         """Handle a generated signal based on operating mode."""

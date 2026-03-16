@@ -442,8 +442,47 @@
 
     <div class="concept-row" id="concept-row"></div>
 
-    <!-- Shadow Positions Section -->
-    <div id="shadow-section" style="margin-bottom:20px">
+    <div class="filters">
+        <button class="filter-btn active" data-status="all">Hepsi</button>
+        <button class="filter-btn" data-status="active">Aktif</button>
+        <button class="filter-btn" data-status="tp_hit">TP Hit</button>
+        <button class="filter-btn" data-status="sl_hit">SL Hit</button>
+        <button class="filter-btn" data-status="breakeven">Breakeven</button>
+        <button class="filter-btn" data-status="expired">Expired</button>
+    </div>
+
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th></th>
+                    <th>Pair</th>
+                    <th>TF</th>
+                    <th>Yon</th>
+                    <th>Konsept</th>
+                    <th>Giris</th>
+                    <th>Fiyat</th>
+                    <th>Stop</th>
+                    <th>TP1</th>
+                    <th>TP2</th>
+                    <th>R:R</th>
+                    <th>Guven</th>
+                    <th>Durum</th>
+                    <th>PnL</th>
+                    <th>Zaman</th>
+                </tr>
+            </thead>
+            <tbody id="signals-body">
+                <tr>
+                    <td colspan="16" class="loader">Yukleniyor...</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Shadow Positions Section (only visible when active trades exist) -->
+    <div id="shadow-section" style="margin-bottom:20px;display:none">
         <h2 style="font-size:16px;color:var(--text2);margin-bottom:10px">👻 Shadow Positions</h2>
         <div class="stats-row" id="shadow-stats" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin-bottom:12px"></div>
         <div id="shadow-active-wrap" class="table-wrap" style="display:none">
@@ -489,8 +528,8 @@
         </div>
     </div>
 
-    <!-- Near Misses Section -->
-    <div id="near-misses-section" style="margin-bottom:20px">
+    <!-- Near Misses Section (only visible when active trades exist) -->
+    <div id="near-misses-section" style="margin-bottom:20px;display:none">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
             <h2 style="font-size:16px;color:var(--text2)">🎯 Near Misses <span id="nm-count" style="font-size:13px;color:var(--yellow)"></span></h2>
             <select id="nm-hours" style="background:var(--bg2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:12px">
@@ -524,45 +563,6 @@
                 <tbody id="nm-body"></tbody>
             </table>
         </div>
-    </div>
-
-    <div class="filters">
-        <button class="filter-btn active" data-status="all">Hepsi</button>
-        <button class="filter-btn" data-status="active">Aktif</button>
-        <button class="filter-btn" data-status="tp_hit">TP Hit</button>
-        <button class="filter-btn" data-status="sl_hit">SL Hit</button>
-        <button class="filter-btn" data-status="breakeven">Breakeven</button>
-        <button class="filter-btn" data-status="expired">Expired</button>
-    </div>
-
-    <div class="table-wrap">
-        <table>
-            <thead>
-                <tr>
-                    <th>#</th>
-                    <th></th>
-                    <th>Pair</th>
-                    <th>TF</th>
-                    <th>Yon</th>
-                    <th>Konsept</th>
-                    <th>Giris</th>
-                    <th>Fiyat</th>
-                    <th>Stop</th>
-                    <th>TP1</th>
-                    <th>TP2</th>
-                    <th>R:R</th>
-                    <th>Guven</th>
-                    <th>Durum</th>
-                    <th>PnL</th>
-                    <th>Zaman</th>
-                </tr>
-            </thead>
-            <tbody id="signals-body">
-                <tr>
-                    <td colspan="16" class="loader">Yukleniyor...</td>
-                </tr>
-            </tbody>
-        </table>
     </div>
 
     <div class="footer" id="footer">
@@ -688,6 +688,11 @@
                 const data = await res.json();
                 signalCache = data.signals || [];
                 renderSignals(signalCache);
+
+                // Shadow & Near Misses: only show when active trades exist
+                const hasActive = signalCache.some(s => s.status === 'active' || s.status === 'tp1_hit');
+                document.getElementById('shadow-section').style.display = hasActive ? 'block' : 'none';
+                document.getElementById('near-misses-section').style.display = hasActive ? 'block' : 'none';
             } catch (e) {
                 document.getElementById('signals-body').innerHTML =
                     '<tr><td colspan="16" class="empty-state">API baglantisi kurulamadi</td></tr>';
