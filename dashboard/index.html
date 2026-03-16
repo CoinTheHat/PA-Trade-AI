@@ -1130,8 +1130,8 @@
             });
             summaryEl.innerHTML = summaryHtml;
 
-            // Table (show last 50)
-            const items = data.items.slice(0, 50);
+            // Table — hide "pending" (bekliyor), show only resolved/active outcomes
+            const items = data.items.filter(i => i.outcome !== 'pending').slice(0, 50);
             tableWrap.style.display = 'block';
             let html = '';
             items.forEach(item => {
