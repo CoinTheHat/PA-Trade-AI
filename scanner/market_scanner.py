@@ -1991,7 +1991,7 @@ class MarketScanner:
                 all_data["1h"] = resample_ohlcv(raw_15m, "1h")
                 all_data["4h"] = resample_ohlcv(raw_15m, "4h")
             except Exception as e:
-                logger.warning("Failed to fetch/build TFs for %s: %s", pair, e)
+                logger.warning("Failed to fetch/build TFs for %s: %s", pair, e, exc_info=True)
             if not all_data:
                 logger.error("No TF data at all for %s", pair)
                 return 0
