@@ -78,6 +78,12 @@ def resample_ohlcv(df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
         raise ValueError(f"Unsupported resample timeframe: {timeframe}")
     rule = rule_map[timeframe]
 
+    # Clear attrs before resample — cached smc DataFrames in attrs cause
+    # "truth value of a DataFrame is ambiguous" inside pandas concat/finalize
+    if df.attrs:
+        df = df.copy()
+        df.attrs.clear()
+
     out = df.resample(rule, label="right", closed="right").agg(
         {
             "open": "first",
