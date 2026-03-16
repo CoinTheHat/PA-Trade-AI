@@ -161,6 +161,45 @@ _SKIP_BONUS = {
 
 _MAX_BONUS = 20  # Maximum total bonus on top of base score
 
+# ── Concept-specific factor weights (553-trade backtest calibration) ──
+# Positive = bonus, Negative = penalty, "REJECT" = hard reject (score=0)
+# Calibrated from 4×AI consensus on 120d backtest (BTC/ETH/SOL/INJ)
+_CONCEPT_WEIGHTS = {
+    "displacement_ob": {
+        "htf_trend": 3, "mtf_trend": 3, "ltf_trend": 2,
+        "recent_sweep": 3, "premium_discount": 1,
+        "counter_trend": "REJECT",  # 46 trade, 23W/23L = 50% WR → edge=0
+        "btc_conflict": -3, "mtf_against": -2,
+        "no_sweep": -3, "ranging": -2, "wrong_pd": -1,
+    },
+    "fvg_retrace": {
+        "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 3,
+        "recent_sweep": 3, "premium_discount": 1,
+        "counter_trend": 0,   # 78% WR in CT — fvg works as mean-reversion
+        "btc_conflict": -2, "mtf_against": -2,
+        "ranging": -2,
+    },
+    "ob_retest": {
+        "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 3,
+        "recent_sweep": 3, "premium_discount": 1,
+        "counter_trend": -4,  # BTC 0% WR, general -10.9% lift
+        "btc_conflict": -3, "mtf_against": -2,
+    },
+    "liq_sweep_cisd": {
+        "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 2,
+        "recent_sweep": 3, "premium_discount": 1,
+        "counter_trend": -3,  # 16 trade only, conservative
+        "btc_conflict": -3, "mtf_against": -2,
+    },
+}
+_DEFAULT_WEIGHTS = {
+    "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 2,
+    "recent_sweep": 3, "premium_discount": 1,
+    "counter_trend": -3,
+    "btc_conflict": -3, "mtf_against": -2,
+    "ranging": -2, "wrong_pd": -1, "no_sweep": -2,
+}
+
 
 # ═════════════════════════════════════════════════════════════════════
 #  PA Engine
@@ -211,7 +250,8 @@ class PAEngine:
             "ob_retest": lambda z, d, c, p, a: match_ob_retest(z, d, c, p, a, _self),
             "fvg_retrace": lambda z, d, c, p, a: match_fvg_retrace(z, d, c, p, a, _self),
             "displacement_ob": lambda z, d, c, p, a: match_displacement_ob(z, d, c, p, a, _self),
-            "liq_sweep_cisd": lambda z, d, c, p, a: match_liq_sweep_cisd(z, d, c, p, a, _self),
+            # "liq_sweep_cisd": disabled — 16 trades in 120d, insufficient data (2026-03-16)
+            # "liq_sweep_cisd": lambda z, d, c, p, a: match_liq_sweep_cisd(z, d, c, p, a, _self),
         }
         # Aliases: config-level concept IDs → PA engine IDs
         _aliases = {
@@ -265,6 +305,9 @@ class PAEngine:
                     info += f",REJ={rejected}"
                 info += ")"
                 details.append(info)
+                # Full breakdown for debugging
+                bd_items = {k: v for k, v in bd.items() if k != "rejected" and v != 0}
+                logger.info("PA_DBG: %s %s breakdown: %s", pair, m.concept_name, bd_items)
             logger.info("PA_DBG: raw=%d | %s", len(matches), details)
 
         # Per-concept min RR overrides (match algola_entries.py internal thresholds)
@@ -1219,254 +1262,201 @@ class PAEngine:
         dir_int = 1 if match.direction == "long" else -1
         breakdown: dict = {"base": match.base_score}
         skip = _SKIP_BONUS.get(match.concept_name, set())
+        concept = match.concept_name
+        weights = _CONCEPT_WEIGHTS.get(concept, _DEFAULT_WEIGHTS)
 
-        # ── Trend alignment — HARD FILTERS + bonuses ──
+        # ── BTC displacement_ob → REJECT (52.6% WR, -536 USDT in 120d) ──
+        pair = ctx.get("pair", "") or ""
+        if concept == "displacement_ob" and "BTC" in pair.upper():
+            match.total_score = 0
+            match.metadata["score_breakdown"] = {"rejected": "btc_displacement_ob_disabled"}
+            return
+
+        # ── Trend alignment ──
         htf_trend = ctx.get("htf_trend", 0)
         mtf_trend = ctx.get("mtf_trend", 0)
         ltf_trend = ctx.get("ltf_trend", 0)
 
-        # ── Counter-HTF trend handling: graduated penalty system ──
-        # Reversal concepts get penalty (they ARE counter-trend by nature).
-        # Continuation concepts require MTF+LTF+PD gating (2/3 must pass).
-        # OTE is always hard-rejected counter-trend.
+        # ── Counter-HTF trend (concept-specific: REJECT / penalty / nötr) ──
         if htf_trend == -dir_int:
-            _REVERSAL_PENALTIES = {
-                "fvg_poi_anchored": -8,
-                "ob_retest": -8,
-                "fvg_retrace": -10,
-                "displacement_ob": -8,
-                "poi_edge": -10,
-                "liq_sweep_cisd": -3,  # inherently reversal (sweep → reverse), 5-stage chain confirms
-            }
-            concept = match.concept_name
-            if concept in _REVERSAL_PENALTIES:
-                penalty = _REVERSAL_PENALTIES[concept]
-                score += penalty
-                breakdown["counter_trend_penalty"] = penalty
+            ct_weight = weights.get("counter_trend", -3)
+            if ct_weight == "REJECT":
+                match.total_score = 0
+                match.metadata["score_breakdown"] = {"rejected": "counter_trend_reject"}
+                return
+            elif ct_weight != 0:
+                score += ct_weight
+                breakdown["counter_trend"] = ct_weight
             else:
-                # Unknown concept counter-trend — apply graduated penalty
-                pd_val = ctx.get("premium_discount", 0)
-                mtf_aligned = (mtf_trend == dir_int)
-                ltf_confirmed = match.confirmation_type in ("engulfing", "pinbar", "ltf_bos", "rejection")
-                pd_correct = (dir_int == 1 and pd_val == 1) or (dir_int == -1 and pd_val == -1)
-                gates_passed = sum([mtf_aligned, ltf_confirmed, pd_correct])
-                if gates_passed < 2:
-                    match.total_score = 0
-                    match.metadata["score_breakdown"] = {"rejected": "htf_trend_conflict"}
-                    return
-                penalty = -5 if gates_passed == 3 else -8
-                score += penalty
-                breakdown["counter_trend_penalty"] = penalty
+                breakdown["counter_trend"] = "yes"  # log only (fvg_retrace: nötr)
 
+        # HTF trend aligned → bonus
         if htf_trend == dir_int:
-            score += 1
-            breakdown["htf_trend"] = 1
+            bonus = weights.get("htf_trend", 3)
+            score += bonus
+            breakdown["htf_trend"] = bonus
 
+        # MTF trend aligned → bonus
         if mtf_trend == dir_int:
-            score += 1
-            breakdown["mtf_trend"] = 1
+            bonus = weights.get("mtf_trend", 2)
+            score += bonus
+            breakdown["mtf_trend"] = bonus
 
+        # LTF trend aligned → bonus
         if ltf_trend == dir_int:
-            score += 2
-            breakdown["ltf_trend"] = 2
+            bonus = weights.get("ltf_trend", 2)
+            score += bonus
+            breakdown["ltf_trend"] = bonus
 
         # ── Bias alignment metric (0-4) ──
-        # Counts how many of [HTF, MTF, LTF, BTC] align with trade direction
         bias_alignment = sum(1 for t in (htf_trend, mtf_trend, ltf_trend) if t == dir_int)
         btc_trend = ctx.get("btc_trend", 0)
         if market_type == "crypto" and btc_trend == dir_int:
             bias_alignment += 1
         match.metadata["bias_alignment"] = bias_alignment
 
-        # ── Ranging (trendless) penalty — strengthened to prevent whipsaw ──
-        if htf_trend == 0 and mtf_trend == 0 and ctx.get("is_ranging"):
-            # Full range: HTF=0 + MTF=0 + inside consolidation range → heavy penalty
-            score -= 20
-            breakdown["ranging_penalty"] = -20
-        elif htf_trend == 0 and mtf_trend == 0 and ltf_trend == 0:
-            score -= 12
-            breakdown["ranging_penalty"] = -12
-        elif htf_trend == 0 and mtf_trend == 0:
-            score -= 8
-            breakdown["ranging_penalty"] = -8
-        elif htf_trend == 0:
-            score -= 5
-            breakdown["ranging_penalty"] = -5
+        # ── Ranging: HTF=0 + MTF=0 → penalty ──
+        if htf_trend == 0 and mtf_trend == 0:
+            penalty = weights.get("ranging", 0)
+            if penalty != 0:
+                score += penalty
+                breakdown["ranging"] = penalty
+            else:
+                breakdown["ranging"] = "yes"
 
-        # ── Range-bound penalty for non-range concepts ──
-        if ctx.get("is_ranging") and match.concept_name not in ("range_bounce", "po3_amd"):
-            penalty = 12 if match.concept_name == "poi_edge" else 5
-            score -= penalty
-            breakdown["range_bound_penalty"] = -penalty
-
-        # ── MTF momentum veto — 1H actively against trade direction ──
+        # ── MTF against trade direction → penalty ──
         if mtf_trend == -dir_int:
-            score -= 15
-            breakdown["mtf_momentum_veto"] = -15
+            penalty = weights.get("mtf_against", -2)
+            if penalty != 0:
+                score += penalty
+                breakdown["mtf_against"] = penalty
+            else:
+                breakdown["mtf_against"] = "yes"
 
-        # ── BTC correlation — shadow trade for crypto altcoins ──
+        # ── BTC correlation conflict → penalty (altcoins only) ──
         pair = ctx.get("pair", "")
         if market_type == "crypto" and btc_trend != 0 and btc_trend == -dir_int:
             if pair != "BTC/USDT":
                 match.metadata["shadow"] = "btc_trend_conflict"
-            score -= 10
-            breakdown["btc_conflict"] = -10
+                penalty = weights.get("btc_conflict", -3)
+                if penalty != 0:
+                    score += penalty
+                    breakdown["btc_conflict"] = penalty
+                else:
+                    breakdown["btc_conflict"] = "yes"
+            else:
+                breakdown["btc_conflict"] = "yes"  # BTC itself, log only
 
-        # ── Confluence: other zones at same level ──
+        # ── Confluence: other zones at same level → bonus ──
         conf_count = 0
         for z in all_zones:
             if z is match.primary_zone:
                 continue
             if z in match.confluence_zones:
                 continue
-            # Skip opposing-direction zones (they are resistance, not confluence)
             if z.direction not in (0, match.primary_zone.direction):
                 continue
             if self._zones_overlap(match.primary_zone, z):
                 conf_count += 1
                 match.confluence_zones.append(z)
         if conf_count > 0 and "zone_confluence" not in skip:
-            bonus = min(conf_count * 4, 8)
-            # Halve confluence bonus when counter-trend (zones less reliable)
-            if "counter_trend_penalty" in breakdown:
-                bonus = bonus // 2
-            score += bonus
-            breakdown["zone_confluence"] = bonus
+            conf_bonus = min(conf_count * 3, 6)
+            score += conf_bonus
+            breakdown["zone_confluence"] = conf_bonus
 
-        # ── Recent liquidity sweep bonus ──
+        # ── Recent liquidity sweep → bonus ──
         ltf_key = ctx.get("ltf", "")
         ltf_df = df_dict.get(ltf_key) if df_dict else None
+        has_recent_sweep = False
         if ltf_df is not None and "recent_sweep" not in skip:
             sweep = self._recent_sweep(ltf_df, lookback=10)
             if sweep is not None:
-                # Sweep in trade direction's favor (swept opposite side)
                 if (dir_int == 1 and sweep["direction"] == -1) or \
                    (dir_int == -1 and sweep["direction"] == 1):
-                    score += 4
-                    breakdown["recent_sweep"] = 4
+                    has_recent_sweep = True
+                    bonus = weights.get("recent_sweep", 3)
+                    score += bonus
+                    breakdown["recent_sweep"] = bonus
 
-        # ── No-sweep penalty for displacement_ob ──
-        if match.concept_name == "displacement_ob" and not match.metadata.get("has_sweep"):
-            score -= 10
-            breakdown["no_sweep_penalty"] = -10
+        # ── No-sweep penalty (displacement_ob only) ──
+        if concept == "displacement_ob" and not match.metadata.get("has_sweep"):
+            penalty = weights.get("no_sweep", -3)
+            if penalty != 0:
+                score += penalty
+                breakdown["no_sweep"] = penalty
+            else:
+                breakdown["no_sweep"] = "yes"
 
-        # ── Displacement bonus — REMOVED (50% WR, no predictive value) ──
-
-        # ── Premium / Discount (swing range based, not RSI) ──
+        # ── Premium / Discount ──
         pd_val = ctx.get("premium_discount", 0)
-        # Wrong-side penalty: long in premium or short in discount
+
+        # Wrong-side penalty
         _pd_penalty_concepts = {"range_bounce", "po3_amd", "displacement_ob", "ob_retest"}
-        if match.concept_name in _pd_penalty_concepts:
-            if match.direction == "long" and pd_val == -1:
-                score -= 5
-                breakdown["premium_discount_penalty"] = -5
-            elif match.direction == "short" and pd_val == 1:
-                score -= 5
-                breakdown["premium_discount_penalty"] = -5
+        if concept in _pd_penalty_concepts:
+            if (match.direction == "long" and pd_val == -1) or \
+               (match.direction == "short" and pd_val == 1):
+                penalty = weights.get("wrong_pd", -1)
+                if penalty != 0:
+                    score += penalty
+                    breakdown["wrong_pd"] = penalty
+                else:
+                    breakdown["wrong_pd"] = "yes"
 
+        # Correct side bonus
         if match.direction == "long" and pd_val == 1:
-            score += 2
-            breakdown["premium_discount"] = 2
+            bonus = weights.get("premium_discount", 1)
+            score += bonus
+            breakdown["premium_discount"] = bonus
         elif match.direction == "short" and pd_val == -1:
-            score += 2
-            breakdown["premium_discount"] = 2
+            bonus = weights.get("premium_discount", 1)
+            score += bonus
+            breakdown["premium_discount"] = bonus
 
-        # ── Zone quality score bonus ──
+        # Zone quality: log (informational)
         zs = match.primary_zone.zone_score
-        if zs >= 7:
-            score += 3
-            breakdown["zone_quality"] = 3
-        elif zs >= 5:
-            score += 2
-            breakdown["zone_quality"] = 2
+        breakdown["zone_quality"] = zs
 
-        # ── OB volume strength bonus/penalty ──
+        # OB volume strength: log
         z = match.primary_zone
         if z.zone_type == "ob" and hasattr(z, "strength") and z.strength is not None:
-            if z.strength >= 0.7:
-                score += 2
-                breakdown["ob_volume_strong"] = 2
-            elif z.strength < 0.3:
-                score -= 2
-                breakdown["ob_volume_weak"] = -2
+            breakdown["ob_strength"] = round(z.strength, 2)
 
-        # ── HTF zone weight bonus ──
-        tf_bonus = self._TF_WEIGHT.get(match.primary_zone.timeframe, 0)
-        if tf_bonus >= 2:
-            score += 2
-            breakdown["htf_zone"] = 2
+        # HTF zone weight: log
+        breakdown["zone_tf"] = match.primary_zone.timeframe
 
-        # ── OTE entry refinement (Fibonacci 62-79% of zone) ──
+        # OTE entry: log
         if "ote_entry" not in skip:
             z = match.primary_zone
             zone_range = z.top - z.bottom
             if zone_range > 0 and match.entry_price > 0:
-                if z.direction == 1:  # demand zone
+                if z.direction == 1:
                     ote_bot = z.bottom + zone_range * 0.214
                     ote_top = z.bottom + zone_range * 0.382
-                else:  # supply zone
+                else:
                     ote_bot = z.top - zone_range * 0.382
                     ote_top = z.top - zone_range * 0.214
                 if ote_bot <= match.entry_price <= ote_top:
-                    score += 2
-                    breakdown["ote_entry"] = 2
+                    breakdown["ote_entry"] = "yes"
 
-        # ── Confirmation type gating + bonus/penalty ──
-        # (applied BEFORE bonus cap so confirmation bonuses count toward the cap)
-        if match.confirmation_type in ("engulfing", "pinbar", "ltf_bos", "rejection"):
-            # LTF BOS/MSB is the strongest entry confirmation per PDF
-            if match.confirmation_type == "ltf_bos":
-                score += 3
-                breakdown["ltf_bos_confirm"] = 3
-            elif match.confirmation_type == "engulfing":
-                pass  # 50% WR — no predictive value, removed
-        elif match.confirmation_type == "inside_bar":
-            score -= 2
-            breakdown["weak_confirm"] = -2
-        elif match.confirmation_type == "zone_touch":
-            # displacement_ob uses zone_touch by default (displacement candle IS confirmation)
-            # displacement_ob: displacement candle IS the confirmation — mild penalty.
-            # liq_sweep_cisd: 5-stage sequential chain (eq → sweep → CISD → FVG → retrace)
-            # provides structural confirmation equivalent to LTF confirmation; -3 only.
-            if match.concept_name == "displacement_ob":
-                score -= 8
-                breakdown["no_confirm"] = -8
-            elif match.concept_name == "liq_sweep_cisd":
-                # 5-stage sequential chain = güçlü structural confirmation
-                # 82 - 3 = 79 > 70 min_score
-                score -= 3
-                breakdown["no_confirm"] = -3
-            elif match.concept_name == "fvg_poi_anchored":
-                # Dual confluence (FVG+OB overlap) acts as confirmation
-                score -= 5
-                breakdown["no_confirm_dual_conf"] = -5
-            else:
-                # Hard reject: zone_touch without LTF confirmation is unreliable
-                # Data shows 0% WR for ob_retest, 36% for poi_edge, 0% for fvg_retrace
+        # ── Confirmation type ──
+        breakdown["confirm"] = match.confirmation_type or "none"
+        # Hard reject: zone_touch for ob_retest/fvg_retrace has 0% WR
+        if match.confirmation_type == "zone_touch":
+            if concept not in ("displacement_ob", "liq_sweep_cisd", "fvg_poi_anchored"):
                 match.total_score = 0
                 match.metadata["score_breakdown"] = {"rejected": "zone_touch_no_confirm"}
                 return
 
-        # ── Apply bonus cap (dynamic, based on bias alignment) ──
-        # Cap applied AFTER all bonuses (including confirmation) to prevent bypass
-        _BIAS_CAP = {4: 20, 3: 18, 2: 15, 1: 12, 0: 10}
-        max_bonus = _BIAS_CAP.get(bias_alignment, 10)
-        total_bonus = score - match.base_score
-        if total_bonus > max_bonus:
-            score = match.base_score + max_bonus
-            breakdown["bonus_capped"] = max_bonus
-
-        # ── Zone age penalty ──
+        # Zone age: log
         age = match.primary_zone.age
         if age > 50:
-            penalty = min((age - 50) // 50 * 3, 9)
-            score -= penalty
-            if penalty > 0:
-                breakdown["zone_age"] = -penalty
+            breakdown["zone_age"] = age
 
-        # ── Clamp and assign ──
-        match.total_score = max(0, min(100, score))
-        match.confluence_bonus = match.total_score - match.base_score
+        # ── Clamp: cap bonus at _MAX_BONUS, floor at 0 ──
+        max_score = match.base_score + _MAX_BONUS
+        score = max(0, min(max_score, score))
+        match.total_score = score
+        match.confluence_bonus = score - match.base_score
         match.metadata["score_breakdown"] = breakdown
 
 

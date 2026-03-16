@@ -116,6 +116,10 @@ def detect_ftr(
 
                     if cont_idx < n and close[cont_idx] > open_[cont_idx]:
                         cont_body = close[cont_idx] - open_[cont_idx]
+                        # Continuation candle must be meaningfully sized —
+                        # a tiny doji body is not a real confirmation.
+                        if cont_body < avg_imp * 0.3:
+                            break
                         strength = bull_total / local_atr
                         strength += min(cont_body / local_atr, 1.0) * 0.25
                         if wait_count == 1:
@@ -164,6 +168,10 @@ def detect_ftr(
 
                     if cont_idx < n and close[cont_idx] < open_[cont_idx]:
                         cont_body = open_[cont_idx] - close[cont_idx]
+                        # Continuation candle must be meaningfully sized —
+                        # a tiny doji body is not a real confirmation.
+                        if cont_body < avg_imp * 0.3:
+                            break
                         strength = bear_total / local_atr
                         strength += min(cont_body / local_atr, 1.0) * 0.25
                         if wait_count == 1:

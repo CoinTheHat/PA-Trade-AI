@@ -126,12 +126,13 @@ def run_single_backtest(
     risk_config: dict,
     concept: str | None = None,
     exit_df: pd.DataFrame | None = None,
+    base_tf: str | None = None,
 ) -> dict:
     """Run a single backtest, optionally filtered to one concept.
 
     Returns summary dict for comparison table.
     """
-    df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf)
+    df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf, base_tf=base_tf)
 
     if concept:
         sig_gen = make_concept_generator(concept)
@@ -146,7 +147,7 @@ def run_single_backtest(
 
     funding_rate = getattr(args, "funding_rate", 0.01)
     replay_cfg = SystemBacktestConfig(
-        window_size=220,
+        window_size=960,
         max_holding_candles=100,
         spread_bps=2.0,
         trail_only=trail_only,
@@ -337,10 +338,20 @@ def main() -> None:
         _orig_print(f"  Debug log: {log_path}")
 
     # 1. Get data
+    # Detect if loaded data is finer than LTF (e.g. 5m data for 15m LTF)
+    _base_tf = None
     if args.load_data:
         print(f"Loading data from {args.load_data}...")
         from backtest.system_backtester import load_ohlcv_file
         ltf_df = load_ohlcv_file(args.load_data)
+        # Auto-detect base TF from filename (e.g. BTC_USDT_5m_120d.csv)
+        import re
+        _tf_match = re.search(r"_(\d+[mhd])_", args.load_data)
+        if _tf_match:
+            file_tf = _tf_match.group(1)
+            if file_tf != args.ltf:
+                _base_tf = file_tf
+                print(f"  Base TF detected: {_base_tf} → will build {args.ltf}/{args.mtf}/{args.htf} from it")
     else:
         ltf_df = fetch_ohlcv(
             pair=args.pair,
@@ -419,10 +430,10 @@ def main() -> None:
             if trail_only:
                 label += " [trail-only]"
             funding_rate = getattr(args, "funding_rate", 0.01)
-            replay_cfg = SystemBacktestConfig(window_size=220, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1, funding_rate_8h=funding_rate)
+            replay_cfg = SystemBacktestConfig(window_size=960, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1, funding_rate_8h=funding_rate)
             bt = SystemBacktester(slippage_pct=0.05, fee_pct=args.fee_pct, initial_balance=args.balance,
                                   risk_per_trade_pct=args.risk_pct, replay_config=replay_cfg, signal_generator=sig_gen)
-            df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf)
+            df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf, base_tf=_base_tf)
             result = bt.run(df_dict=df_dict, config=config, risk_config=risk_config,
                             ai_config={"enabled": False}, pair=args.pair, result_name=label, exit_df=exit_df)
             print(f"\n{'='*60}\n  {label}\n{'='*60}")
@@ -434,14 +445,14 @@ def main() -> None:
         elif args.all_concepts:
             summaries = []
             for c in ALL_CONCEPTS:
-                s = run_single_backtest(ltf_df, args, config, risk_config, concept=c, exit_df=exit_df)
+                s = run_single_backtest(ltf_df, args, config, risk_config, concept=c, exit_df=exit_df, base_tf=_base_tf)
                 summaries.append(s)
-            s = run_single_backtest(ltf_df, args, config, risk_config, concept=None, exit_df=exit_df)
+            s = run_single_backtest(ltf_df, args, config, risk_config, concept=None, exit_df=exit_df, base_tf=_base_tf)
             summaries.append(s)
             print_comparison_table(summaries, args.balance)
 
         elif args.concept:
-            run_single_backtest(ltf_df, args, config, risk_config, concept=args.concept, exit_df=exit_df)
+            run_single_backtest(ltf_df, args, config, risk_config, concept=args.concept, exit_df=exit_df, base_tf=_base_tf)
 
         else:
             run_single_backtest(ltf_df, args, config, risk_config, concept=None, exit_df=exit_df)

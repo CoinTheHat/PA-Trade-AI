@@ -30,7 +30,7 @@ SignalGenerator = Callable[..., Awaitable[Optional[Signal]]]
 class SystemBacktestConfig:
     """Runtime knobs for system replay backtests."""
 
-    window_size: int = 220
+    window_size: int = 960  # 10 days of 15m data, consistent with live OHLCV_LIMITS
     min_bars_per_tf: int = 80
     max_bars_per_tf: int = 300  # default fallback; overridden per-TF in _build_windowed_df_dict
     max_holding_candles: int = 100
@@ -96,8 +96,13 @@ def build_mtf_from_ltf(
     ltf: str = "15m",
     mtf: str = "1h",
     htf: str = "4h",
+    base_tf: str | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """Build aligned MTF dataframe dict from a single LTF dataframe."""
+    """Build aligned MTF dataframe dict from a single LTF dataframe.
+
+    If base_tf is set (e.g. "5m"), the input data is at that resolution
+    and ALL higher TFs including ltf are resampled from it.
+    """
     df = ltf_df.copy()
     validate_ohlcv_df(df)
     if df.index.tz is None:
@@ -105,9 +110,12 @@ def build_mtf_from_ltf(
     else:
         df.index = df.index.tz_convert("UTC")
 
-    if ltf != "15m":
-        # Caller may pass a different ltf name; no resample needed if data already in LTF.
-        pass
+    if base_tf and base_tf != ltf:
+        # Data is finer than LTF — resample everything from base
+        ltf_resampled = resample_ohlcv(df, ltf)
+        mtf_df = resample_ohlcv(df, mtf)
+        htf_df = resample_ohlcv(df, htf)
+        return {htf: htf_df, mtf: mtf_df, ltf: ltf_resampled}
 
     mtf_df = resample_ohlcv(df, mtf)
     htf_df = resample_ohlcv(df, htf)
@@ -285,6 +293,7 @@ class SystemBacktester(Backtester):
                         be_moved=bool(current_trade.get("be_moved")),
                         trail_updates=current_trade.get("trail_updates", 0),
                         funding_cost=round(funding_cost, 4),
+                        score_breakdown=current_trade.get("score_breakdown", {}),
                     )
                     trades.append(trade)
                     self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
@@ -313,6 +322,11 @@ class SystemBacktester(Backtester):
                           f"| TP1={tp1_flag} BE={be_flag} trail_updates={trail_n}")
                     print(f"      MFE={mfe_r:.2f}R MAE={mae_r:.2f}R capture={mfe_cap:.0f}% waste={mfe_waste:.2f}R "
                           f"| partial_pnl={partial_pnl_val:+.2f} remaining={remaining_pnl:+.2f}")
+                    # Score breakdown for data collection
+                    bd = current_trade.get("score_breakdown", {})
+                    if bd:
+                        bd_str = " | ".join(f"{k}={v}" for k, v in bd.items() if k != "base")
+                        print(f"      BREAKDOWN: base={bd.get('base', '?')} | {bd_str}")
 
                     balance += pnl
                     equity_curve.append(balance)
@@ -548,6 +562,7 @@ class SystemBacktester(Backtester):
                 "concept": concept,
                 "atr": float(ltf_df.iloc[i]["high"]) - float(ltf_df.iloc[i]["low"]),
                 "regime": regime,
+                "score_breakdown": breakdown,
             }
             bars_in_trade = 0
 
@@ -603,6 +618,7 @@ class SystemBacktester(Backtester):
                             be_moved=bool(current_trade.get("be_moved")),
                             trail_updates=current_trade.get("trail_updates", 0),
                             funding_cost=round(fast_funding, 4),
+                            score_breakdown=current_trade.get("score_breakdown", {}),
                         )
                         trades.append(trade)
                         self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
@@ -657,6 +673,7 @@ class SystemBacktester(Backtester):
                 be_moved=bool(current_trade.get("be_moved")),
                 trail_updates=current_trade.get("trail_updates", 0),
                 funding_cost=round(eod_funding, 4),
+                score_breakdown=current_trade.get("score_breakdown", {}),
             )
             trades.append(trade)
             self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)

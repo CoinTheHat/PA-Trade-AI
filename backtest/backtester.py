@@ -51,6 +51,7 @@ class BacktestTrade:
     be_moved: bool = False
     trail_updates: int = 0
     funding_cost: float = 0.0
+    score_breakdown: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -470,6 +471,7 @@ class Backtester:
             "tp1_taken": trade.tp1_taken,
             "be_moved": trade.be_moved,
             "trail_updates": trade.trail_updates,
+            "score_breakdown": trade.score_breakdown,
         }
         try:
             os.makedirs("logs", exist_ok=True)

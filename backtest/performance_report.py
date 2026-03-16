@@ -155,11 +155,56 @@ def generate_text_report(result: BacktestResult) -> str:
             trail_n = getattr(t, "trail_updates", 0)
             trail_str = str(trail_n) if trail_n > 0 else ""
             concept_str = getattr(t, "concept", "") or ""
+            bd = getattr(t, "score_breakdown", {}) or {}
+            # Collect active scoring factors (numeric values or "yes"/"aligned")
+            _bd_meta = {"base", "zone_quality", "ob_strength", "zone_tf", "ote_entry", "confirm", "zone_age"}
+            bd_flags = [k for k, v in bd.items()
+                        if k not in _bd_meta and (isinstance(v, (int, float)) or v in ("yes", "aligned"))]
+            bd_short = ",".join(bd_flags) if bd_flags else ""
             lines.append(
                 f"  {i:>3} {t.direction:>5} {t.entry_price:>10.2f} {t.exit_price:>10.2f} "
                 f"{t.pnl_pct:>+6.2f}% {t.exit_reason:<18} {t.mfe_r:>4.1f}R {t.mae_r:>4.1f}R {t.mfe_capture_pct:>4.0f}% "
-                f"{tp1_flag:>3} {be_flag:>3} {trail_str:>5} {concept_str}"
+                f"{tp1_flag:>3} {be_flag:>3} {trail_str:>5} {concept_str:<18} {bd_short}"
             )
+
+        # ── Breakdown Factor Correlation (W/L) ──
+        bd_trades = [(t, getattr(t, "score_breakdown", {}) or {}) for t in result.trades
+                     if t.exit_reason not in ("end_of_data",)]
+        if bd_trades:
+            # Collect all active scoring factor keys (exclude metadata)
+            _bd_meta_keys = {"base", "zone_quality", "ob_strength", "zone_tf", "ote_entry", "confirm", "zone_age", "rejected"}
+            def _is_active(v):
+                """Check if a breakdown value represents an active factor."""
+                return isinstance(v, (int, float)) or v in ("yes", "aligned")
+            all_keys = set()
+            for _, bd in bd_trades:
+                all_keys.update(k for k, v in bd.items() if k not in _bd_meta_keys and _is_active(v))
+            if all_keys:
+                lines.append("=" * 60)
+                lines.append("  BREAKDOWN FACTOR CORRELATION:")
+                lines.append(f"  {'Factor':<25} {'W':>3} {'L':>3} {'WR%':>6} {'avgPnL':>8}")
+                lines.append("  " + "-" * 50)
+                for key in sorted(all_keys):
+                    w_count = sum(1 for t, bd in bd_trades if _is_active(bd.get(key)) and t.pnl > 0)
+                    l_count = sum(1 for t, bd in bd_trades if _is_active(bd.get(key)) and t.pnl <= 0)
+                    total = w_count + l_count
+                    if total == 0:
+                        continue
+                    wr = w_count / total * 100
+                    avg_pnl = sum(t.pnl_pct for t, bd in bd_trades if _is_active(bd.get(key))) / total
+                    lines.append(f"  {key:<25} {w_count:>3} {l_count:>3} {wr:>5.1f}% {avg_pnl:>+7.2f}%")
+                # Also show "not present" WR for each factor
+                lines.append("  " + "-" * 50)
+                lines.append(f"  {'Factor ABSENT':<25} {'W':>3} {'L':>3} {'WR%':>6} {'avgPnL':>8}")
+                for key in sorted(all_keys):
+                    w_count = sum(1 for t, bd in bd_trades if not _is_active(bd.get(key)) and t.pnl > 0)
+                    l_count = sum(1 for t, bd in bd_trades if not _is_active(bd.get(key)) and t.pnl <= 0)
+                    total = w_count + l_count
+                    if total == 0:
+                        continue
+                    wr = w_count / total * 100
+                    avg_pnl = sum(t.pnl_pct for t, bd in bd_trades if not _is_active(bd.get(key))) / total
+                    lines.append(f"  !{key:<24} {w_count:>3} {l_count:>3} {wr:>5.1f}% {avg_pnl:>+7.2f}%")
 
     return "\n".join(lines)
 

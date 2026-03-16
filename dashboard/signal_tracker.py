@@ -262,9 +262,17 @@ class SignalTracker:
         # reach entry before we can start checking TP/SL.
         # For long: candle low <= entry  (price dipped to our buy level)
         # For short: candle high >= entry (price rose to our sell level)
+        #
+        # BUG FIX: If TP1 was already hit (status=tp1_hit), entry was
+        # obviously filled. Skip re-verification — the 1500-candle window
+        # may not reach back to original entry time, causing TP2 to never
+        # be checked.
         entry_filled = False
         entry_fill_time = None
-        if len(recent) > 0:
+        if sig["status"] in ("tp1_hit", "shadow_tp1"):
+            entry_filled = True
+            entry_fill_time = sig.get("tp1_hit_at") or signal_time
+        elif len(recent) > 0:
             first_open = float(recent.iloc[0]["open"])
             first_time = recent.index[0]
             if hasattr(first_time, "to_pydatetime"):

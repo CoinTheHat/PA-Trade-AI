@@ -33,7 +33,7 @@ OI_CACHE_TTL = 300  # 5 minutes
 
 # ── OHLCV limits per TF (reduce payload for higher TFs) ──
 OHLCV_LIMITS = {
-    "1m": 500, "5m": 500, "15m": 672, "30m": 300,
+    "1m": 500, "5m": 1000, "15m": 960, "30m": 300,
     "1h": 300, "4h": 200, "1d": 150, "1w": 100,
 }
 

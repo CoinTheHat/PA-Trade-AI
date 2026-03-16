@@ -856,13 +856,19 @@ class MarketScanner:
             mtf = tf_config.get("mtf", "1h")
             ltf = tf_config.get("ltf", "15m")
 
-        # Fetch data if not provided
+        # Fetch data if not provided — build from 15m (consistent with backtest)
         if df_dict is None:
             try:
-                df_dict = {}
-                for tf in [htf, mtf, ltf]:
-                    df = await pair_exchange.get_ohlcv(pair, tf)
-                    df_dict[tf] = df
+                from backtest.system_backtester import resample_ohlcv
+                raw_15m = await pair_exchange.get_ohlcv(pair, "15m")
+                if raw_15m.index.tz is None:
+                    raw_15m = raw_15m.copy()
+                    raw_15m.index = raw_15m.index.tz_localize("UTC")
+                df_dict = {
+                    "15m": raw_15m,
+                    "1h": resample_ohlcv(raw_15m, "1h"),
+                    "4h": resample_ohlcv(raw_15m, "4h"),
+                }
             except Exception as e:
                 logger.error("Failed to fetch data for %s: %s", pair, e)
                 return None
@@ -945,10 +951,15 @@ class MarketScanner:
                     btc_df = cached_btc_df
                 else:
                     try:
-                        btc_raw = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
-                        if btc_raw is not None and not btc_raw.empty:
-                            run_core_analysis(btc_raw, swing_length=5, timeframe="4h")
-                            btc_df = btc_raw
+                        from backtest.system_backtester import resample_ohlcv as _resample
+                        btc_15m = await self.exchange.get_ohlcv("BTC/USDT", "15m")
+                        if btc_15m is not None and not btc_15m.empty:
+                            if btc_15m.index.tz is None:
+                                btc_15m = btc_15m.copy()
+                                btc_15m.index = btc_15m.index.tz_localize("UTC")
+                            btc_4h = _resample(btc_15m, "4h")
+                            run_core_analysis(btc_4h, swing_length=5, timeframe="4h")
+                            btc_df = btc_4h
                     except Exception:
                         pass
 
@@ -1092,12 +1103,18 @@ class MarketScanner:
         # Fixed hierarchy: always 4H → 1H → 15m
         htf, mtf, ltf = "4h", "1h", "15m"
 
-        # 1. Fetch multi-TF data (smart limits per TF)
+        # 1. Fetch 15m, build 1h/4h (consistent with backtest)
         try:
-            df_dict = {}
-            for tf in [htf, mtf, ltf]:
-                df = await self.exchange.get_ohlcv(pair, tf)
-                df_dict[tf] = df
+            from backtest.system_backtester import resample_ohlcv
+            raw_15m = await self.exchange.get_ohlcv(pair, "15m")
+            if raw_15m.index.tz is None:
+                raw_15m = raw_15m.copy()
+                raw_15m.index = raw_15m.index.tz_localize("UTC")
+            df_dict = {
+                "15m": raw_15m,
+                "1h": resample_ohlcv(raw_15m, "1h"),
+                "4h": resample_ohlcv(raw_15m, "4h"),
+            }
         except Exception as e:
             empty["analysis_text"] = f"\u274c Veri cekilemedi: {e}"
             return empty
@@ -1346,15 +1363,20 @@ class MarketScanner:
                 for tf_key, tf_df in df_dict.items():
                     _pa_rca(tf_df)
 
-                # BTC 4H for correlation
+                # BTC 4H for correlation (built from 15m)
                 btc_df_pa = None
                 pair_norm_pa = pair.replace("/", "").upper()
                 if analyze_config.get("market_type") == "crypto" and pair_norm_pa not in ("BTCUSDT", "BTCUSD") and self.exchange:
                     try:
-                        btc_raw_pa = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
-                        if btc_raw_pa is not None and not btc_raw_pa.empty:
-                            _pa_rca(btc_raw_pa, swing_length=5)
-                            btc_df_pa = btc_raw_pa
+                        from backtest.system_backtester import resample_ohlcv as _resample_pa
+                        btc_15m_pa = await self.exchange.get_ohlcv("BTC/USDT", "15m")
+                        if btc_15m_pa is not None and not btc_15m_pa.empty:
+                            if btc_15m_pa.index.tz is None:
+                                btc_15m_pa = btc_15m_pa.copy()
+                                btc_15m_pa.index = btc_15m_pa.index.tz_localize("UTC")
+                            btc_4h_pa = _resample_pa(btc_15m_pa, "4h")
+                            _pa_rca(btc_4h_pa, swing_length=5)
+                            btc_df_pa = btc_4h_pa
                     except Exception:
                         pass
 
@@ -1922,18 +1944,23 @@ class MarketScanner:
         mtype = pairs[0][1]
         logger.info("Scanning %d %s pairs (%d hierarchies)", len(pairs), mtype, len(hierarchies))
 
-        # ── Pre-fetch BTC 4H once for the entire batch ──
+        # ── Pre-fetch BTC 15m, build 4H (consistent with backtest) ──
         cached_btc_df = None
         if mtype == "crypto":
             try:
                 from core.signal_engine import run_core_analysis
-                btc_raw = await self.exchange.get_ohlcv("BTC/USDT", "4h", limit=300)
-                if btc_raw is not None and not btc_raw.empty:
-                    run_core_analysis(btc_raw, swing_length=5, timeframe="4h")
-                    cached_btc_df = btc_raw
-                    logger.info("BTC 4H cached for batch (%d candles)", len(btc_raw))
+                from backtest.system_backtester import resample_ohlcv
+                btc_15m = await self.exchange.get_ohlcv("BTC/USDT", "15m")
+                if btc_15m is not None and not btc_15m.empty:
+                    if btc_15m.index.tz is None:
+                        btc_15m = btc_15m.copy()
+                        btc_15m.index = btc_15m.index.tz_localize("UTC")
+                    btc_4h = resample_ohlcv(btc_15m, "4h")
+                    run_core_analysis(btc_4h, swing_length=5, timeframe="4h")
+                    cached_btc_df = btc_4h
+                    logger.info("BTC 4H built from 15m for batch (%d candles)", len(btc_4h))
             except Exception as e:
-                logger.debug("BTC 4H pre-fetch failed: %s", e)
+                logger.debug("BTC 4H build failed: %s", e)
 
         # ── Clean expired no-setup cooldowns ──
         expired_keys = [k for k, ts in self._no_setup_cooldowns.items() if now - ts > NO_SETUP_COOLDOWN]
@@ -1952,16 +1979,30 @@ class MarketScanner:
             if pair_exchange is None:
                 return 0
 
-            # Fetch all unique TFs once per pair (skip failures gracefully)
+            # Fetch 15m as base, build 1h/4h from it (consistent with backtest)
             all_data = {}
-            for tf in scan_tfs:
-                try:
-                    all_data[tf] = await pair_exchange.get_ohlcv(pair, tf)
-                except Exception as e:
-                    logger.warning("Failed to fetch %s %s — skipping TF: %s", pair, tf, e)
+            try:
+                from backtest.system_backtester import resample_ohlcv
+                raw_15m = await pair_exchange.get_ohlcv(pair, "15m")
+                if raw_15m.index.tz is None:
+                    raw_15m = raw_15m.copy()
+                    raw_15m.index = raw_15m.index.tz_localize("UTC")
+                all_data["15m"] = raw_15m
+                all_data["1h"] = resample_ohlcv(raw_15m, "1h")
+                all_data["4h"] = resample_ohlcv(raw_15m, "4h")
+            except Exception as e:
+                logger.warning("Failed to fetch/build TFs for %s: %s", pair, e)
             if not all_data:
                 logger.error("No TF data at all for %s", pair)
                 return 0
+
+            # Fetch higher TFs directly (for swing/position hierarchies)
+            for tf in scan_tfs:
+                if tf not in all_data and tf in ("1d", "1w"):
+                    try:
+                        all_data[tf] = await pair_exchange.get_ohlcv(pair, tf)
+                    except Exception as e:
+                        logger.warning("Failed to fetch %s %s: %s", pair, tf, e)
 
             # Try only the active (due) hierarchies, stop at first signal
             for idx, hierarchy in hierarchies:
@@ -2631,7 +2672,7 @@ class MarketScanner:
                     except Exception as e:
                         logger.debug("Strategy exit check error: %s", e)
 
-            await asyncio.sleep(30)
+            await asyncio.sleep(10)
 
     async def _check_strategy_exit(self, trade: dict) -> None:
         """Check strategy exit conditions for an open trade.
