@@ -481,8 +481,8 @@
         </table>
     </div>
 
-    <!-- Shadow Positions Section (only visible when active trades exist) -->
-    <div id="shadow-section" style="margin-bottom:20px;display:none">
+    <!-- Shadow Positions Section -->
+    <div id="shadow-section" style="margin-bottom:20px">
         <h2 style="font-size:16px;color:var(--text2);margin-bottom:10px">👻 Shadow Positions</h2>
         <div class="stats-row" id="shadow-stats" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin-bottom:12px"></div>
         <div id="shadow-active-wrap" class="table-wrap" style="display:none">
@@ -528,8 +528,8 @@
         </div>
     </div>
 
-    <!-- Near Misses Section (only visible when active trades exist) -->
-    <div id="near-misses-section" style="margin-bottom:20px;display:none">
+    <!-- Near Misses Section -->
+    <div id="near-misses-section" style="margin-bottom:20px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
             <h2 style="font-size:16px;color:var(--text2)">🎯 Near Misses <span id="nm-count" style="font-size:13px;color:var(--yellow)"></span></h2>
             <select id="nm-hours" style="background:var(--bg2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:12px">
@@ -688,11 +688,6 @@
                 const data = await res.json();
                 signalCache = data.signals || [];
                 renderSignals(signalCache);
-
-                // Shadow & Near Misses: only show when active trades exist
-                const hasActive = signalCache.some(s => s.status === 'active' || s.status === 'tp1_hit');
-                document.getElementById('shadow-section').style.display = hasActive ? 'block' : 'none';
-                document.getElementById('near-misses-section').style.display = hasActive ? 'block' : 'none';
             } catch (e) {
                 document.getElementById('signals-body').innerHTML =
                     '<tr><td colspan="16" class="empty-state">API baglantisi kurulamadi</td></tr>';
