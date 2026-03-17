@@ -38,6 +38,7 @@ class DashboardServer:
         self.app.router.add_get("/api/status", self._api_status)
         self.app.router.add_get("/api/near-misses", self._api_near_misses)
         self.app.router.add_get("/api/shadow-positions", self._api_shadow_positions)
+        self.app.router.add_get("/api/stats/pnl-history", self._api_pnl_history)
 
     async def start(self):
         """Start the web server (non-blocking for asyncio.gather)."""
@@ -331,6 +332,69 @@ class DashboardServer:
         except Exception as e:
             logger.error("shadow-positions API error: %s", e)
             return web.json_response({"active": [], "resolved": [], "stats": {}, "error": str(e)})
+
+    async def _api_pnl_history(self, request: web.Request) -> web.Response:
+        """GET /api/stats/pnl-history — cumulative PnL time-series for equity curve."""
+        from decimal import Decimal
+
+        if not self.db or not self.db.is_connected:
+            return web.json_response({"daily": [], "trades": []})
+
+        FEE_ROUND_TRIP = 0.013 / 100.0  # 0.0065% per side * 2
+
+        try:
+            rows = await self.db.fetch(
+                """SELECT signal_time, pair, strategy_name as concept,
+                          entry_price, stop_loss, pnl_pct
+                   FROM tracked_signals
+                   WHERE pnl_pct IS NOT NULL
+                     AND status NOT LIKE 'shadow%'
+                     AND status != 'active'
+                   ORDER BY signal_time ASC"""
+            )
+
+            trades = []
+            cumulative = 0.0
+            daily_map = {}  # date_str -> {cumulative, count}
+
+            for r in rows:
+                entry = float(r["entry_price"])
+                sl = float(r["stop_loss"])
+                risk = abs(entry - sl)
+                if risk <= 0:
+                    continue
+
+                pnl_r = float(r["pnl_pct"]) / 100.0 * entry / risk
+                fee_r = FEE_ROUND_TRIP * entry / risk
+                net_r = round(pnl_r - fee_r, 3)
+                cumulative = round(cumulative + net_r, 3)
+
+                dt = r["signal_time"]
+                date_str = dt.strftime("%Y-%m-%d") if hasattr(dt, "strftime") else str(dt)[:10]
+                time_str = dt.isoformat() if hasattr(dt, "isoformat") else str(dt)
+
+                trades.append({
+                    "date": time_str,
+                    "pair": r["pair"],
+                    "concept": r["concept"],
+                    "pnl_r": net_r,
+                    "cumulative_pnl_r": cumulative,
+                })
+
+                daily_map[date_str] = {
+                    "cumulative_pnl_r": cumulative,
+                    "trade_count": daily_map.get(date_str, {}).get("trade_count", 0) + 1,
+                }
+
+            daily = [
+                {"date": d, "cumulative_pnl_r": v["cumulative_pnl_r"], "trade_count": v["trade_count"]}
+                for d, v in daily_map.items()
+            ]
+
+            return web.json_response({"daily": daily, "trades": trades})
+        except Exception as e:
+            logger.error("pnl-history API error: %s", e)
+            return web.json_response({"daily": [], "trades": [], "error": str(e)})
 
     async def _api_status(self, request: web.Request) -> web.Response:
         """GET /api/status — bot health check."""
