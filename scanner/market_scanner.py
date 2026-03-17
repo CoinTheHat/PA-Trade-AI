@@ -329,23 +329,24 @@ class MarketScanner:
 
                 # 2. Re-cap TP1 and TP2 based on new entry!
                 is_long = setup.direction == "long"
-                tp1_max_r = 1.2
+                tp1_max_r = self.config.get("tp1_cap_r", 1.2)
+                tp2_max_r = self.config.get("tp2_cap_r", 4.0)
                 raw_tp1 = tps[0]
-                
+
                 if is_long:
                     max_tp1 = current_price + new_risk * tp1_max_r
                     tps[0] = round(min(raw_tp1, max_tp1), 8)
                 else:
                     min_tp1 = current_price - new_risk * tp1_max_r
                     tps[0] = round(max(raw_tp1, min_tp1), 8)
-                    
+
                 if len(tps) > 1:
                     raw_tp2 = tps[1]
                     if is_long:
-                        max_tp2 = current_price + new_risk * 4.0
+                        max_tp2 = current_price + new_risk * tp2_max_r
                         tps[1] = round(min(raw_tp2, max_tp2), 8)
                     else:
-                        min_tp2 = current_price - new_risk * 4.0
+                        min_tp2 = current_price - new_risk * tp2_max_r
                         tps[1] = round(max(raw_tp2, min_tp2), 8)
 
                 # 3. Collapse TP1 if necessary
