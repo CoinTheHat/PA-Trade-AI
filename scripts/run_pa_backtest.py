@@ -116,6 +116,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--debug-log", action="store_true", help="Save all BT_DBG + PA debug output to logs/bt_debug_<concept>_<pair>_<days>d.log")
     p.add_argument("--funding-rate", type=float, default=0.01, help="Funding rate per 8h in %% (default: 0.01)")
     p.add_argument("--walk-forward", action="store_true", help="Run walk-forward analysis (3 segments)")
+    p.add_argument("--zone-dedup-hours", type=float, default=999999.0, help="Zone dedup window in hours (default: permanent, 0 = disabled)")
+    p.add_argument("--tp1-cap", type=float, default=None, help="TP1 cap in R (default: 1.2R)")
+    p.add_argument("--tp2-cap", type=float, default=None, help="TP2 cap in R (default: 4.0R)")
     return p.parse_args()
 
 
@@ -146,6 +149,7 @@ def run_single_backtest(
         label += " [trail-only]"
 
     funding_rate = getattr(args, "funding_rate", 0.01)
+    zone_dedup_h = getattr(args, "zone_dedup_hours", 144.0)
     replay_cfg = SystemBacktestConfig(
         window_size=960,
         max_holding_candles=100,
@@ -153,6 +157,7 @@ def run_single_backtest(
         trail_only=trail_only,
         signal_check_every_n=1,  # check every bar for immediate SFP entry
         funding_rate_8h=funding_rate,
+        zone_dedup_hours=zone_dedup_h,
     )
     backtester = SystemBacktester(
         slippage_pct=0.05,
@@ -352,6 +357,14 @@ def main() -> None:
             if file_tf != args.ltf:
                 _base_tf = file_tf
                 print(f"  Base TF detected: {_base_tf} → will build {args.ltf}/{args.mtf}/{args.htf} from it")
+        # Trim to last N days if --days is shorter than loaded data
+        if ltf_df.index.tz is None:
+            ltf_df.index = ltf_df.index.tz_localize("UTC")
+        data_days = (ltf_df.index[-1] - ltf_df.index[0]).days
+        if args.days < data_days:
+            cutoff = ltf_df.index[-1] - pd.Timedelta(days=args.days)
+            ltf_df = ltf_df[ltf_df.index >= cutoff]
+            print(f"  Trimmed to last {args.days}d: {len(ltf_df)} bars ({ltf_df.index[0]} → {ltf_df.index[-1]})")
     else:
         ltf_df = fetch_ohlcv(
             pair=args.pair,
@@ -376,12 +389,27 @@ def main() -> None:
     config["decision_mode"] = "pa_engine"
     config["_backtest_mode"] = True  # skip risk gate for raw strategy measurement
 
+    # TP cap overrides (for A/B testing)
+    if args.tp1_cap is not None:
+        config["tp1_cap_r"] = args.tp1_cap
+        print(f"  TP1 cap override: {args.tp1_cap}R")
+    if args.tp2_cap is not None:
+        config["tp2_cap_r"] = args.tp2_cap
+        print(f"  TP2 cap override: {args.tp2_cap}R")
+
     # BTC 4H for altcoin correlation filter (parity with live scan_pair)
     # Live builds BTC 4H from 15m via resample_ohlcv — do the same here.
     pair_norm = args.pair.replace("/", "").upper()
     if pair_norm not in ("BTCUSDT", "BTCUSD"):
         from backtest.system_backtester import resample_ohlcv, load_ohlcv_file as _load_ohlcv
         btc_15m_csv = f"data/BTC_USDT_15m_{args.days}d.csv"
+        # Fallback: try larger CSV if exact days doesn't exist (e.g. 60d → 120d)
+        if not Path(btc_15m_csv).exists():
+            for fallback_days in [120, 90, 180]:
+                fallback_csv = f"data/BTC_USDT_15m_{fallback_days}d.csv"
+                if Path(fallback_csv).exists():
+                    btc_15m_csv = fallback_csv
+                    break
         if Path(btc_15m_csv).exists():
             print(f"Loading BTC 15m from {btc_15m_csv} → building 4H (same as live)...")
             btc_15m = _load_ohlcv(btc_15m_csv)
@@ -403,6 +431,13 @@ def main() -> None:
     exit_df = None
     if args.exit_tf:
         exit_csv = f"data/{args.pair.replace('/', '_')}_{args.exit_tf}_{args.days}d.csv"
+        # Fallback: try larger CSV if exact days doesn't exist
+        if not Path(exit_csv).exists():
+            for fallback_days in [120, 90, 180]:
+                fallback_exit = f"data/{args.pair.replace('/', '_')}_{args.exit_tf}_{fallback_days}d.csv"
+                if Path(fallback_exit).exists():
+                    exit_csv = fallback_exit
+                    break
         if Path(exit_csv).exists():
             print(f"Loading exit data from {exit_csv}...")
             from backtest.system_backtester import load_ohlcv_file
@@ -419,6 +454,10 @@ def main() -> None:
             Path("data").mkdir(exist_ok=True)
             exit_df.to_csv(exit_csv)
             print(f"  Exit data saved to {exit_csv}")
+        # Trim exit_df to match ltf_df date range
+        if exit_df.index.tz is None:
+            exit_df.index = exit_df.index.tz_localize("UTC")
+        exit_df = exit_df[(exit_df.index >= ltf_df.index[0]) & (exit_df.index <= ltf_df.index[-1] + pd.Timedelta(hours=1))]
         print(f"  Exit bars: {len(exit_df)} ({args.exit_tf})")
 
     # 3. Run backtest(s)
@@ -440,7 +479,8 @@ def main() -> None:
             if trail_only:
                 label += " [trail-only]"
             funding_rate = getattr(args, "funding_rate", 0.01)
-            replay_cfg = SystemBacktestConfig(window_size=960, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1, funding_rate_8h=funding_rate)
+            zone_dedup_h = getattr(args, "zone_dedup_hours", 144.0)
+            replay_cfg = SystemBacktestConfig(window_size=960, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1, funding_rate_8h=funding_rate, zone_dedup_hours=zone_dedup_h)
             bt = SystemBacktester(slippage_pct=0.05, fee_pct=args.fee_pct, initial_balance=args.balance,
                                   risk_per_trade_pct=args.risk_pct, replay_config=replay_cfg, signal_generator=sig_gen)
             df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf, base_tf=_base_tf)

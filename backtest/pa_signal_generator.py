@@ -17,7 +17,7 @@ from core.risk_manager import validate_trade
 
 def _zone_fingerprint(zone) -> str:
     """Create a unique key for a zone so we can track used ones."""
-    return f"{zone.zone_type}|{zone.direction}|{zone.top:.2f}|{zone.bottom:.2f}|{zone.timeframe}"
+    return f"{zone.zone_type}|{zone.direction}|{float(zone.top):.6g}|{float(zone.bottom):.6g}|{zone.timeframe}"
 
 
 # Max age (in signal generator calls) before a used zone expires from tracking.

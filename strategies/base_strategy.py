@@ -303,34 +303,38 @@ class BaseStrategy(ABC):
             _all_dfs.append(sub_ltf_df)
 
         # ── 1. HTF Swing Levels — real 4H swings (score=12) ──
-        # Strongest structural targets — price gravitates to HTF swing points
+        # Target just inside wick (0.2% buffer) — don't require full liq sweep
+        _wick_buf = 0.002
         if htf_df is not None and len(htf_df) > 10:
             try:
                 swings = market_structure.get_swing_levels(htf_df, lookback=50)
                 if direction == 1:
                     for _, p in swings["swing_highs"]:
-                        if p > entry_price:
-                            raw_targets.append((float(p), 12))
+                        adj = p * (1 - _wick_buf)
+                        if adj > entry_price:
+                            raw_targets.append((float(adj), 12))
                 else:
                     for _, p in swings["swing_lows"]:
-                        if p < entry_price:
-                            raw_targets.append((float(p), 12))
+                        adj = p * (1 + _wick_buf)
+                        if adj < entry_price:
+                            raw_targets.append((float(adj), 12))
             except Exception as e:
                 logger.debug("HTF swing target failed: %s", e)
 
         # ── 2. MTF Swing + HTF OB (score=10) ──
-        # 1H swings + 4H order blocks as secondary structural targets
         if mtf_df is not None:
             try:
                 swings = market_structure.get_swing_levels(mtf_df, lookback=40)
                 if direction == 1:
                     for _, p in swings["swing_highs"]:
-                        if p > entry_price:
-                            raw_targets.append((float(p), 10))
+                        adj = p * (1 - _wick_buf)
+                        if adj > entry_price:
+                            raw_targets.append((float(adj), 10))
                 else:
                     for _, p in swings["swing_lows"]:
-                        if p < entry_price:
-                            raw_targets.append((float(p), 10))
+                        adj = p * (1 + _wick_buf)
+                        if adj < entry_price:
+                            raw_targets.append((float(adj), 10))
             except Exception as e:
                 logger.debug("MTF swing target failed: %s", e)
         # HTF opposing OBs

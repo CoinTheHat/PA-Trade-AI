@@ -271,10 +271,13 @@ def get_last_structure_event(df: pd.DataFrame) -> dict | None:
     return {"type": "choch", **last_choch}
 
 
-def get_swing_levels(df: pd.DataFrame, lookback: int = 50) -> dict:
+def get_swing_levels(df: pd.DataFrame, lookback: int = 50, include_body: bool = False) -> dict:
     """Get recent swing high and swing low levels.
 
     Returns: {swing_highs: [(index, price)], swing_lows: [(index, price)]}
+    If include_body=True, also includes:
+        swing_highs_weak: [(index, body_close)] — conservative TP targets
+        swing_lows_weak: [(index, body_close)]
     """
     if "swing_high" not in df.columns:
         detect_swing_points(df)
@@ -282,14 +285,25 @@ def get_swing_levels(df: pd.DataFrame, lookback: int = 50) -> dict:
     start = max(0, len(df) - lookback)
     highs = []
     lows = []
+    highs_weak = []
+    lows_weak = []
     sh_vals = df["swing_high"].values
     sl_vals = df["swing_low"].values
     high_vals = df["high"].values
     low_vals = df["low"].values
+    close_vals = df["close"].values
     for i in range(start, len(df)):
         if sh_vals[i]:
             highs.append((i, float(high_vals[i])))
+            if include_body:
+                highs_weak.append((i, float(close_vals[i])))
         if sl_vals[i]:
             lows.append((i, float(low_vals[i])))
+            if include_body:
+                lows_weak.append((i, float(close_vals[i])))
 
-    return {"swing_highs": highs, "swing_lows": lows}
+    result = {"swing_highs": highs, "swing_lows": lows}
+    if include_body:
+        result["swing_highs_weak"] = highs_weak
+        result["swing_lows_weak"] = lows_weak
+    return result

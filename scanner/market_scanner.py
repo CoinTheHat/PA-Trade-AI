@@ -41,7 +41,7 @@ SIGNAL_PAIR_COOLDOWN = 900  # 15 min (was 1h — too aggressive, backtest has no
 
 # Same pair + same strategy + same direction + similar SL zone = duplicate.
 # If SL moved significantly (>2x risk), it's a new setup — allow it.
-DUPLICATE_MEMORY_HOURS = 12  # Remember last signal for 12 hours
+DUPLICATE_MEMORY_HOURS = 4  # Remember last signal for 4 hours
 
 # 4h cooldown after SL hit — aligned with backtest (prevents revenge trading)
 SL_COOLDOWN_SECONDS = 4 * 3600  # 4 hours
@@ -964,7 +964,7 @@ class MarketScanner:
                         pass
 
             pa_engine = PAEngine(config, self.risk_config)
-            pa_result = pa_engine.scan(df_dict, pair, config.get("market_type", "crypto"), btc_df=btc_df)
+            pa_result = pa_engine.scan(df_dict, pair, config.get("market_type", "crypto"), btc_df=btc_df, force=force_entry)
 
             # Save filtered (near-miss) setups to DB for analysis (with dedup)
             if pa_result.filtered_matches and self.db and self.db.is_connected:
@@ -2058,17 +2058,14 @@ class MarketScanner:
                     zt = signal.metadata.get("zone_top")
                     zb = signal.metadata.get("zone_bottom")
                     if zt and zb:
-                        zone_fp = f"{signal.strategy_name}|{signal.direction}|{zt:.2f}|{zb:.2f}"
+                        zone_fp = f"{signal.strategy_name}|{signal.direction}|{zt:.6g}|{zb:.6g}"
                         if zone_fp in self._used_zones:
                             zone_age_h = (now - self._used_zones[zone_fp]) / 3600
-                            if zone_age_h < 6 * 24:  # ~6 days expiry (aligned with backtest)
-                                logger.info(
-                                    "Zone dedup: %s %s skipped (same zone traded %.1fh ago)",
-                                    signal.pair, signal.strategy_name, zone_age_h,
-                                )
-                                break
-                            else:
-                                del self._used_zones[zone_fp]
+                            logger.info(
+                                "Zone dedup: %s %s skipped (zone traded %.1fh ago, permanent)",
+                                signal.pair, signal.strategy_name, zone_age_h,
+                            )
+                            break
 
                 # Per-pair signal cooldown (skip in signal_only — align with backtest)
                 is_signal_only = self.config.get("mode") == "signal_only"

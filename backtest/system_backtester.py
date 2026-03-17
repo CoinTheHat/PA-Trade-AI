@@ -43,6 +43,7 @@ class SystemBacktestConfig:
     fill_window_bars: int = 32  # check next N bars for limit fill (32 x 15m = 8h, matches LimitWatcher)
     trail_only: bool = False  # after TP1, no TP2 — just trail the remaining half
     funding_rate_8h: float = 0.01  # % per 8h funding period (Bitget avg)
+    zone_dedup_hours: float = 999999.0  # permanent — zone traded once is blocked forever (aligned with live)
 
 
 def validate_ohlcv_df(df: pd.DataFrame) -> None:
@@ -202,6 +203,7 @@ class SystemBacktester(Backtester):
         peak_balance = balance
         realized_daily_pnl: dict[str, float] = {}
         last_sl_time = None  # 4h cooldown after stop loss
+        used_zones: dict[str, datetime] = {}  # zone fingerprint dedup (aligned with live)
 
         replay_total = total_bars - cfg.window_size
         import sys as _sys
@@ -407,6 +409,21 @@ class SystemBacktester(Backtester):
             if signal is None:
                 continue
 
+            # ── Zone fingerprint dedup — aligned with live ──
+            sig_meta = signal.metadata or {}
+            zt = sig_meta.get("zone_top")
+            zb = sig_meta.get("zone_bottom")
+            sig_concept = sig_meta.get("concept", signal.strategy_name or "")
+            if zt and zb and cfg.zone_dedup_hours > 0:
+                zone_fp = f"{sig_concept}|{signal.direction}|{float(zt):.6g}|{float(zb):.6g}"
+                if zone_fp in used_zones:
+                    zone_age_h = (bar_time - used_zones[zone_fp]).total_seconds() / 3600
+                    if zone_age_h < cfg.zone_dedup_hours:
+                        print(f"BT_DBG: ZONE_DEDUP {pair} {sig_concept} skipped (same zone {zone_age_h:.1f}h ago)")
+                        continue
+                    else:
+                        del used_zones[zone_fp]
+
             # ── Fill window: check next N bars for limit entry fill ──
             first_fill_idx = i + cfg.entry_latency_bars
             if first_fill_idx >= total_bars:
@@ -570,6 +587,11 @@ class SystemBacktester(Backtester):
                 "regime": regime,
                 "score_breakdown": breakdown,
             }
+
+            # Mark zone as used for dedup (aligned with live)
+            if zt and zb and cfg.zone_dedup_hours > 0:
+                zone_fp = f"{sig_concept}|{signal.direction}|{float(zt):.6g}|{float(zb):.6g}"
+                used_zones[zone_fp] = bar_time
             bars_in_trade = 0
 
             # Immediate post-fill exit check: scan remaining sub-bars

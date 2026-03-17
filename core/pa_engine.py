@@ -449,13 +449,12 @@ class PAEngine:
 
     # ── TP Cap ──────────────────────────────────────────────────────
 
-    @staticmethod
-    def _cap_take_profits(m: ConceptMatch, ltf: str = "15m") -> None:
-        """Cap TP1 at max 1.2R for all TFs.
+    def _cap_take_profits(self, m: ConceptMatch, ltf: str = "15m") -> None:
+        """Cap TP1/TP2 at configurable R multiples.
 
-        TP1: nearest DOL target, capped at max 1.2R.
+        TP1: nearest DOL target, capped at tp1_cap_r (default 1.2R).
               If DOL < cap → keep DOL. If DOL > cap → cap.
-        TP2: first DOL/S/R beyond TP1, capped at 4.0R max.
+        TP2: first DOL/S/R beyond TP1, capped at tp2_cap_r (default 4.0R).
         Recalculates risk_reward after adjustment.
         """
         if not m.take_profit or m.stop_loss == 0 or m.entry_price == 0:
@@ -466,8 +465,8 @@ class PAEngine:
 
         is_long = m.direction == "long"
 
-        # Fixed 1.2R cap for all TFs — catch partials before reversal
-        tp1_max_r = 1.2
+        # Configurable TP caps (CLI override for A/B testing)
+        tp1_max_r = self.config.get("tp1_cap_r", 1.2)
 
         # TP1: nearest DOL, capped at MAX tp1_max_r (partial close + BE protection)
         if m.take_profit:
@@ -493,20 +492,23 @@ class PAEngine:
                 tp2 = tp
                 break
 
-        if tp2 is None:
-            # No DOL beyond TP1 → next S/R at 2.5R
-            if is_long:
-                tp2 = round(m.entry_price + risk * 2.5, 8)
-            else:
-                tp2 = round(m.entry_price - risk * 2.5, 8)
+        tp2_cap_r = self.config.get("tp2_cap_r", 4.0)
 
-        # Cap TP2 at 4.0R
-        tp2_rr = abs(tp2 - m.entry_price) / risk
-        if tp2_rr > 4.0:
+        if tp2 is None:
+            # No DOL beyond TP1 → next S/R at min(2.5R, tp2_cap_r)
+            fallback_r = min(2.5, tp2_cap_r)
             if is_long:
-                tp2 = round(m.entry_price + risk * 4.0, 8)
+                tp2 = round(m.entry_price + risk * fallback_r, 8)
             else:
-                tp2 = round(m.entry_price - risk * 4.0, 8)
+                tp2 = round(m.entry_price - risk * fallback_r, 8)
+
+        # Cap TP2 at tp2_cap_r
+        tp2_rr = abs(tp2 - m.entry_price) / risk
+        if tp2_rr > tp2_cap_r:
+            if is_long:
+                tp2 = round(m.entry_price + risk * tp2_cap_r, 8)
+            else:
+                tp2 = round(m.entry_price - risk * tp2_cap_r, 8)
 
         # Log if cap was applied
         raw_tp1_r = abs(raw_tp1 - m.entry_price) / risk if risk > 0 else 0
@@ -1018,8 +1020,8 @@ class PAEngine:
     ) -> float | None:
         """Calculate SL just beyond zone edge + small ATR buffer.
 
-        Long  → SL = zone.bottom - 0.2 * ATR
-        Short → SL = zone.top    + 0.2 * ATR
+        Long  → SL = zone.bottom - 0.4 * MTF_ATR
+        Short → SL = zone.top    + 0.4 * MTF_ATR
 
         Returns None if structural SL is closer than min_sl_pct from entry,
         meaning the zone is too tight for a safe stop — signal rejected.
@@ -1045,11 +1047,14 @@ class PAEngine:
 
         if direction == "long":
             sl = zone.bottom - mtf_atr * 0.4
-            # If SL too close, try widening to min_sl_pct floor
+        else:
+            sl = zone.top + mtf_atr * 0.4
+
+        # Min/max constraints
+        if direction == "long":
             min_sl_price = entry * (1 - min_sl_pct)
             if sl > min_sl_price:
                 if min_sl_pct > PAEngine._DEFAULT_MIN_SL_PCT:
-                    # Concept override: widen SL to the floor instead of rejecting
                     sl = min_sl_price
                     logger.info(
                         "SL_WIDEN: %s long SL widened to %.5f (min %.1f%%) entry %.5f",
@@ -1063,7 +1068,6 @@ class PAEngine:
                     )
                     return None
         else:
-            sl = zone.top + mtf_atr * 0.4
             max_sl_price = entry * (1 + min_sl_pct)
             if sl < max_sl_price:
                 if min_sl_pct > PAEngine._DEFAULT_MIN_SL_PCT:
