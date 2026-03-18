@@ -318,6 +318,7 @@
                                 <th class="px-3 py-3 text-left font-semibold hidden lg:table-cell">TP1</th>
                                 <th class="px-3 py-3 text-left font-semibold hidden lg:table-cell">TP2</th>
                                 <th class="px-3 py-3 text-left font-semibold">Sonuc</th>
+                                <th class="px-3 py-3 text-left font-semibold">PnL</th>
                                 <th class="px-3 py-3 text-left font-semibold hidden sm:table-cell">Neden</th>
                             </tr>
                         </thead>
@@ -1108,7 +1109,9 @@
             const tpList = item.take_profit ? (typeof item.take_profit === 'string' ? JSON.parse(item.take_profit) : item.take_profit) : [];
             const tp1 = tpList.length >= 1 ? fmtPrice(tpList[0]) : '-';
             const tp2 = tpList.length >= 2 ? fmtPrice(tpList[1]) : '-';
-            const curPrice = item.current_price ? fmtPrice(item.current_price) : '-';
+            const curPrice = item.current_price ? fmtPrice(item.current_price) : (item.outcome_price ? fmtPrice(item.outcome_price) : '-');
+            const pnl = item.pnl_pct;
+            const pnlHtml = pnl ? `<span class="font-mono text-xs font-bold ${pnl > 0 ? 'text-brand-green' : 'text-brand-red'}">${pnl > 0 ? '+' : ''}${pnl.toFixed(2)}%</span>` : '<span class="text-gray-500 text-xs">-</span>';
 
             html += `<tr class="border-t ${borderCls} transition-colors ${hoverCls}">
                 <td class="px-3 py-2.5 text-gray-500 text-xs" title="${fmtTime(item.created_at)}">${timeAgo(item.created_at)}</td>
@@ -1123,6 +1126,7 @@
                 <td class="px-3 py-2.5 font-mono text-xs text-brand-green hidden lg:table-cell">${tp1}</td>
                 <td class="px-3 py-2.5 font-mono text-xs text-brand-green hidden lg:table-cell">${tp2}</td>
                 <td class="px-3 py-2.5">${outcBadge}</td>
+                <td class="px-3 py-2.5">${pnlHtml}</td>
                 <td class="px-3 py-2.5 text-xs text-gray-500 max-w-[200px] truncate hidden sm:table-cell">${item.reason}</td>
             </tr>`;
         });

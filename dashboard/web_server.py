@@ -150,7 +150,7 @@ class DashboardServer:
                 rows = await self.db.fetch(
                     """SELECT pair, concept, direction, score, risk_reward,
                               entry_price, stop_loss, take_profit, reason, confirmation,
-                              timeframe, outcome, highest_rr, pnl_pct, created_at
+                              timeframe, outcome, outcome_price, highest_rr, pnl_pct, created_at
                        FROM filtered_signals
                        WHERE created_at > NOW() - INTERVAL '1 hour' * $1
                        ORDER BY created_at DESC
@@ -161,7 +161,7 @@ class DashboardServer:
                 rows = await self.db.fetch(
                     """SELECT pair, concept, direction, score, risk_reward,
                               entry_price, stop_loss, take_profit, reason, confirmation,
-                              timeframe, outcome, highest_rr, 0 as pnl_pct, created_at
+                              timeframe, outcome, outcome_price, highest_rr, 0 as pnl_pct, created_at
                        FROM filtered_signals
                        WHERE created_at > NOW() - INTERVAL '1 hour' * $1
                        ORDER BY created_at DESC
