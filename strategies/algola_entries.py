@@ -584,137 +584,55 @@ def match_ob_retest(
     # OB zones only — including HTF (unlike poi_edge which excludes HTF)
     ob_zones = [z for z in zones if z.zone_type == "ob"]
 
-    # --- Premium/Discount filter (ICT golden rule) ---
-    pd_val = ctx.get("premium_discount", 0)
-
-    # --- Preload active breaker blocks for conflict check ---
-    from core.order_block import get_active_breakers
-    breaker_df = df_dict.get(ctx["ltf"], ltf_df)
-    active_breakers = get_active_breakers(breaker_df) if "breaker" in breaker_df.columns else []
-
     # --- HTF counter-trend hard reject for ob_retest ---
     htf_trend = ctx.get("htf_trend", 0)
 
     for ob in ob_zones:
-        # Counter-trend hard reject: OB retest is momentum continuation,
-        # doesn't work counter-trend (4/8 CT losses in 60d backtest)
+        # Counter-trend hard reject: OB retest is momentum continuation
         if htf_trend != 0 and htf_trend == -ob.direction:
             continue
 
         # Ranging market hard reject: OB retest in choppy markets = whipsaw
-        # (PEPE losses 3/8 were in ranging markets)
         if ctx.get("is_ranging"):
             continue
 
-        # Quality: strength >= 0.35 (was 0.45 — too aggressive, killed all trades)
-        if ob.strength < 0.35:
-            continue
-        # Width: max 1.5 ATR (tighter than poi_edge 2.0)
-        if (ob.top - ob.bottom) > atr * 1.5:
-            continue
-        # Freshness: skip stale OBs
+        # Freshness: skip very stale OBs
         if ob.age > 100:
             continue
 
-        # Breaker block conflict: skip if opposing breaker overlaps this OB
-        breaker_conflict = False
-        for brk in active_breakers:
-            if brk["direction"] == -ob.direction:
-                # Check zone overlap
-                if ob.bottom <= brk["top"] and ob.top >= brk["bottom"]:
-                    breaker_conflict = True
-                    break
-        if breaker_conflict:
-            continue
-
-        # First return emphasis — OBs weaken after multiple touches
-        touches = 0
-        if isinstance(ob.source_data, dict):
-            touches = int(ob.source_data.get("touches", 0))
-        if touches > 2:
-            continue  # max 2 prior touches (was 1 — too restrictive)
-
-        # Bar must touch zone
+        # Bar must touch zone (same as original 539baa4)
         if not pa_engine._bar_touches_zone(bar_high, bar_low, ob, atr, 0.3):
             continue
 
-        # BOS/CHoCH validation — structure must have broken
-        tf_df = df_dict.get(ob.timeframe, ltf_df)
-        has_msb = False
-        if tf_df is not None and "bos" in tf_df.columns:
-            recent = tf_df.iloc[-30:]  # restored from 25 to 30
-            for i in range(len(recent)):
-                bos_val = int(recent["bos"].values[i]) if "bos" in recent.columns else 0
-                choch_val = int(recent["choch"].values[i]) if "choch" in recent.columns else 0
-                if ob.direction == 1 and (bos_val == 1 or choch_val == 1):
-                    has_msb = True
-                    break
-                if ob.direction == -1 and (bos_val == -1 or choch_val == -1):
-                    has_msb = True
-                    break
-        # Tier 2 fallback: trend alignment
-        if not has_msb and tf_df is not None and "trend" in tf_df.columns:
-            current_trend = int(tf_df["trend"].values[-1])
-            if current_trend == ob.direction:
-                has_msb = True
-        if not has_msb:
-            continue
-
-        # Impulse-retest: price must have moved away 1.5x ATR and returned
-        # Restored from 2.0 to 1.5 — original value, 2.0 was too restrictive
+        # Impulse-retest: price must have moved away 1.0x ATR and returned
+        # Original value from 539baa4 — simple and effective
         retest_df = df_dict.get(ob.timeframe, ltf_df)
-        if not pa_engine._has_impulse_and_retest(retest_df, ob, atr, min_away_mult=1.5):
+        if not pa_engine._has_impulse_and_retest(retest_df, ob, atr, min_away_mult=1.0):
             continue
 
         direction = "long" if ob.direction == 1 else "short"
 
-        # Premium/Discount hard filter (ICT golden rule)
-        # Buy in discount, sell in premium — skip wrong-side entries
-        if direction == "long" and pd_val == -1:   # premium'da long = yanlış
-            continue
-        if direction == "short" and pd_val == 1:   # discount'ta short = yanlış
-            continue
+        # Entry at zone midpoint (original 539baa4 style)
+        entry = ob.midpoint
 
-        # Entry at proximal edge
-        entry = ob.top if direction == "long" else ob.bottom
-
-        # LTF confirmation or 2/3 market conditions
+        # LTF confirmation
         confirm = pa_engine._get_ltf_confirmation(ltf_df, ob.direction)
-
-        # Confluence checks — FVG must be strong and fresh
-        # Loser OBs had weak/stale FVG confluence (ZC=3 vs winner ZC=6)
-        fvg_conf = [
-            z for z in zones
-            if z.zone_type == "fvg"
-            and z.direction == ob.direction
-            and z.strength >= 0.40   # minimum FVG quality
-            and z.age <= 25          # stale FVGs unreliable (aligned with fvg_retrace)
-            and _zones_overlap(ob, z)
-        ]
-        htf_obs = [
-            z for z in zones
-            if z.zone_type == "ob" and z.timeframe == htf
-            and z.direction == ob.direction and z is not ob
-        ]
-        first_return = touches <= 1
-
-        # FVG confluence optional — strong bonus in scoring, not hard filter
-        market_conds = [
-            first_return and ob.strength >= 0.4,
-            bool(htf_obs) or ob.timeframe == htf,  # HTF OB or IS HTF
-            bool(fvg_conf),  # FVG overlap as market condition (was mandatory)
-        ]
-        if confirm is None and sum(market_conds) < 2:
-            continue
         if confirm is None:
             confirm = "zone_touch"
 
-        # Structural SL — None means zone too tight, reject
+        # Confluence checks for metadata (scoring bonuses, not hard filters)
+        fvg_conf = [
+            z for z in zones
+            if z.zone_type == "fvg" and z.direction == ob.direction
+            and _zones_overlap(ob, z)
+        ]
+
+        # Structural SL
         sl = pa_engine._structural_sl(direction, entry, ob, df_dict, ctx, atr)
         if sl is None:
             continue
         risk = abs(entry - sl)
-        if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
+        if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.03:
             continue
 
         # DOL targets
@@ -745,8 +663,10 @@ def match_ob_retest(
         trigger = f"OB Retest: {ob.timeframe} OB @ {entry:.2f} [{confirm}]"
         if ob.timeframe == htf:
             trigger += " [HTF]"
-        if first_return:
-            trigger += " [1st touch]"
+
+        touches = 0
+        if isinstance(ob.source_data, dict):
+            touches = int(ob.source_data.get("touches", 0))
 
         matches.append(ConceptMatch(
             concept_name="ob_retest",
@@ -764,8 +684,7 @@ def match_ob_retest(
                 "entry_method": "OB_RETEST",
                 "ob_timeframe": ob.timeframe,
                 "ob_strength": ob.strength,
-                "first_return": first_return,
-                "has_msb": has_msb,
+                "has_fvg": bool(fvg_conf),
                 "touches": touches,
             },
         ))

@@ -145,16 +145,29 @@ class DashboardServer:
             return web.json_response({"items": [], "summary": []})
 
         try:
-            rows = await self.db.fetch(
-                """SELECT pair, concept, direction, score, risk_reward,
-                          entry_price, stop_loss, take_profit, reason, confirmation,
-                          timeframe, outcome, highest_rr, pnl_pct, created_at
-                   FROM filtered_signals
-                   WHERE created_at > NOW() - INTERVAL '1 hour' * $1
-                   ORDER BY created_at DESC
-                   LIMIT 200""",
-                hours,
-            )
+            # pnl_pct may not exist yet if migration hasn't run
+            try:
+                rows = await self.db.fetch(
+                    """SELECT pair, concept, direction, score, risk_reward,
+                              entry_price, stop_loss, take_profit, reason, confirmation,
+                              timeframe, outcome, highest_rr, pnl_pct, created_at
+                       FROM filtered_signals
+                       WHERE created_at > NOW() - INTERVAL '1 hour' * $1
+                       ORDER BY created_at DESC
+                       LIMIT 200""",
+                    hours,
+                )
+            except Exception:
+                rows = await self.db.fetch(
+                    """SELECT pair, concept, direction, score, risk_reward,
+                              entry_price, stop_loss, take_profit, reason, confirmation,
+                              timeframe, outcome, highest_rr, 0 as pnl_pct, created_at
+                       FROM filtered_signals
+                       WHERE created_at > NOW() - INTERVAL '1 hour' * $1
+                       ORDER BY created_at DESC
+                       LIMIT 200""",
+                    hours,
+                )
             items = [_clean(dict(r)) for r in rows]
 
             # Fetch live prices for active near-miss pairs
@@ -222,14 +235,17 @@ class DashboardServer:
             nm_wr = round(nm_wins / nm_total_resolved * 100) if nm_total_resolved > 0 else 0
 
             # Total PnL from resolved near-misses
-            pnl_row = await self.db.fetch_one(
-                """SELECT COALESCE(SUM(pnl_pct), 0) as total_pnl
-                   FROM filtered_signals
-                   WHERE created_at > NOW() - INTERVAL '1 hour' * $1
-                     AND outcome IN ('tp1_hit', 'sl_hit')""",
-                hours,
-            )
-            nm_total_pnl = round(float(pnl_row["total_pnl"]), 2) if pnl_row else 0
+            try:
+                pnl_row = await self.db.fetch_one(
+                    """SELECT COALESCE(SUM(pnl_pct), 0) as total_pnl
+                       FROM filtered_signals
+                       WHERE created_at > NOW() - INTERVAL '1 hour' * $1
+                         AND outcome IN ('tp1_hit', 'sl_hit')""",
+                    hours,
+                )
+                nm_total_pnl = round(float(pnl_row["total_pnl"]), 2) if pnl_row else 0
+            except Exception:
+                nm_total_pnl = 0
 
             outcome_stats = {
                 "wins": nm_wins,

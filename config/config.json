@@ -4,7 +4,8 @@
     "active_concepts": [
         "ob_retest",
         "fvg_retrace",
-        "displacement_ob"
+        "displacement_ob",
+        "liq_sweep_cisd"
     ],
     "strategy_mode": "pa",
     "strategy_allowlist": [],
