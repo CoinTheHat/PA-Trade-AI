@@ -1005,7 +1005,7 @@ class MarketScanner:
                             fm.reason, fm.confirmation, fm.timeframe,
                         )
                     except Exception as e:
-                        logger.debug("filtered_signal insert failed: %s", e)
+                        logger.warning("filtered_signal insert failed: %s", e)
 
             if pa_result.best_match:
                 match = pa_result.best_match
@@ -3028,6 +3028,21 @@ class MarketScanner:
             except Exception:
                 pass
 
+        # For entry_reached pairs, fetch recent candle high/low
+        # to catch TP/SL hits that occur between scan cycles
+        entry_reached_pairs = {r["pair"] for r in rows if r["outcome"] == "entry_reached"}
+        candle_hl: dict[str, dict] = {}
+        for pair in entry_reached_pairs:
+            try:
+                ohlcv_df = await self.exchange.get_ohlcv(pair, "15m", limit=2)
+                if ohlcv_df is not None and len(ohlcv_df) >= 1:
+                    candle_hl[pair] = {
+                        "high": float(ohlcv_df["high"].max()),
+                        "low": float(ohlcv_df["low"].min()),
+                    }
+            except Exception:
+                pass
+
         for row in rows:
             price = prices.get(row["pair"])
             if price is None:
@@ -3066,28 +3081,37 @@ class MarketScanner:
                     )
 
             elif outcome == "entry_reached":
-                # Track current RR
+                # Use candle high/low for TP/SL detection (catches wicks between scans)
+                cd = candle_hl.get(row["pair"], {})
+                check_high = cd.get("high", price)
+                check_low = cd.get("low", price)
+
+                # Track current RR using candle extremes
                 if direction == "long":
-                    current_rr = (price - entry) / risk
+                    current_rr = (check_high - entry) / risk
                 else:
-                    current_rr = (entry - price) / risk
+                    current_rr = (entry - check_low) / risk
 
                 new_highest = max(highest_rr, current_rr)
 
-                # Check TP1 hit
+                # Check TP1 hit (using candle high/low)
                 tp1_hit = False
                 if tp1:
-                    if direction == "long" and price >= tp1:
+                    if direction == "long" and check_high >= tp1:
                         tp1_hit = True
-                    elif direction == "short" and price <= tp1:
+                    elif direction == "short" and check_low <= tp1:
                         tp1_hit = True
 
-                # Check SL hit
+                # Check SL hit (using candle high/low)
                 sl_hit = False
-                if direction == "long" and price <= sl:
+                if direction == "long" and check_low <= sl:
                     sl_hit = True
-                elif direction == "short" and price >= sl:
+                elif direction == "short" and check_high >= sl:
                     sl_hit = True
+
+                # If both hit same candle, SL takes priority (conservative)
+                if tp1_hit and sl_hit:
+                    tp1_hit = False
 
                 if tp1_hit:
                     # PnL estimate: 1/3 partial at TP1 + rest at BE ≈ TP1_R/3 * SL%
@@ -3123,7 +3147,7 @@ class MarketScanner:
         await self.db.execute(
             """UPDATE filtered_signals
                SET outcome = 'expired'
-               WHERE outcome = 'pending'
+               WHERE outcome IN ('pending', 'entry_reached')
                  AND created_at < NOW() - INTERVAL '48 hours'""",
         )
 
