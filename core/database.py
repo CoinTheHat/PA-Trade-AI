@@ -138,6 +138,9 @@ ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS outcome_at TIMESTAMPTZ;
 ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS outcome_price DOUBLE PRECISION;
 ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS highest_rr DOUBLE PRECISION DEFAULT 0;
 ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS pnl_pct DOUBLE PRECISION DEFAULT 0;
+UPDATE filtered_signals SET pnl_pct = -1.0 WHERE outcome = 'sl_hit' AND pnl_pct != -1.0;
+UPDATE filtered_signals SET pnl_pct = 0.27 WHERE outcome IN ('tp1_hit', 'be_exit') AND pnl_pct != 0.27;
+UPDATE filtered_signals SET pnl_pct = 1.94 WHERE outcome = 'tp2_hit' AND pnl_pct != 1.94;
 DELETE FROM filtered_signals WHERE created_at < NOW() - INTERVAL '30 days';
 """
 

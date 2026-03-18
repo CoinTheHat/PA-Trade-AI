@@ -227,20 +227,23 @@ class DashboardServer:
 
             # Build outcome stats for stat cards
             outcome_map = {o["outcome"]: o["cnt"] for o in outcomes}
-            nm_wins = outcome_map.get("tp1_hit", 0)
+            nm_tp1 = outcome_map.get("tp1_hit", 0)
+            nm_tp2 = outcome_map.get("tp2_hit", 0)
+            nm_be = outcome_map.get("be_exit", 0)
+            nm_wins = nm_tp1 + nm_tp2 + nm_be
             nm_losses = outcome_map.get("sl_hit", 0)
-            nm_active = outcome_map.get("entry_reached", 0)
+            nm_active = outcome_map.get("entry_reached", 0) + nm_tp1  # tp1_hit is still active (waiting TP2/BE)
             nm_expired = outcome_map.get("expired", 0)
-            nm_total_resolved = nm_wins + nm_losses
-            nm_wr = round(nm_wins / nm_total_resolved * 100) if nm_total_resolved > 0 else 0
+            nm_total_resolved = nm_tp2 + nm_be + nm_losses  # only fully resolved
+            nm_wr = round((nm_tp2 + nm_be) / nm_total_resolved * 100) if nm_total_resolved > 0 else 0
 
-            # Total PnL from resolved near-misses
+            # Total PnL from resolved near-misses (in R)
             try:
                 pnl_row = await self.db.fetch_one(
                     """SELECT COALESCE(SUM(pnl_pct), 0) as total_pnl
                        FROM filtered_signals
                        WHERE created_at > NOW() - INTERVAL '1 hour' * $1
-                         AND outcome IN ('tp1_hit', 'sl_hit')""",
+                         AND outcome IN ('tp1_hit', 'tp2_hit', 'be_exit', 'sl_hit')""",
                     hours,
                 )
                 nm_total_pnl = round(float(pnl_row["total_pnl"]), 2) if pnl_row else 0
