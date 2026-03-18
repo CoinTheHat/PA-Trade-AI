@@ -298,6 +298,15 @@ class SignalTracker:
                 entry_fill_time = first_time
 
         _loop_count = 0
+        if len(recent) > 0 and not entry_filled:
+            _first = recent.iloc[0]
+            _first_low = float(_first["low"])
+            _first_high = float(_first["high"])
+            logger.info(
+                "ENTRY_DEBUG #%s: first_candle=%s open=%.6f high=%.6f low=%.6f close=%.6f | entry=%.6f | low<=entry? %s",
+                sig["id"], recent.index[0], float(_first["open"]), _first_high, _first_low, float(_first["close"]),
+                entry, _first_low <= entry,
+            )
         for _, candle in recent.iterrows():
             high = float(candle["high"])
             low = float(candle["low"])
