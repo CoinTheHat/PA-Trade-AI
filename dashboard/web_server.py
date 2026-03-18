@@ -173,7 +173,7 @@ class DashboardServer:
             # Fetch live prices for active near-miss pairs
             if items and self.signal_tracker and self.signal_tracker.exchange:
                 ex = self.signal_tracker.exchange
-                pairs_needed = list({it["pair"] for it in items if it.get("outcome") in ("pending", "entry_reached")})
+                pairs_needed = list({it["pair"] for it in items if it.get("outcome") in ("pending", "entry_reached", "tp1_hit")})
                 price_map = {}
                 for pair in pairs_needed:
                     try:
@@ -183,7 +183,7 @@ class DashboardServer:
                     except Exception:
                         pass
                 for it in items:
-                    if it["pair"] in price_map:
+                    if it["pair"] in price_map and it.get("outcome") in ("pending", "entry_reached", "tp1_hit"):
                         it["current_price"] = price_map[it["pair"]]
 
             # Summary stats
