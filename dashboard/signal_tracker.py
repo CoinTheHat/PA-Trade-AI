@@ -297,6 +297,7 @@ class SignalTracker:
                 entry_filled = True
                 entry_fill_time = first_time
 
+        _loop_count = 0
         for _, candle in recent.iterrows():
             high = float(candle["high"])
             low = float(candle["low"])
@@ -311,17 +312,18 @@ class SignalTracker:
                 if direction == "long" and low <= entry:
                     entry_filled = True
                     entry_fill_time = candle_time
-                    logger.debug("ENTRY_FILL #%s %s LONG filled at candle %s (low=%.6f <= entry=%.6f)",
-                                 sig["id"], sig["pair"], candle_time, low, entry)
+                    logger.info("ENTRY_FILL #%s %s LONG at %s (low=%.6f <= entry=%.6f)",
+                                sig["id"], sig["pair"], candle_time, low, entry)
                 elif direction == "short" and high >= entry:
                     entry_filled = True
                     entry_fill_time = candle_time
-                    logger.debug("ENTRY_FILL #%s %s SHORT filled at candle %s (high=%.6f >= entry=%.6f)",
-                                 sig["id"], sig["pair"], candle_time, high, entry)
+                    logger.info("ENTRY_FILL #%s %s SHORT at %s (high=%.6f >= entry=%.6f)",
+                                sig["id"], sig["pair"], candle_time, high, entry)
                 # Entry fill candle: allow TP check below but NOT BE
                 # (entry fill candle by definition touches entry price)
                 if not entry_filled:
                     continue
+            _loop_count += 1
 
             be_eligible = any_tp_hit and (tp1_hit_time is None or candle_time > tp1_hit_time)
 
@@ -406,6 +408,11 @@ class SignalTracker:
                 rr = favorable / risk if risk > 0 else 0
                 if rr > best_rr:
                     best_rr = rr
+
+        logger.info(
+            "OUTCOME_DONE #%s %s: entry_filled=%s candles_checked=%d best_rr=%.2f any_tp=%s",
+            sig["id"], sig["pair"], entry_filled, _loop_count, best_rr, any_tp_hit,
+        )
 
         # Update highest R:R
         if best_rr > (sig.get("highest_rr", 0) or 0):
