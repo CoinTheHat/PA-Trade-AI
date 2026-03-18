@@ -51,6 +51,7 @@ class BacktestTrade:
     be_moved: bool = False
     trail_updates: int = 0
     funding_cost: float = 0.0
+    bars_after_tp1: int = 0
     score_breakdown: dict = field(default_factory=dict)
 
 
@@ -159,6 +160,7 @@ class Backtester:
             # Check exit conditions for open trade
             if current_trade:
                 bars_in_trade += 1
+                current_trade["_current_bar_idx"] = bars_in_trade  # for tp1_bar_idx tracking
                 self._update_excursions(current_trade, bar)
                 self._realize_partial_close(current_trade)
                 exit_price, exit_reason = self._check_exit(
@@ -195,6 +197,10 @@ class Backtester:
                     pnl_pct = (pnl / (current_trade["entry_price"] * total_amount)) * 100
                     self._finalize_excursion_metrics(current_trade, exit_price)
 
+                    # Calculate bars_after_tp1 for time exit analysis
+                    _tp1_bar = current_trade.get("tp1_bar_idx", 0)
+                    _bars_after_tp1 = (bars_in_trade - _tp1_bar) if _tp1_bar > 0 else 0
+
                     trade = BacktestTrade(
                         entry_time=current_trade["entry_time"],
                         exit_time=bar_time,
@@ -221,6 +227,7 @@ class Backtester:
                         be_moved=bool(current_trade.get("be_moved")),
                         trail_updates=current_trade.get("trail_updates", 0),
                         funding_cost=round(funding_cost, 4),
+                        bars_after_tp1=_bars_after_tp1,
                     )
                     trades.append(trade)
                     self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", strategy.name), pair=pair)
@@ -313,6 +320,8 @@ class Backtester:
             self._finalize_excursion_metrics(current_trade, exit_price)
 
             total_amount = current_trade.get("original_amount", current_trade["amount"] * 2 if current_trade.get("partial_realized") else current_trade["amount"])
+            _eod_tp1_bar = current_trade.get("tp1_bar_idx", 0)
+            _eod_bars_after_tp1 = (bars_in_trade - _eod_tp1_bar) if _eod_tp1_bar > 0 else 0
             trade = BacktestTrade(
                 entry_time=current_trade["entry_time"],
                 exit_time=ltf_df.index[-1],
@@ -336,6 +345,7 @@ class Backtester:
                 be_moved=bool(current_trade.get("be_moved")),
                 trail_updates=current_trade.get("trail_updates", 0),
                 funding_cost=round(eod_funding, 4),
+                bars_after_tp1=_eod_bars_after_tp1,
             )
             trades.append(trade)
             self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", strategy.name), pair=pair)
@@ -471,6 +481,7 @@ class Backtester:
             "tp1_taken": trade.tp1_taken,
             "be_moved": trade.be_moved,
             "trail_updates": trade.trail_updates,
+            "bars_after_tp1": trade.bars_after_tp1,
             "score_breakdown": trade.score_breakdown,
         }
         try:
@@ -530,11 +541,18 @@ class Backtester:
             if not already_partial and tp2:
                 trade["partial_taken"] = True
                 trade["tp1_taken"] = True
-                # Immediate BE: move SL to entry right after TP1
-                trade["stop_loss"] = entry
+                # Move SL to entry + 0.2R (not exact entry — exact BE is MM magnet)
+                base_sl = float(trade.get("initial_stop_loss", sl))
+                _risk = abs(entry - base_sl)
+                if direction == "long":
+                    new_sl = entry + _risk * 0.2
+                else:
+                    new_sl = entry - _risk * 0.2
+                trade["stop_loss"] = new_sl
                 trade["be_moved"] = True
                 trade["breakeven_moved"] = True
-                print(f"BT_DBG: PARTIAL_CLOSE {direction} TP1={tp1:.2f} | SL->entry={entry:.2f} (immediate BE)")
+                trade["tp1_bar_idx"] = trade.get("_current_bar_idx", 0)  # Track bars after TP1
+                print(f"BT_DBG: PARTIAL_CLOSE {direction} TP1={tp1:.2f} | SL->entry+0.2R={new_sl:.2f} (was entry={entry:.2f})")
 
                 if direction == "long":
                     same_bar_tp2_hit = bar_high >= tp2
@@ -544,15 +562,15 @@ class Backtester:
                 if same_bar_tp2_hit:
                     return tp2, "take_profit_2"
 
-                # Same-bar BE check: price hit TP1 then returned to entry
+                # Same-bar BE check: price hit TP1 then returned to entry+0.2R
                 if direction == "long":
-                    same_bar_be_hit = bar_low <= entry
+                    same_bar_be_hit = bar_low <= new_sl
                 else:
-                    same_bar_be_hit = bar_high >= entry
+                    same_bar_be_hit = bar_high >= new_sl
 
                 if same_bar_be_hit:
-                    print(f"BT_DBG: SAME_BAR_BE {direction} TP1→BE @ {entry:.2f}")
-                    return entry, "breakeven"
+                    print(f"BT_DBG: SAME_BAR_BE {direction} TP1→BE @ {new_sl:.2f}")
+                    return new_sl, "breakeven"
 
                 return 0.0, ""
 
@@ -563,8 +581,9 @@ class Backtester:
 
         if sl_hit:
             if already_partial:
-                if abs(sl - entry) < risk * 0.1:
-                    print(f"BT_DBG: BREAKEVEN_HIT {direction} @ {sl:.2f}")
+                # After TP1, SL is at entry+0.2R — classify as "breakeven" (net positive)
+                if abs(sl - entry) < risk * 0.3:
+                    print(f"BT_DBG: BREAKEVEN_HIT {direction} @ {sl:.2f} (entry+0.2R)")
                     return sl, "breakeven"
                 print(f"BT_DBG: TRAILING_HIT {direction} @ {sl:.2f} (entry={entry:.2f})")
                 return sl, "trailing_stop"

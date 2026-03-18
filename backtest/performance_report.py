@@ -209,6 +209,75 @@ def generate_text_report(result: BacktestResult) -> str:
     return "\n".join(lines)
 
 
+def export_trades_json(result: BacktestResult, output_path: str) -> str:
+    """Export all trades as detailed JSON for AI review.
+
+    Returns:
+        Path to the JSON file.
+    """
+    import json
+    from datetime import datetime
+
+    trades_data = []
+    for i, t in enumerate(result.trades, 1):
+        trades_data.append({
+            "trade_no": i,
+            "pair": result.pair,
+            "direction": t.direction,
+            "concept": getattr(t, "concept", ""),
+            "entry_time": t.entry_time.isoformat() if isinstance(t.entry_time, datetime) else str(t.entry_time),
+            "exit_time": t.exit_time.isoformat() if isinstance(t.exit_time, datetime) else str(t.exit_time) if t.exit_time else None,
+            "entry_price": round(t.entry_price, 6),
+            "exit_price": round(t.exit_price, 6),
+            "stop_loss": round(t.stop_loss, 6),
+            "take_profit": [round(tp, 6) for tp in t.take_profit] if t.take_profit else [],
+            "exit_reason": t.exit_reason,
+            "pnl_pct": round(t.pnl_pct, 4),
+            "pnl_usd": round(t.pnl, 2),
+            "risk_reward": round(t.risk_reward, 2),
+            "confidence_score": t.confidence,
+            "bars_held": t.bars_held,
+            "mfe_r": round(t.mfe_r, 3),
+            "mae_r": round(t.mae_r, 3),
+            "mfe_pct": round(t.mfe_pct, 4),
+            "mae_pct": round(t.mae_pct, 4),
+            "mfe_capture_pct": round(t.mfe_capture_pct, 1),
+            "tp1_taken": getattr(t, "tp1_taken", False),
+            "be_moved": getattr(t, "be_moved", False),
+            "trail_updates": getattr(t, "trail_updates", 0),
+            "bars_after_tp1": getattr(t, "bars_after_tp1", 0),
+            "fees": round(t.fees, 4),
+            "funding_cost": round(getattr(t, "funding_cost", 0), 4),
+            "score_breakdown": getattr(t, "score_breakdown", {}),
+            "result": "WIN" if t.pnl > 0 else "LOSS" if t.pnl < 0 else "BE",
+        })
+
+    summary = {
+        "strategy": result.strategy_name,
+        "pair": result.pair,
+        "timeframe": result.timeframe,
+        "period": f"{result.start_date} → {result.end_date}",
+        "total_trades": result.total_trades,
+        "win_rate": round(result.win_rate, 1),
+        "profit_factor": round(result.profit_factor, 2),
+        "total_pnl_pct": round(result.total_pnl_pct, 2),
+        "max_drawdown_pct": round(result.max_drawdown_pct, 2),
+        "avg_rr": round(result.avg_rr, 2),
+        "expectancy": round(result.expectancy_per_trade, 4),
+        "sharpe_ratio": round(result.sharpe_ratio, 2),
+    }
+
+    output = {"summary": summary, "trades": trades_data}
+
+    import os
+    os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump(output, f, indent=2, ensure_ascii=False)
+
+    logger.info("Trade details exported to %s (%d trades)", output_path, len(trades_data))
+    return output_path
+
+
 def generate_plotly_report(result: BacktestResult, output_html: str = "logs/backtest_report.html") -> Optional[str]:
     """Generate an interactive Plotly HTML report.
 

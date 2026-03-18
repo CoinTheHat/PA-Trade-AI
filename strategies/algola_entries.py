@@ -592,7 +592,20 @@ def match_ob_retest(
     breaker_df = df_dict.get(ctx["ltf"], ltf_df)
     active_breakers = get_active_breakers(breaker_df) if "breaker" in breaker_df.columns else []
 
+    # --- HTF counter-trend hard reject for ob_retest ---
+    htf_trend = ctx.get("htf_trend", 0)
+
     for ob in ob_zones:
+        # Counter-trend hard reject: OB retest is momentum continuation,
+        # doesn't work counter-trend (4/8 CT losses in 60d backtest)
+        if htf_trend != 0 and htf_trend == -ob.direction:
+            continue
+
+        # Ranging market hard reject: OB retest in choppy markets = whipsaw
+        # (PEPE losses 3/8 were in ranging markets)
+        if ctx.get("is_ranging"):
+            continue
+
         # Quality: strength >= 0.45 (volume-backed OBs more reliable)
         if ob.strength < 0.45:
             continue
@@ -647,9 +660,10 @@ def match_ob_retest(
         if not has_msb:
             continue
 
-        # Impulse-retest: price must have moved away 1.5x ATR and returned
+        # Impulse-retest: price must have moved away 2.0x ATR and returned
+        # Tightened from 1.5 → 2.0: loser MFE 0.24-0.96R showed mid-impulse entries
         retest_df = df_dict.get(ob.timeframe, ltf_df)
-        if not pa_engine._has_impulse_and_retest(retest_df, ob, atr, min_away_mult=1.5):
+        if not pa_engine._has_impulse_and_retest(retest_df, ob, atr, min_away_mult=2.0):
             continue
 
         direction = "long" if ob.direction == 1 else "short"
@@ -667,10 +681,14 @@ def match_ob_retest(
         # LTF confirmation or 2/3 market conditions
         confirm = pa_engine._get_ltf_confirmation(ltf_df, ob.direction)
 
-        # Confluence checks
+        # Confluence checks — FVG must be strong and fresh
+        # Loser OBs had weak/stale FVG confluence (ZC=3 vs winner ZC=6)
         fvg_conf = [
             z for z in zones
-            if z.zone_type == "fvg" and z.direction == ob.direction
+            if z.zone_type == "fvg"
+            and z.direction == ob.direction
+            and z.strength >= 0.40   # minimum FVG quality
+            and z.age <= 25          # stale FVGs unreliable (aligned with fvg_retrace)
             and _zones_overlap(ob, z)
         ]
         htf_obs = [

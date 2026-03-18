@@ -31,7 +31,7 @@ from backtest.system_backtester import (
     validate_ohlcv_df,
 )
 from backtest.pa_signal_generator import pa_signal_generator, make_concept_generator
-from backtest.performance_report import generate_text_report, generate_plotly_report
+from backtest.performance_report import generate_text_report, generate_plotly_report, export_trades_json
 from core.utils import load_json_config
 
 
@@ -117,8 +117,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--funding-rate", type=float, default=0.01, help="Funding rate per 8h in %% (default: 0.01)")
     p.add_argument("--walk-forward", action="store_true", help="Run walk-forward analysis (3 segments)")
     p.add_argument("--zone-dedup-hours", type=float, default=999999.0, help="Zone dedup window in hours (default: permanent, 0 = disabled)")
+    p.add_argument("--cooldown-hours", type=float, default=4.0, help="Post-SL cooldown in hours (default: 4, 0 = disabled)")
     p.add_argument("--tp1-cap", type=float, default=None, help="TP1 cap in R (default: 1.2R)")
     p.add_argument("--tp2-cap", type=float, default=None, help="TP2 cap in R (default: 4.0R)")
+    p.add_argument("--tag", default=None, help="Custom tag for output filenames (e.g. v3_tp25)")
     return p.parse_args()
 
 
@@ -150,6 +152,7 @@ def run_single_backtest(
 
     funding_rate = getattr(args, "funding_rate", 0.01)
     zone_dedup_h = getattr(args, "zone_dedup_hours", 144.0)
+    cooldown_h = getattr(args, "cooldown_hours", 4.0)
     replay_cfg = SystemBacktestConfig(
         window_size=960,
         max_holding_candles=100,
@@ -158,6 +161,7 @@ def run_single_backtest(
         signal_check_every_n=1,  # check every bar for immediate SFP entry
         funding_rate_8h=funding_rate,
         zone_dedup_hours=zone_dedup_h,
+        cooldown_hours=cooldown_h,
     )
     backtester = SystemBacktester(
         slippage_pct=0.05,
@@ -185,12 +189,20 @@ def run_single_backtest(
     print(generate_text_report(result))
 
     suffix = concept or "all"
+    tag_part = f"_{args.tag}" if args.tag else ""
     report_path = generate_plotly_report(
         result,
-        output_html=f"logs/bt_{suffix}_{args.pair.replace('/', '_')}_{args.days}d.html",
+        output_html=f"logs/bt_{suffix}_{args.pair.replace('/', '_')}_{args.days}d{tag_part}.html",
     )
     if report_path:
         print(f"  Report: {report_path}")
+
+    # Export detailed trade JSON for AI review
+    json_path = export_trades_json(
+        result,
+        output_path=f"logs/bt_{suffix}_{args.pair.replace('/', '_')}_{args.days}d{tag_part}_trades.json",
+    )
+    print(f"  Trades JSON: {json_path}")
 
     # Summary for comparison table
     trades = result.trades or []
@@ -480,7 +492,8 @@ def main() -> None:
                 label += " [trail-only]"
             funding_rate = getattr(args, "funding_rate", 0.01)
             zone_dedup_h = getattr(args, "zone_dedup_hours", 144.0)
-            replay_cfg = SystemBacktestConfig(window_size=960, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1, funding_rate_8h=funding_rate, zone_dedup_hours=zone_dedup_h)
+            cooldown_h = getattr(args, "cooldown_hours", 4.0)
+            replay_cfg = SystemBacktestConfig(window_size=960, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1, funding_rate_8h=funding_rate, zone_dedup_hours=zone_dedup_h, cooldown_hours=cooldown_h)
             bt = SystemBacktester(slippage_pct=0.05, fee_pct=args.fee_pct, initial_balance=args.balance,
                                   risk_per_trade_pct=args.risk_pct, replay_config=replay_cfg, signal_generator=sig_gen)
             df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf, base_tf=_base_tf)
@@ -488,9 +501,12 @@ def main() -> None:
                             ai_config={"enabled": False}, pair=args.pair, result_name=label, exit_df=exit_df)
             print(f"\n{'='*60}\n  {label}\n{'='*60}")
             print(generate_text_report(result))
-            rp = generate_plotly_report(result, output_html=f"logs/bt_custom_{args.pair.replace('/', '_')}_{args.days}d.html")
+            tag_part = f"_{args.tag}" if args.tag else ""
+            rp = generate_plotly_report(result, output_html=f"logs/bt_custom_{args.pair.replace('/', '_')}_{args.days}d{tag_part}.html")
             if rp:
                 print(f"  Report: {rp}")
+            jp = export_trades_json(result, output_path=f"logs/bt_custom_{args.pair.replace('/', '_')}_{args.days}d{tag_part}_trades.json")
+            print(f"  Trades JSON: {jp}")
 
         elif args.all_concepts:
             summaries = []

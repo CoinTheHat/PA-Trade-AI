@@ -44,6 +44,7 @@ class SystemBacktestConfig:
     trail_only: bool = False  # after TP1, no TP2 — just trail the remaining half
     funding_rate_8h: float = 0.01  # % per 8h funding period (Bitget avg)
     zone_dedup_hours: float = 999999.0  # permanent — zone traded once is blocked forever (aligned with live)
+    cooldown_hours: float = 4.0  # post-SL cooldown (0 = disabled)
 
 
 def validate_ohlcv_df(df: pd.DataFrame) -> None:
@@ -352,10 +353,10 @@ class SystemBacktester(Backtester):
             if current_trade is not None and cfg.one_position_only:
                 continue
 
-            # 4h cooldown after stop loss — skip signal generation
-            if last_sl_time is not None:
+            # Post-SL cooldown — skip signal generation
+            if last_sl_time is not None and cfg.cooldown_hours > 0:
                 from datetime import timedelta
-                cooldown_end = last_sl_time + timedelta(hours=4)
+                cooldown_end = last_sl_time + timedelta(hours=cfg.cooldown_hours)
                 if bar_time < cooldown_end:
                     continue
                 else:

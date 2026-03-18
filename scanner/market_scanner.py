@@ -3068,20 +3068,26 @@ class MarketScanner:
                     sl_hit = True
 
                 if tp1_hit:
+                    # PnL estimate: 1/3 partial at TP1 + rest at BE ≈ TP1_R/3 * SL%
+                    tp1_r = abs(tp1 - entry) / risk if tp1 else 0
+                    sl_pct = abs(entry - sl) / entry * 100
+                    _pnl = round(tp1_r / 3 * sl_pct, 2)
                     await self.db.execute(
                         """UPDATE filtered_signals
                            SET outcome = 'tp1_hit', outcome_at = NOW(),
-                               outcome_price = $2, highest_rr = $3
+                               outcome_price = $2, highest_rr = $3, pnl_pct = $4
                            WHERE id = $1""",
-                        fs_id, price, new_highest,
+                        fs_id, price, new_highest, _pnl,
                     )
                 elif sl_hit:
+                    # PnL: full SL = -SL_distance%
+                    _pnl = round(-abs(entry - sl) / entry * 100, 2)
                     await self.db.execute(
                         """UPDATE filtered_signals
                            SET outcome = 'sl_hit', outcome_at = NOW(),
-                               outcome_price = $2, highest_rr = $3
+                               outcome_price = $2, highest_rr = $3, pnl_pct = $4
                            WHERE id = $1""",
-                        fs_id, price, new_highest,
+                        fs_id, price, new_highest, _pnl,
                     )
                 elif new_highest != highest_rr:
                     await self.db.execute(

@@ -138,6 +138,9 @@ ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS outcome_at TIMESTAMPTZ;
 ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS outcome_price DOUBLE PRECISION;
 ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS highest_rr DOUBLE PRECISION DEFAULT 0;
 
+-- PnL tracking for near-misses
+ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS pnl_pct DOUBLE PRECISION DEFAULT 0;
+
 -- Keep filtered_signals table lean: auto-delete resolved records older than 30 days
 DELETE FROM filtered_signals WHERE created_at < NOW() - INTERVAL '30 days';
 """

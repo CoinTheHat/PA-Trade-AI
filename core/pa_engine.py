@@ -159,7 +159,7 @@ _SKIP_BONUS = {
     "liq_sweep_cisd": {"zone_confluence"},    # FVG is part of the chain
 }
 
-_MAX_BONUS = 20  # Maximum total bonus on top of base score
+_MAX_BONUS = 25  # Maximum total bonus on top of base score (was 20, raised for engulfing+ZQ bonuses)
 
 # ── Concept-specific factor weights (553-trade backtest calibration) ──
 # Positive = bonus, Negative = penalty, "REJECT" = hard reject (score=0)
@@ -169,27 +169,27 @@ _CONCEPT_WEIGHTS = {
         "htf_trend": 3, "mtf_trend": 3, "ltf_trend": 2,
         "recent_sweep": 3, "premium_discount": 1,
         "counter_trend": "REJECT",  # 46 trade, 23W/23L = 50% WR → edge=0
-        "btc_conflict": -3, "mtf_against": -2,
-        "no_sweep": -3, "ranging": -2, "wrong_pd": -1,
+        "btc_conflict": -3, "mtf_against": -2,  # btc_conflict: -3 (v3 backtest: 87% WR, +$78/trade — penalty not justified)
+        "no_sweep": 0, "ranging": -2, "wrong_pd": 0,  # no_sweep/wrong_pd: removed (%85.7/%82.4 WR — penalty was harmful)
     },
     "fvg_retrace": {
         "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 3,
         "recent_sweep": 3, "premium_discount": 1,
         "counter_trend": 0,   # 78% WR in CT — fvg works as mean-reversion
-        "btc_conflict": -2, "mtf_against": -2,
+        "btc_conflict": -3, "mtf_against": -2,  # btc_conflict: -3 (v3 data: btc_conflict trades perform well)
         "ranging": -2,
     },
     "ob_retest": {
         "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 3,
         "recent_sweep": 3, "premium_discount": 1,
-        "counter_trend": -4,  # BTC 0% WR, general -10.9% lift
-        "btc_conflict": -3, "mtf_against": -2,
+        "counter_trend": -4,  # BTC 0% WR, general -10.9% lift (also hard-rejected in matcher)
+        "btc_conflict": -3, "mtf_against": -2,  # btc_conflict: -3
     },
     "liq_sweep_cisd": {
         "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 2,
         "recent_sweep": 3, "premium_discount": 1,
         "counter_trend": -3,  # 16 trade only, conservative
-        "btc_conflict": -3, "mtf_against": -2,
+        "btc_conflict": -3, "mtf_against": -2,  # btc_conflict: -3
     },
 }
 _DEFAULT_WEIGHTS = {
@@ -250,8 +250,7 @@ class PAEngine:
             "ob_retest": lambda z, d, c, p, a: match_ob_retest(z, d, c, p, a, _self),
             "fvg_retrace": lambda z, d, c, p, a: match_fvg_retrace(z, d, c, p, a, _self),
             "displacement_ob": lambda z, d, c, p, a: match_displacement_ob(z, d, c, p, a, _self),
-            # "liq_sweep_cisd": disabled — 16 trades in 120d, insufficient data (2026-03-16)
-            # "liq_sweep_cisd": lambda z, d, c, p, a: match_liq_sweep_cisd(z, d, c, p, a, _self),
+            "liq_sweep_cisd": lambda z, d, c, p, a: match_liq_sweep_cisd(z, d, c, p, a, _self),
         }
         # Aliases: config-level concept IDs → PA engine IDs
         _aliases = {
@@ -1450,6 +1449,37 @@ class PAEngine:
                 match.total_score = 0
                 match.metadata["score_breakdown"] = {"rejected": "zone_touch_no_confirm"}
                 return
+
+        # ── Counter-trend + pinbar = REJECT (generic, all concepts/tokens) ──
+        # CT engulfing: 88.2% WR (15W/2L), CT pinbar: 60.0% WR (21W/14L)
+        is_counter_trend = (htf_trend != 0 and htf_trend == -dir_int)
+        if is_counter_trend and match.confirmation_type == "pinbar":
+            match.total_score = 0
+            match.metadata["score_breakdown"] = {**breakdown, "rejected": "ct_pinbar_reject"}
+            return
+
+        # ── Confirmation scoring (strongest predictor: engulfing 90% WR vs pinbar 68% WR) ──
+        if match.confirmation_type == "engulfing":
+            score += 6
+            breakdown["engulfing_bonus"] = 6
+        elif match.confirmation_type == "pinbar":
+            score -= 5
+            breakdown["pinbar_penalty"] = -5
+
+        # ── Zone quality scoring & hard filter ──
+        zq = match.primary_zone.zone_score
+        if zq < 5.0 and concept != "liq_sweep_cisd":
+            # ZQ 3-5: 64% WR, +0.02% avg PnL — dead weight (89 trades → +1.35% total)
+            # liq_sweep_cisd exempt: 100% WR at low ZQ (5 trades)
+            match.total_score = 0
+            match.metadata["score_breakdown"] = {**breakdown, "rejected": "low_zone_quality", "zq": zq}
+            return
+        if zq >= 7:
+            score += 4
+            breakdown["zq_high_bonus"] = 4
+        elif zq >= 5:
+            score += 2
+            breakdown["zq_mid_bonus"] = 2
 
         # Zone age: log
         age = match.primary_zone.age

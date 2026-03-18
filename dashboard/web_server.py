@@ -148,7 +148,7 @@ class DashboardServer:
             rows = await self.db.fetch(
                 """SELECT pair, concept, direction, score, risk_reward,
                           entry_price, stop_loss, take_profit, reason, confirmation,
-                          timeframe, outcome, highest_rr, created_at
+                          timeframe, outcome, highest_rr, pnl_pct, created_at
                    FROM filtered_signals
                    WHERE created_at > NOW() - INTERVAL '1 hour' * $1
                    ORDER BY created_at DESC
@@ -220,6 +220,17 @@ class DashboardServer:
             nm_expired = outcome_map.get("expired", 0)
             nm_total_resolved = nm_wins + nm_losses
             nm_wr = round(nm_wins / nm_total_resolved * 100) if nm_total_resolved > 0 else 0
+
+            # Total PnL from resolved near-misses
+            pnl_row = await self.db.fetch_one(
+                """SELECT COALESCE(SUM(pnl_pct), 0) as total_pnl
+                   FROM filtered_signals
+                   WHERE created_at > NOW() - INTERVAL '1 hour' * $1
+                     AND outcome IN ('tp1_hit', 'sl_hit')""",
+                hours,
+            )
+            nm_total_pnl = round(float(pnl_row["total_pnl"]), 2) if pnl_row else 0
+
             outcome_stats = {
                 "wins": nm_wins,
                 "losses": nm_losses,
@@ -227,6 +238,7 @@ class DashboardServer:
                 "expired": nm_expired,
                 "win_rate": nm_wr,
                 "total_resolved": nm_total_resolved,
+                "total_pnl_pct": nm_total_pnl,
             }
 
             return web.json_response({
