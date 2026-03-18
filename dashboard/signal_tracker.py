@@ -186,16 +186,20 @@ class SignalTracker:
                 pair_signals[pair] = []
             pair_signals[pair].append(sig)
 
+        logger.info("OUTCOME_LOOP: checking %d pairs (%d signals)", len(pair_signals), len(active))
+
         for pair, signals in pair_signals.items():
             try:
                 # Crypto pairs end with /USDT or /USDC; forex pairs don't
                 is_crypto = pair.endswith("/USDT") or pair.endswith("/USDC")
                 ex = self.exchange if is_crypto else self.forex_exchange
                 if not ex:
+                    logger.warning("OUTCOME_LOOP: no exchange for %s (crypto=%s)", pair, is_crypto)
                     continue
-                
+
                 df = await ex.get_ohlcv(pair, "1m", limit=1500)
                 if df is None or df.empty:
+                    logger.warning("OUTCOME_LOOP: no 1m data for %s", pair)
                     continue
 
                 for sig in signals:
