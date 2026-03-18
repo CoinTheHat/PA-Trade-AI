@@ -1111,7 +1111,14 @@
             const tp2 = tpList.length >= 2 ? fmtPrice(tpList[1]) : '-';
             const curPrice = item.current_price ? fmtPrice(item.current_price) : (item.outcome_price ? fmtPrice(item.outcome_price) : '-');
             const pnl = item.pnl_pct;
-            const pnlHtml = pnl ? `<span class="font-mono text-xs font-bold ${pnl > 0 ? 'text-brand-green' : 'text-brand-red'}">${pnl > 0 ? '+' : ''}${pnl.toFixed(2)}%</span>` : '<span class="text-gray-500 text-xs">-</span>';
+            const hrr = item.highest_rr || 0;
+            const pnlR = (() => {
+                if (item.outcome === 'tp1_hit') return `+${(hrr/3).toFixed(2)}R`;
+                if (item.outcome === 'sl_hit') return '-1R';
+                if (item.outcome === 'entry_reached' && hrr > 0) return `${hrr.toFixed(2)}R`;
+                return '';
+            })();
+            const pnlHtml = pnl ? `<span class="font-mono text-xs font-bold ${pnl > 0 ? 'text-brand-green' : 'text-brand-red'}">${pnl > 0 ? '+' : ''}${pnl.toFixed(2)}% <span class="opacity-60">(${pnlR})</span></span>` : (pnlR ? `<span class="font-mono text-xs text-gray-400">${pnlR}</span>` : '<span class="text-gray-500 text-xs">-</span>');
 
             html += `<tr class="border-t ${borderCls} transition-colors ${hoverCls}">
                 <td class="px-3 py-2.5 text-gray-500 text-xs" title="${fmtTime(item.created_at)}">${timeAgo(item.created_at)}</td>
