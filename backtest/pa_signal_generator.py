@@ -102,7 +102,7 @@ async def pa_signal_generator(
     btc_df = None
     pair_norm = pair.replace("/", "").upper()
     raw_btc_df = config.get("_btc_4h_df")
-    if market_type == "crypto" and pair_norm not in ("BTCUSDT", "BTCUSD") and raw_btc_df is not None:
+    if market_type == "crypto" and raw_btc_df is not None:
         ltf_df = df_dict.get(ltf)
         if ltf_df is not None and len(ltf_df) > 0:
             last_time = ltf_df.index[-1]

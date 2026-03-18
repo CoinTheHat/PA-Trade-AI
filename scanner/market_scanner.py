@@ -949,10 +949,16 @@ class MarketScanner:
                 run_core_analysis(tf_df, timeframe=tf_key)
 
             # BTC 4H for correlation scoring (crypto only)
+            # BTC uses its own 4H trend — no longer excluded
             btc_df = None
             pair_norm = pair.replace("/", "").upper()
-            if config.get("market_type") == "crypto" and pair_norm not in ("BTCUSDT", "BTCUSD"):
-                if cached_btc_df is not None:
+            if config.get("market_type") == "crypto":
+                if pair_norm in ("BTCUSDT", "BTCUSD"):
+                    # BTC uses its own HTF data as btc_df
+                    htf_key = config.get("timeframes", {}).get("htf", "4h")
+                    if htf_key in df_dict and df_dict[htf_key] is not None:
+                        btc_df = df_dict[htf_key]
+                elif cached_btc_df is not None:
                     btc_df = cached_btc_df
                 else:
                     try:
@@ -1369,9 +1375,14 @@ class MarketScanner:
                     _pa_rca(tf_df)
 
                 # BTC 4H for correlation (built from 15m)
+                # BTC uses its own HTF data — no longer excluded
                 btc_df_pa = None
                 pair_norm_pa = pair.replace("/", "").upper()
-                if analyze_config.get("market_type") == "crypto" and pair_norm_pa not in ("BTCUSDT", "BTCUSD") and self.exchange:
+                if analyze_config.get("market_type") == "crypto" and pair_norm_pa in ("BTCUSDT", "BTCUSD"):
+                    htf_key_pa = analyze_config.get("timeframes", {}).get("htf", "4h")
+                    if htf_key_pa in df_dict and df_dict[htf_key_pa] is not None:
+                        btc_df_pa = df_dict[htf_key_pa]
+                elif analyze_config.get("market_type") == "crypto" and self.exchange:
                     try:
                         from backtest.system_backtester import resample_ohlcv as _resample_pa
                         btc_15m_pa = await self.exchange.get_ohlcv("BTC/USDT", "15m")
