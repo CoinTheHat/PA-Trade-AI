@@ -2105,29 +2105,19 @@ class MarketScanner:
                 # Duplicate check
                 last_sig = self._last_signal_levels.get(signal.pair)
                 if last_sig and (now - last_sig["time"]) < DUPLICATE_MEMORY_HOURS * 3600:
-                    # Direction cooldown: skip in signal_only (backtest has none)
-                    if not is_signal_only:
-                        same_direction = last_sig.get("direction") == signal.direction
-                        if same_direction:
-                            hours_since = (now - last_sig["time"]) / 3600
-                            if hours_since < 1:
-                                logger.info(
-                                    "Direction cooldown: %s %s skipped (%.1fh < 1h)",
-                                    signal.pair, signal.direction, hours_since,
-                                )
-                                break
-
                     same_direction = last_sig.get("direction") == signal.direction
-                    same_strategy = last_sig.get("strategy") == signal.strategy_name
-                    if same_strategy and same_direction:
+
+                    # Same pair + same direction = skip regardless of strategy
+                    # (prevents RIVER long fvg_retrace + RIVER long displacement_ob spam)
+                    if same_direction:
+                        hours_ago = (now - last_sig["time"]) / 3600
                         old_risk = abs(last_sig["entry"] - last_sig["sl"])
                         sl_shift = abs(signal.stop_loss - last_sig["sl"])
-                        if old_risk == 0 or sl_shift < old_risk * 2:
-                            hours_ago = (now - last_sig["time"]) / 3600
+                        if old_risk == 0 or sl_shift < old_risk * 3:
                             logger.info(
-                                "Duplicate signal skipped: %s %s %s (same setup as %.1fh ago, SL shift=%.4f < 3x risk=%.4f)",
+                                "Duplicate signal skipped: %s %s %s (same pair+dir as %.1fh ago [%s], SL shift=%.4f < 3x risk=%.4f)",
                                 signal.pair, signal.strategy_name, signal.direction,
-                                hours_ago, sl_shift, old_risk * 2,
+                                hours_ago, last_sig.get("strategy", "?"), sl_shift, old_risk * 3,
                             )
                             break
 
@@ -2467,25 +2457,20 @@ class MarketScanner:
                         )
                         continue  # temporary — cooldown will expire
 
-                # Duplicate check (same logic as _scan_pairs_batch)
+                # Duplicate check — same pair + same direction = skip
                 last_sig = self._last_signal_levels.get(setup.pair)
                 if last_sig and (now - last_sig["time"]) < DUPLICATE_MEMORY_HOURS * 3600:
                     same_dir = last_sig.get("direction") == setup.direction
-                    if not is_signal_only and same_dir:
-                        hours_since = (now - last_sig["time"]) / 3600
-                        if hours_since < 4:
-                            logger.debug(
-                                "Monitor: %s direction cooldown (%.1fh < 4h) — deferring",
-                                setup.pair, hours_since,
-                            )
-                            continue  # temporary — will expire
-
-                    same_strat = last_sig.get("strategy") == setup.strategy_name
-                    if same_strat and same_dir:
+                    if same_dir:
                         old_risk = abs(last_sig["entry"] - last_sig["sl"])
                         sl_shift = abs(setup.stop_loss - last_sig["sl"])
-                        if old_risk == 0 or sl_shift < old_risk * 2:
-                            setup.notified = True  # permanent — same signal already sent
+                        if old_risk == 0 or sl_shift < old_risk * 3:
+                            setup.notified = True  # permanent — same pair+dir already sent
+                            logger.debug(
+                                "Monitor: %s %s duplicate (same pair+dir as %s %.1fh ago)",
+                                setup.pair, setup.direction, last_sig.get("strategy", "?"),
+                                (now - last_sig["time"]) / 3600,
+                            )
                             continue
 
                 setup.notified = True

@@ -269,33 +269,12 @@ class SignalTracker:
             tp1_hit_time = tp1_hit_time.replace(tzinfo=timezone.utc)
 
         # ── Entry fill check ──────────────────────────────────────────
-        # The signal's entry_price is a limit order level. Price must
-        # reach entry before we can start checking TP/SL.
-        # For long: candle low <= entry  (price dipped to our buy level)
-        # For short: candle high >= entry (price rose to our sell level)
-        #
-        # BUG FIX: If TP1 was already hit (status=tp1_hit), entry was
-        # obviously filled. Skip re-verification — the 1500-candle window
-        # may not reach back to original entry time, causing TP2 to never
-        # be checked.
-        entry_filled = False
-        entry_fill_time = None
-        if sig["status"] in ("tp1_hit", "shadow_tp1"):
-            entry_filled = True
-            entry_fill_time = sig.get("tp1_hit_at") or signal_time
-        elif len(recent) > 0:
-            first_open = float(recent.iloc[0]["open"])
-            first_time = recent.index[0]
-            if hasattr(first_time, "to_pydatetime"):
-                first_time = first_time.to_pydatetime()
-            if hasattr(first_time, "tzinfo") and first_time.tzinfo is None:
-                first_time = first_time.replace(tzinfo=timezone.utc)
-            if direction == "long" and first_open <= entry:
-                entry_filled = True
-                entry_fill_time = first_time
-            elif direction == "short" and first_open >= entry:
-                entry_filled = True
-                entry_fill_time = first_time
+        # LimitWatcher already verified price was in the entry zone when
+        # the signal was sent. Assume entry filled at signal_time.
+        # This prevents missing TP/SL moves that happen before the exact
+        # entry_price level is touched in candle data (off-by-0.01 issue).
+        entry_filled = True
+        entry_fill_time = signal_time
 
         _loop_count = 0
         if len(recent) > 0 and not entry_filled:
