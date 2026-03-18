@@ -2340,7 +2340,7 @@ class MarketScanner:
             try:
                 await self._update_filtered_outcomes()
             except Exception as e:
-                logger.debug("filtered outcome update error: %s", e)
+                logger.warning("filtered outcome update error: %s", e)
 
             await asyncio.sleep(analysis_interval)
 
@@ -3044,6 +3044,7 @@ class MarketScanner:
                 pass
 
         for row in rows:
+          try:
             price = prices.get(row["pair"])
             if price is None:
                 continue
@@ -3142,6 +3143,9 @@ class MarketScanner:
                            WHERE id = $1""",
                         fs_id, new_highest,
                     )
+          except Exception as e:
+            logger.warning("filtered outcome row %s error: %s", row.get("id", "?"), e)
+            continue
 
         # Expire old pending signals (>48h)
         await self.db.execute(

@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS filtered_signals (
     outcome_at    TIMESTAMPTZ,
     outcome_price DOUBLE PRECISION,
     highest_rr    DOUBLE PRECISION DEFAULT 0,
+    pnl_pct       DOUBLE PRECISION DEFAULT 0,
     created_at    TIMESTAMPTZ DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_fs_created ON filtered_signals(created_at);
