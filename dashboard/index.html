@@ -1128,10 +1128,10 @@
             const curPrice = item.current_price ? fmtPrice(item.current_price) : (item.outcome_price ? fmtPrice(item.outcome_price) : '-');
             const pnl = item.pnl_pct || 0;
             const pnlHtml = (() => {
-                if (item.outcome === 'tp2_hit') return `<span class="font-mono text-xs font-bold text-brand-green">+1.94R</span>`;
-                if (item.outcome === 'tp1_hit') return `<span class="font-mono text-xs font-bold text-brand-green">+0.27R</span>`;
-                if (item.outcome === 'be_exit') return `<span class="font-mono text-xs font-bold text-blue-400">+0.27R</span>`;
-                if (item.outcome === 'sl_hit') return `<span class="font-mono text-xs font-bold text-brand-red">-1R</span>`;
+                if (['tp2_hit','tp1_hit','be_exit','sl_hit'].includes(item.outcome) && pnl !== 0) {
+                    const color = pnl > 0 ? 'text-brand-green' : 'text-brand-red';
+                    return `<span class="font-mono text-xs font-bold ${color}">${pnl > 0 ? '+' : ''}${pnl.toFixed(2)}R</span>`;
+                }
                 if (item.outcome === 'entry_reached') return `<span class="font-mono text-xs text-gray-400">${(item.highest_rr||0).toFixed(2)}R</span>`;
                 return '<span class="text-gray-500 text-xs">-</span>';
             })();

@@ -3087,8 +3087,10 @@ class MarketScanner:
                 check_high = cd.get("high", price)
                 check_low = cd.get("low", price)
 
-                # Our rules: TP1 at 0.8R, TP2 at 2.5R
-                tp1_level = entry + 0.8 * risk if direction == "long" else entry - 0.8 * risk
+                # Calculate capped TP levels from stored TPs
+                stored_tp1_r = abs(tp1 - entry) / risk if tp1 else 0.8
+                tp1_r = min(stored_tp1_r, 0.8)  # cap at 0.8R
+                tp1_level = entry + tp1_r * risk if direction == "long" else entry - tp1_r * risk
 
                 # Track current RR using candle extremes
                 if direction == "long":
@@ -3097,7 +3099,7 @@ class MarketScanner:
                     current_rr = (entry - check_low) / risk
                 new_highest = max(highest_rr, current_rr)
 
-                # Check TP1 hit at 0.8R
+                # Check TP1 hit
                 tp1_hit = False
                 if direction == "long" and check_high >= tp1_level:
                     tp1_hit = True
@@ -3116,14 +3118,14 @@ class MarketScanner:
                     tp1_hit = False
 
                 if tp1_hit:
-                    # TP1 hit → 1/3 partial at 0.8R, SL moves to BE
-                    # pnl_pct = 0.27R interim (will become 1.94R at TP2 or stay 0.27R at BE)
+                    # TP1 hit → 1/3 partial, SL moves to BE
+                    _pnl = round(tp1_r / 3, 2)
                     await self.db.execute(
                         """UPDATE filtered_signals
                            SET outcome = 'tp1_hit', outcome_at = NOW(),
-                               outcome_price = $2, highest_rr = $3, pnl_pct = 0.27
+                               outcome_price = $2, highest_rr = $3, pnl_pct = $4
                            WHERE id = $1""",
-                        fs_id, tp1_level, new_highest,
+                        fs_id, tp1_level, new_highest, _pnl,
                     )
                 elif sl_hit:
                     # Full SL = -1R
@@ -3143,12 +3145,19 @@ class MarketScanner:
                     )
 
             elif outcome == "tp1_hit":
-                # After TP1: SL is at BE (entry). Wait for TP2 (2.5R) or BE exit.
+                # After TP1: SL is at BE (entry). Wait for TP2 or BE exit.
                 cd = candle_hl.get(row["pair"], {})
                 check_high = cd.get("high", price)
                 check_low = cd.get("low", price)
 
-                tp2_level = entry + 2.5 * risk if direction == "long" else entry - 2.5 * risk
+                # Calculate capped TP levels from stored TPs
+                stored_tp1_r = abs(tp1 - entry) / risk if tp1 else 0.8
+                tp1_r = min(stored_tp1_r, 0.8)
+                tps_list = tps  # already parsed above
+                tp2_val = tps_list[1] if tps_list and len(tps_list) > 1 else None
+                stored_tp2_r = abs(tp2_val - entry) / risk if tp2_val else 2.5
+                tp2_r = min(stored_tp2_r, 2.5)  # cap at 2.5R
+                tp2_level = entry + tp2_r * risk if direction == "long" else entry - tp2_r * risk
 
                 if direction == "long":
                     current_rr = (check_high - entry) / risk
@@ -3156,7 +3165,7 @@ class MarketScanner:
                     current_rr = (entry - check_low) / risk
                 new_highest = max(highest_rr, current_rr)
 
-                # Check TP2 hit at 2.5R
+                # Check TP2 hit
                 tp2_hit = False
                 if direction == "long" and check_high >= tp2_level:
                     tp2_hit = True
@@ -3175,22 +3184,24 @@ class MarketScanner:
                     tp2_hit = False
 
                 if tp2_hit:
-                    # TP2: 0.8R/3 (TP1 partial) + 2.5R*2/3 = +1.94R
+                    # TP2: tp1_r/3 (partial) + tp2_r * 2/3
+                    _pnl = round(tp1_r / 3 + tp2_r * 2 / 3, 2)
                     await self.db.execute(
                         """UPDATE filtered_signals
                            SET outcome = 'tp2_hit', outcome_at = NOW(),
-                               outcome_price = $2, highest_rr = $3, pnl_pct = 1.94
+                               outcome_price = $2, highest_rr = $3, pnl_pct = $4
                            WHERE id = $1""",
-                        fs_id, tp2_level, new_highest,
+                        fs_id, tp2_level, new_highest, _pnl,
                     )
                 elif be_exit:
-                    # BE exit: only TP1 partial = +0.27R
+                    # BE exit: only TP1 partial = tp1_r/3
+                    _pnl = round(tp1_r / 3, 2)
                     await self.db.execute(
                         """UPDATE filtered_signals
                            SET outcome = 'be_exit', outcome_at = NOW(),
-                               outcome_price = $2, highest_rr = $3, pnl_pct = 0.27
+                               outcome_price = $2, highest_rr = $3, pnl_pct = $4
                            WHERE id = $1""",
-                        fs_id, entry, new_highest,
+                        fs_id, entry, new_highest, _pnl,
                     )
                 elif new_highest != highest_rr:
                     await self.db.execute(
