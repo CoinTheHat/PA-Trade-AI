@@ -43,7 +43,7 @@ class SystemBacktestConfig:
     fill_window_bars: int = 32  # check next N bars for limit fill (32 x 15m = 8h, matches LimitWatcher)
     trail_only: bool = False  # after TP1, no TP2 — just trail the remaining half
     funding_rate_8h: float = 0.01  # % per 8h funding period (Bitget avg)
-    zone_dedup_hours: float = 999999.0  # permanent — zone traded once is blocked forever (aligned with live)
+    zone_dedup_hours: float = 6.0  # 6h window — 0-6h repeats 64% WR (bad), 6h+ 87-91% (good). Aligned with live.
     cooldown_hours: float = 4.0  # post-SL cooldown (0 = disabled)
 
 

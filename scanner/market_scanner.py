@@ -43,6 +43,10 @@ SIGNAL_PAIR_COOLDOWN = 900  # 15 min (was 1h — too aggressive, backtest has no
 # If SL moved significantly (>2x risk), it's a new setup — allow it.
 DUPLICATE_MEMORY_HOURS = 4  # Remember last signal for 4 hours
 
+# Zone dedup: same zone fingerprint blocked for N hours (was permanent, now 6h)
+# Backtest data: 0-6h repeats 64% WR (bad), 6h+ repeats 87-91% WR (good)
+ZONE_DEDUP_HOURS = 6
+
 # 4h cooldown after SL hit — aligned with backtest (prevents revenge trading)
 SL_COOLDOWN_SECONDS = 4 * 3600  # 4 hours
 
@@ -2053,7 +2057,7 @@ class MarketScanner:
                         # Cooldown expired — clean up
                         del self.signal_tracker.sl_cooldowns[signal.pair]
 
-                # ── Zone fingerprint dedup — aligned with backtest ──
+                # ── Zone fingerprint dedup (6h window) — aligned with backtest ──
                 zone_fp = None
                 if signal.metadata:
                     zt = signal.metadata.get("zone_top")
@@ -2062,11 +2066,18 @@ class MarketScanner:
                         zone_fp = f"{signal.strategy_name}|{signal.direction}|{zt:.6g}|{zb:.6g}"
                         if zone_fp in self._used_zones:
                             zone_age_h = (now - self._used_zones[zone_fp]) / 3600
-                            logger.info(
-                                "Zone dedup: %s %s skipped (zone traded %.1fh ago, permanent)",
-                                signal.pair, signal.strategy_name, zone_age_h,
-                            )
-                            break
+                            if zone_age_h < ZONE_DEDUP_HOURS:
+                                logger.info(
+                                    "Zone dedup: %s %s skipped (zone traded %.1fh ago, window=%dh)",
+                                    signal.pair, signal.strategy_name, zone_age_h, ZONE_DEDUP_HOURS,
+                                )
+                                break
+                            else:
+                                # Window expired — allow re-entry
+                                logger.info(
+                                    "Zone dedup: %s %s allowed (zone traded %.1fh ago, window=%dh expired)",
+                                    signal.pair, signal.strategy_name, zone_age_h, ZONE_DEDUP_HOURS,
+                                )
 
                 # Per-pair signal cooldown (skip in signal_only — align with backtest)
                 is_signal_only = self.config.get("mode") == "signal_only"

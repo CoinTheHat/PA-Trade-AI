@@ -116,7 +116,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--debug-log", action="store_true", help="Save all BT_DBG + PA debug output to logs/bt_debug_<concept>_<pair>_<days>d.log")
     p.add_argument("--funding-rate", type=float, default=0.01, help="Funding rate per 8h in %% (default: 0.01)")
     p.add_argument("--walk-forward", action="store_true", help="Run walk-forward analysis (3 segments)")
-    p.add_argument("--zone-dedup-hours", type=float, default=999999.0, help="Zone dedup window in hours (default: permanent, 0 = disabled)")
+    p.add_argument("--zone-dedup-hours", type=float, default=6.0, help="Zone dedup window in hours (default: 6h, 0 = disabled)")
     p.add_argument("--cooldown-hours", type=float, default=4.0, help="Post-SL cooldown in hours (default: 4, 0 = disabled)")
     p.add_argument("--tp1-cap", type=float, default=None, help="TP1 cap in R (default: 1.2R)")
     p.add_argument("--tp2-cap", type=float, default=None, help="TP2 cap in R (default: 4.0R)")
