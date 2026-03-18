@@ -219,10 +219,12 @@ class SignalTracker:
         if signal_time.tzinfo is None:
             signal_time = signal_time.replace(tzinfo=timezone.utc)
 
-        logger.debug(
-            "OUTCOME_CHECK #%s %s %s status=%s | df=%d bars, last=%s",
+        logger.info(
+            "OUTCOME_CHECK #%s %s %s status=%s | df=%d bars, first=%s last=%s",
             sig["id"], sig["pair"], sig["direction"], sig["status"],
-            len(df), df.index[-1] if len(df) > 0 else "empty",
+            len(df),
+            df.index[0] if len(df) > 0 else "empty",
+            df.index[-1] if len(df) > 0 else "empty",
         )
 
         direction = sig["direction"]
@@ -240,8 +242,13 @@ class SignalTracker:
             df.index = df.index.tz_localize("UTC")
 
         recent = df[df.index >= signal_time]
+        logger.info(
+            "OUTCOME_CHECK #%s: signal_time=%s | df_tz=%s | recent=%d candles | entry=%.4f sl=%.4f tp1=%.4f",
+            sig["id"], signal_time, getattr(df.index, 'tz', 'no_tz'), len(recent),
+            entry, sl, tp_list[0] if tp_list else 0,
+        )
         if recent.empty:
-            logger.debug("OUTCOME_CHECK #%s: no candles after signal_time %s (df range %s to %s)",
+            logger.warning("OUTCOME_CHECK #%s: NO candles after signal_time %s (df range %s to %s)",
                          sig["id"], signal_time, df.index[0] if len(df) > 0 else "?", df.index[-1] if len(df) > 0 else "?")
             # Check expiry
             age = datetime.now(timezone.utc) - signal_time
