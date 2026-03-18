@@ -1125,7 +1125,14 @@
             const tpList = item.take_profit ? (typeof item.take_profit === 'string' ? JSON.parse(item.take_profit) : item.take_profit) : [];
             const tp1 = tpList.length >= 1 ? fmtPrice(tpList[0]) : '-';
             const tp2 = tpList.length >= 2 ? fmtPrice(tpList[1]) : '-';
-            const curPrice = item.current_price ? fmtPrice(item.current_price) : (item.outcome_price ? fmtPrice(item.outcome_price) : '-');
+            const curPrice = (() => {
+                if (item.current_price) return fmtPrice(item.current_price);
+                if (item.outcome === 'sl_hit') return fmtPrice(item.stop_loss);
+                if (item.outcome === 'be_exit') return fmtPrice(item.entry_price);
+                if (item.outcome === 'tp2_hit') return tpList.length >= 2 ? fmtPrice(tpList[1]) : fmtPrice(item.outcome_price);
+                if (item.outcome_price) return fmtPrice(item.outcome_price);
+                return '-';
+            })();
             const pnl = item.pnl_pct || 0;
             const pnlHtml = (() => {
                 if (['tp2_hit','tp1_hit','be_exit','sl_hit'].includes(item.outcome) && pnl !== 0) {
