@@ -118,8 +118,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--walk-forward", action="store_true", help="Run walk-forward analysis (3 segments)")
     p.add_argument("--zone-dedup-hours", type=float, default=6.0, help="Zone dedup window in hours (default: 6h, 0 = disabled)")
     p.add_argument("--cooldown-hours", type=float, default=4.0, help="Post-SL cooldown in hours (default: 4, 0 = disabled)")
-    p.add_argument("--tp1-cap", type=float, default=None, help="TP1 cap in R (default: 1.2R)")
-    p.add_argument("--tp2-cap", type=float, default=None, help="TP2 cap in R (default: 4.0R)")
+    p.add_argument("--tp1-cap", type=float, default=None, help="TP1 cap in R (default: 0.8R from config)")
+    p.add_argument("--tp2-cap", type=float, default=None, help="TP2 cap in R (default: 2.5R from config)")
     p.add_argument("--tag", default=None, help="Custom tag for output filenames (e.g. v3_tp25)")
     return p.parse_args()
 
@@ -151,7 +151,7 @@ def run_single_backtest(
         label += " [trail-only]"
 
     funding_rate = getattr(args, "funding_rate", 0.01)
-    zone_dedup_h = getattr(args, "zone_dedup_hours", 144.0)
+    zone_dedup_h = getattr(args, "zone_dedup_hours", 6.0)
     cooldown_h = getattr(args, "cooldown_hours", 4.0)
     replay_cfg = SystemBacktestConfig(
         window_size=960,
@@ -491,7 +491,7 @@ def main() -> None:
             if trail_only:
                 label += " [trail-only]"
             funding_rate = getattr(args, "funding_rate", 0.01)
-            zone_dedup_h = getattr(args, "zone_dedup_hours", 144.0)
+            zone_dedup_h = getattr(args, "zone_dedup_hours", 6.0)
             cooldown_h = getattr(args, "cooldown_hours", 4.0)
             replay_cfg = SystemBacktestConfig(window_size=960, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1, funding_rate_8h=funding_rate, zone_dedup_hours=zone_dedup_h, cooldown_hours=cooldown_h)
             bt = SystemBacktester(slippage_pct=0.05, fee_pct=args.fee_pct, initial_balance=args.balance,

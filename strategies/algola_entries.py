@@ -606,8 +606,8 @@ def match_ob_retest(
         if ctx.get("is_ranging"):
             continue
 
-        # Quality: strength >= 0.45 (volume-backed OBs more reliable)
-        if ob.strength < 0.45:
+        # Quality: strength >= 0.35 (was 0.45 — too aggressive, killed all trades)
+        if ob.strength < 0.35:
             continue
         # Width: max 1.5 ATR (tighter than poi_edge 2.0)
         if (ob.top - ob.bottom) > atr * 1.5:
@@ -631,8 +631,8 @@ def match_ob_retest(
         touches = 0
         if isinstance(ob.source_data, dict):
             touches = int(ob.source_data.get("touches", 0))
-        if touches > 1:
-            continue  # only 0 or 1 prior touches (first/second touch)
+        if touches > 2:
+            continue  # max 2 prior touches (was 1 — too restrictive)
 
         # Bar must touch zone
         if not pa_engine._bar_touches_zone(bar_high, bar_low, ob, atr, 0.3):
@@ -642,7 +642,7 @@ def match_ob_retest(
         tf_df = df_dict.get(ob.timeframe, ltf_df)
         has_msb = False
         if tf_df is not None and "bos" in tf_df.columns:
-            recent = tf_df.iloc[-25:]
+            recent = tf_df.iloc[-30:]  # restored from 25 to 30
             for i in range(len(recent)):
                 bos_val = int(recent["bos"].values[i]) if "bos" in recent.columns else 0
                 choch_val = int(recent["choch"].values[i]) if "choch" in recent.columns else 0
@@ -660,10 +660,10 @@ def match_ob_retest(
         if not has_msb:
             continue
 
-        # Impulse-retest: price must have moved away 2.0x ATR and returned
-        # Tightened from 1.5 → 2.0: loser MFE 0.24-0.96R showed mid-impulse entries
+        # Impulse-retest: price must have moved away 1.5x ATR and returned
+        # Restored from 2.0 to 1.5 — original value, 2.0 was too restrictive
         retest_df = df_dict.get(ob.timeframe, ltf_df)
-        if not pa_engine._has_impulse_and_retest(retest_df, ob, atr, min_away_mult=2.0):
+        if not pa_engine._has_impulse_and_retest(retest_df, ob, atr, min_away_mult=1.5):
             continue
 
         direction = "long" if ob.direction == 1 else "short"
@@ -698,13 +698,13 @@ def match_ob_retest(
         ]
         first_return = touches <= 1
 
-        if not fvg_conf:
-            continue  # FVG confluence mandatory — OB alone too weak
+        # FVG confluence optional — strong bonus in scoring, not hard filter
         market_conds = [
             first_return and ob.strength >= 0.4,
             bool(htf_obs) or ob.timeframe == htf,  # HTF OB or IS HTF
+            bool(fvg_conf),  # FVG overlap as market condition (was mandatory)
         ]
-        if confirm is None and sum(market_conds) < 1:
+        if confirm is None and sum(market_conds) < 2:
             continue
         if confirm is None:
             confirm = "zone_touch"
