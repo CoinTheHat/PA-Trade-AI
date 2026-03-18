@@ -82,6 +82,5 @@
     },
     "tp1_cap_r": 0.8,
     "tp2_cap_r": 2.5,
-    "pa_engine_min_score": 70,
-    "database_url": "postgresql://postgres:dATNQwbYfPygDnqetjDsdCXYCmavSWdh@yamabiko.proxy.rlwy.net:11417/railway"
+    "pa_engine_min_score": 70
 }
