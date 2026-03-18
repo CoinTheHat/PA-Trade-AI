@@ -127,22 +127,17 @@ CREATE INDEX IF NOT EXISTS idx_fs_outcome ON filtered_signals(outcome);
 """
 
 # Migration SQL for existing tables (safe to run multiple times)
+# NOTE: No SQL comments (--) allowed! Parser splits by ";" and skips lines starting with "--"
 _MIGRATION_SQL = """
 ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS confidence_breakdown JSONB;
 ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS ai_analysis JSONB;
 ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS chart_data BYTEA;
-
--- filtered_signals outcome tracking columns
 ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS take_profit JSONB;
 ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS outcome TEXT DEFAULT 'pending';
 ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS outcome_at TIMESTAMPTZ;
 ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS outcome_price DOUBLE PRECISION;
 ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS highest_rr DOUBLE PRECISION DEFAULT 0;
-
--- PnL tracking for near-misses
 ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS pnl_pct DOUBLE PRECISION DEFAULT 0;
-
--- Keep filtered_signals table lean: auto-delete resolved records older than 30 days
 DELETE FROM filtered_signals WHERE created_at < NOW() - INTERVAL '30 days';
 """
 
