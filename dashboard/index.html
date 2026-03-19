@@ -1049,9 +1049,9 @@
             // Calculate total R from resolved items
             let totalR = 0;
             (data.items || []).forEach(it => {
-                if (it.outcome === 'tp2_hit') totalR += 1.94;
-                else if (it.outcome === 'tp1_hit' || it.outcome === 'be_exit') totalR += 0.27;
-                else if (it.outcome === 'sl_hit') totalR -= 1.0;
+                if (['tp2_hit','tp1_hit','be_exit','sl_hit'].includes(it.outcome)) {
+                    totalR += (it.pnl_pct || 0);
+                }
             });
             const tp2Count = (data.items||[]).filter(i => i.outcome === 'tp2_hit').length;
             const tp1Count = (data.items||[]).filter(i => i.outcome === 'tp1_hit').length;
