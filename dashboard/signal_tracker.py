@@ -326,6 +326,8 @@ class SignalTracker:
                         # TP1 hit before SL check
                         pass
                     else:
+                        logger.info("SL_TRIGGER #%s %s LONG: candle=%s low=%.8f <= sl=%.8f (diff=%.10f)",
+                                    sig["id"], sig["pair"], candle_time, low, sl, sl - low)
                         await self._mark_sl_hit(sig, candle_time, sl)
                         return
 
@@ -365,6 +367,8 @@ class SignalTracker:
                     if is_same_candle and float(candle["open"]) > tp_list[0]:
                         pass
                     else:
+                        logger.info("SL_TRIGGER #%s %s SHORT: candle=%s high=%.8f >= sl=%.8f (diff=%.10f)",
+                                    sig["id"], sig["pair"], candle_time, high, sl, high - sl)
                         await self._mark_sl_hit(sig, candle_time, sl)
                         return
 

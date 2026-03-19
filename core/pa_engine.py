@@ -1365,7 +1365,17 @@ class PAEngine:
         if market_type == "crypto" and btc_trend != 0 and btc_trend == -dir_int:
             if pair != "BTC/USDT":
                 match.metadata["shadow"] = "btc_trend_conflict"
-                penalty = weights.get("btc_conflict", -3)
+                # Config override (backtest A/B testing) or concept weights
+                btc_penalty_override = self.config.get("_btc_conflict_penalty")
+                if btc_penalty_override is not None:
+                    if btc_penalty_override == -999:
+                        # Hard block mode
+                        match.total_score = 0
+                        match.metadata["score_breakdown"] = {**breakdown, "rejected": "btc_conflict_block"}
+                        return
+                    penalty = btc_penalty_override
+                else:
+                    penalty = weights.get("btc_conflict", -3)
                 if penalty != 0:
                     score += penalty
                     breakdown["btc_conflict"] = penalty

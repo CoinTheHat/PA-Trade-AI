@@ -40,13 +40,22 @@ def fetch_ohlcv(
     timeframe: str = "15m",
     days: int = 90,
     exchange_id: str = "binance",
+    futures: bool = False,
 ) -> pd.DataFrame:
     """Fetch historical OHLCV data with pagination.
 
     Uses public API (no keys needed).
+    If futures=True, appends :USDT to pair for perpetual swap markets.
     """
     exchange_class = getattr(ccxt, exchange_id)
-    exchange = exchange_class({"enableRateLimit": True})
+    opts = {"enableRateLimit": True}
+    if futures:
+        opts["options"] = {"defaultType": "swap"}
+    exchange = exchange_class(opts)
+
+    fetch_pair = pair
+    if futures and ":USDT" not in pair:
+        fetch_pair = f"{pair}:USDT"
 
     tf_minutes = {
         "1m": 1, "5m": 5, "15m": 15, "30m": 30,
@@ -55,16 +64,17 @@ def fetch_ohlcv(
     minutes = tf_minutes.get(timeframe, 15)
     candles_per_day = 1440 // minutes
     total_candles = candles_per_day * days
-    limit_per_call = 1000  # most exchanges support 1000
+    # Bitget swap/futures API caps at 200 bars per request
+    limit_per_call = 200 if (exchange_id == "bitget" and futures) else 1000
 
     since = exchange.milliseconds() - (days * 24 * 60 * 60 * 1000)
     all_data = []
 
-    print(f"Fetching {total_candles} candles of {pair} {timeframe} ({days} days)...")
+    print(f"Fetching {total_candles} candles of {fetch_pair} {timeframe} ({days} days)...")
 
     while len(all_data) < total_candles:
         try:
-            ohlcv = exchange.fetch_ohlcv(pair, timeframe, since=since, limit=limit_per_call)
+            ohlcv = exchange.fetch_ohlcv(fetch_pair, timeframe, since=since, limit=limit_per_call)
         except Exception as e:
             print(f"  Fetch error: {e}, retrying in 5s...")
             time.sleep(5)
@@ -102,6 +112,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--mtf", default="1h", help="MTF timeframe (default: 1h)")
     p.add_argument("--htf", default="4h", help="HTF timeframe (default: 4h)")
     p.add_argument("--exchange", default="binance", help="Exchange for data (default: binance)")
+    p.add_argument("--futures", action="store_true", help="Fetch from futures/swap market (appends :USDT)")
     p.add_argument("--balance", type=float, default=10000, help="Initial balance (default: 10000)")
     p.add_argument("--risk-pct", type=float, default=1.0, help="Risk per trade %% (default: 1.0)")
     p.add_argument("--fee-pct", type=float, default=0.0065, help="Fee per side %% (default: 0.0065)")
@@ -120,7 +131,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--cooldown-hours", type=float, default=4.0, help="Post-SL cooldown in hours (default: 4, 0 = disabled)")
     p.add_argument("--tp1-cap", type=float, default=None, help="TP1 cap in R (default: 0.8R from config)")
     p.add_argument("--tp2-cap", type=float, default=None, help="TP2 cap in R (default: 2.5R from config)")
+    p.add_argument("--be-offset", type=float, default=0.2, help="BE offset in R after TP1 (default: 0.2, 0 = exact entry)")
     p.add_argument("--tag", default=None, help="Custom tag for output filenames (e.g. v3_tp25)")
+    p.add_argument("--btc-conflict-penalty", type=int, default=None,
+                    help="BTC conflict penalty override (default: -3 from weights, use -999 for hard block)")
     return p.parse_args()
 
 
@@ -153,6 +167,7 @@ def run_single_backtest(
     funding_rate = getattr(args, "funding_rate", 0.01)
     zone_dedup_h = getattr(args, "zone_dedup_hours", 6.0)
     cooldown_h = getattr(args, "cooldown_hours", 4.0)
+    be_off = getattr(args, "be_offset", 0.2)
     replay_cfg = SystemBacktestConfig(
         window_size=960,
         max_holding_candles=100,
@@ -162,6 +177,7 @@ def run_single_backtest(
         funding_rate_8h=funding_rate,
         zone_dedup_hours=zone_dedup_h,
         cooldown_hours=cooldown_h,
+        be_offset_r=be_off,
     )
     backtester = SystemBacktester(
         slippage_pct=0.05,
@@ -383,6 +399,7 @@ def main() -> None:
             timeframe=args.ltf,
             days=args.days,
             exchange_id=args.exchange,
+            futures=args.futures,
         )
 
     if args.save_data:
@@ -409,28 +426,45 @@ def main() -> None:
         config["tp2_cap_r"] = args.tp2_cap
         print(f"  TP2 cap override: {args.tp2_cap}R")
 
+    # BTC conflict penalty override (for A/B testing)
+    if args.btc_conflict_penalty is not None:
+        config["_btc_conflict_penalty"] = args.btc_conflict_penalty
+        label = "BLOCK" if args.btc_conflict_penalty == -999 else str(args.btc_conflict_penalty)
+        print(f"  BTC conflict penalty override: {label}")
+
     # BTC 4H for altcoin correlation filter (parity with live scan_pair)
     # Live builds BTC 4H from 15m via resample_ohlcv — do the same here.
     pair_norm = args.pair.replace("/", "").upper()
     if pair_norm not in ("BTCUSDT", "BTCUSD"):
         from backtest.system_backtester import resample_ohlcv, load_ohlcv_file as _load_ohlcv
         btc_15m_csv = f"data/BTC_USDT_15m_{args.days}d.csv"
-        # Fallback: try larger CSV if exact days doesn't exist (e.g. 60d → 120d)
-        if not Path(btc_15m_csv).exists():
-            for fallback_days in [120, 90, 180]:
-                fallback_csv = f"data/BTC_USDT_15m_{fallback_days}d.csv"
-                if Path(fallback_csv).exists():
-                    btc_15m_csv = fallback_csv
-                    break
-        if Path(btc_15m_csv).exists():
-            print(f"Loading BTC 15m from {btc_15m_csv} → building 4H (same as live)...")
-            btc_15m = _load_ohlcv(btc_15m_csv)
+
+        # --save-data: fetch fresh BTC 15m alongside altcoin (same time window)
+        if args.save_data:
+            print("Fetching fresh BTC/USDT 15m data (same time window as altcoin)...")
+            btc_15m = fetch_ohlcv("BTC/USDT", "15m", days=args.days, futures=args.futures)
             if btc_15m.index.tz is None:
                 btc_15m.index = btc_15m.index.tz_localize("UTC")
+            btc_15m.to_csv(btc_15m_csv)
+            print(f"  BTC 15m saved to {btc_15m_csv} ({len(btc_15m)} bars)")
             btc_4h_df = resample_ohlcv(btc_15m, "4h")
         else:
-            print("BTC 15m CSV not found, fetching BTC/USDT 4h from exchange...")
-            btc_4h_df = fetch_ohlcv("BTC/USDT", "4h", days=args.days + 30)
+            # Fallback: try larger CSV if exact days doesn't exist (e.g. 60d → 120d)
+            if not Path(btc_15m_csv).exists():
+                for fallback_days in [120, 90, 180]:
+                    fallback_csv = f"data/BTC_USDT_15m_{fallback_days}d.csv"
+                    if Path(fallback_csv).exists():
+                        btc_15m_csv = fallback_csv
+                        break
+            if Path(btc_15m_csv).exists():
+                print(f"Loading BTC 15m from {btc_15m_csv} → building 4H (same as live)...")
+                btc_15m = _load_ohlcv(btc_15m_csv)
+                if btc_15m.index.tz is None:
+                    btc_15m.index = btc_15m.index.tz_localize("UTC")
+                btc_4h_df = resample_ohlcv(btc_15m, "4h")
+            else:
+                print("BTC 15m CSV not found, fetching BTC/USDT 4h from exchange...")
+                btc_4h_df = fetch_ohlcv("BTC/USDT", "4h", days=args.days + 30, futures=args.futures)
         config["_btc_4h_df"] = btc_4h_df
         print(f"  BTC 4h: {len(btc_4h_df)} bars")
 
@@ -443,29 +477,46 @@ def main() -> None:
     exit_df = None
     if args.exit_tf:
         exit_csv = f"data/{args.pair.replace('/', '_')}_{args.exit_tf}_{args.days}d.csv"
-        # Fallback: try larger CSV if exact days doesn't exist
-        if not Path(exit_csv).exists():
-            for fallback_days in [120, 90, 180]:
-                fallback_exit = f"data/{args.pair.replace('/', '_')}_{args.exit_tf}_{fallback_days}d.csv"
-                if Path(fallback_exit).exists():
-                    exit_csv = fallback_exit
-                    break
-        if Path(exit_csv).exists():
-            print(f"Loading exit data from {exit_csv}...")
-            from backtest.system_backtester import load_ohlcv_file
-            exit_df = load_ohlcv_file(exit_csv)
-        else:
-            print(f"Fetching {args.exit_tf} data for exit simulation...")
+        if args.save_data:
+            # --save-data: always fetch fresh exit data too
+            print(f"Fetching fresh {args.exit_tf} data for exit simulation...")
             exit_df = fetch_ohlcv(
                 pair=args.pair,
                 timeframe=args.exit_tf,
                 days=args.days,
                 exchange_id=args.exchange,
+                futures=args.futures,
             )
-            # Auto-save for reuse
             Path("data").mkdir(exist_ok=True)
             exit_df.to_csv(exit_csv)
             print(f"  Exit data saved to {exit_csv}")
+        elif Path(exit_csv).exists():
+            print(f"Loading exit data from {exit_csv}...")
+            from backtest.system_backtester import load_ohlcv_file
+            exit_df = load_ohlcv_file(exit_csv)
+        else:
+            # Fallback: try larger CSV
+            for fallback_days in [120, 90, 180]:
+                fallback_exit = f"data/{args.pair.replace('/', '_')}_{args.exit_tf}_{fallback_days}d.csv"
+                if Path(fallback_exit).exists():
+                    exit_csv = fallback_exit
+                    break
+            if Path(exit_csv).exists():
+                print(f"Loading exit data from {exit_csv}...")
+                from backtest.system_backtester import load_ohlcv_file
+                exit_df = load_ohlcv_file(exit_csv)
+            else:
+                print(f"Fetching {args.exit_tf} data for exit simulation...")
+                exit_df = fetch_ohlcv(
+                    pair=args.pair,
+                    timeframe=args.exit_tf,
+                    days=args.days,
+                    exchange_id=args.exchange,
+                    futures=args.futures,
+                )
+                Path("data").mkdir(exist_ok=True)
+                exit_df.to_csv(exit_csv)
+                print(f"  Exit data saved to {exit_csv}")
         # Trim exit_df to match ltf_df date range
         if exit_df.index.tz is None:
             exit_df.index = exit_df.index.tz_localize("UTC")
@@ -493,7 +544,8 @@ def main() -> None:
             funding_rate = getattr(args, "funding_rate", 0.01)
             zone_dedup_h = getattr(args, "zone_dedup_hours", 6.0)
             cooldown_h = getattr(args, "cooldown_hours", 4.0)
-            replay_cfg = SystemBacktestConfig(window_size=960, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1, funding_rate_8h=funding_rate, zone_dedup_hours=zone_dedup_h, cooldown_hours=cooldown_h)
+            be_off = getattr(args, "be_offset", 0.2)
+            replay_cfg = SystemBacktestConfig(window_size=960, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1, funding_rate_8h=funding_rate, zone_dedup_hours=zone_dedup_h, cooldown_hours=cooldown_h, be_offset_r=be_off)
             bt = SystemBacktester(slippage_pct=0.05, fee_pct=args.fee_pct, initial_balance=args.balance,
                                   risk_per_trade_pct=args.risk_pct, replay_config=replay_cfg, signal_generator=sig_gen)
             df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf, base_tf=_base_tf)
