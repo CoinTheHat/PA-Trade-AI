@@ -22,18 +22,24 @@ from core.utils import get_logger
 logger = get_logger(__name__)
 
 DEFAULT_PARAMS = {
-    "eq_sweep_tolerance": 0.008,   # max distance between eq level and sweep price
-                                   # Raised 0.005→0.008: pool level (single swing) vs eq_level
-                                   # (cluster average) can diverge 0.5-0.8% on BTC.
-    "max_cisd_bars": 5,            # max bars after sweep for CISD confirmation (ideal: 1-2)
-    "max_fvg_bars": 10,            # max bars after CISD for FVG formation
-    "max_retrace_bars": 20,        # max bars after FVG for price retrace (historical scan)
-    "max_fvg_age_bars": 60,        # max bars since FVG formation for pending setups
-                                   # 60×15m = 15 hours — FVG older than this is stale
-    "min_cisd_body_ratio": 0.4,    # CISD candle min body / range ratio
-    "min_fvg_size_atr": 0.2,       # FVG min size as ATR multiple
-    "min_sweep_wick_pct": 0.005,   # min sweep depth (wick_pct) — BTC median ~0.015%
-    "min_confidence": 6.0,         # min confidence score to return setup
+    "eq_sweep_tolerance": 0.012,   # max distance between eq level and sweep price
+                                   # Raised 0.008→0.012: wider tolerance for altcoin volatility
+    "max_cisd_bars": 8,            # max bars after sweep for CISD confirmation
+                                   # Raised 5→8: some setups need 6-7 bars for delivery shift
+    "max_fvg_bars": 15,            # max bars after CISD for FVG formation
+                                   # Raised 10→15: displacement can build over more bars
+    "max_retrace_bars": 30,        # max bars after FVG for price retrace (historical scan)
+                                   # Raised 20→30: retrace can take longer on HTF setups
+    "max_fvg_age_bars": 80,        # max bars since FVG formation for pending setups
+                                   # Raised 60→80: 80×15m = 20h — give more time
+    "min_cisd_body_ratio": 0.3,    # CISD candle min body / range ratio
+                                   # Lowered 0.4→0.3: some valid CISDs have moderate wicks
+    "min_fvg_size_atr": 0.15,      # FVG min size as ATR multiple
+                                   # Lowered 0.2→0.15: smaller FVGs on calm markets still valid
+    "min_sweep_wick_pct": 0.003,   # min sweep depth (wick_pct)
+                                   # Lowered 0.005→0.003: shallow sweeps on alts still valid
+    "min_confidence": 5.0,         # min confidence score to return setup
+                                   # Lowered 6.0→5.0: let pa_engine scoring do final filtering
 }
 
 

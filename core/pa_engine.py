@@ -188,8 +188,8 @@ _CONCEPT_WEIGHTS = {
     "liq_sweep_cisd": {
         "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 2,
         "recent_sweep": 3, "premium_discount": 1,
-        "counter_trend": -3,  # 16 trade only, conservative
-        "btc_conflict": -3, "mtf_against": -2,  # btc_conflict: -3
+        "counter_trend": "REJECT",  # ICT: CISD must be with HTF trend
+        "btc_conflict": -3, "mtf_against": -2,
     },
 }
 _DEFAULT_WEIGHTS = {
@@ -1469,8 +1469,8 @@ class PAEngine:
         # ── Zone quality scoring & hard filter ──
         zq = match.primary_zone.zone_score
         if zq < 5.0 and concept != "liq_sweep_cisd":
-            # ZQ 3-5: 64% WR, +0.02% avg PnL — dead weight (89 trades → +1.35% total)
-            # liq_sweep_cisd exempt: 100% WR at low ZQ (5 trades)
+            # ZQ 3-5: 64% WR, +0.02% avg PnL — dead weight
+            # liq_sweep_cisd exempt: CISD chain confidence != traditional zone quality
             match.total_score = 0
             match.metadata["score_breakdown"] = {**breakdown, "rejected": "low_zone_quality", "zq": zq}
             return

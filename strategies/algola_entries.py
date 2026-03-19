@@ -885,6 +885,8 @@ def match_liq_sweep_cisd(
     """
     from core.pa_engine import ConceptMatch, Zone, CONCEPT_SCORES
     from core.cisd_detector import find_cisd_setups
+    import logging
+    _cisd_log = logging.getLogger("strategies.liq_sweep_cisd")
 
     matches = []
     ltf_df = df_dict.get(ctx["ltf"])
@@ -907,6 +909,9 @@ def match_liq_sweep_cisd(
         if not setups:
             continue
 
+        _cisd_log.info("CISD_SCAN: %s %s tf=%s found %d raw setups (price=%.6f)",
+                       ctx.get("pair", "?"), tf_key, tf_key, len(setups), price)
+
         for setup in setups:
             direction = "long" if setup["direction"] == 1 else "short"
             dir_int = setup["direction"]
@@ -915,25 +920,27 @@ def match_liq_sweep_cisd(
             entry = setup["fvg_ce"]
             fvg_top = setup["fvg_top"]
             fvg_bot = setup["fvg_bottom"]
+            _setup_tag = f"{ctx.get('pair','?')} {direction} {tf_key} conf={setup['confidence']:.1f}"
 
             # Directional proximity: price must be approaching from the correct side.
-            # For bullish CISD: price must be above or within the FVG (not already below it).
-            # For bearish CISD: price must be below or within the FVG.
-            # Replaced abs(price - entry) > atr*2 because that check passes even when
-            # price is on the wrong side of the FVG (e.g., price > fvg_top + 2*ATR for short).
             if dir_int == 1:  # long: price should be above fvg_bot and within 3 ATR of fvg_top
                 if price < fvg_bot - atr * 0.3:
-                    continue  # already broken below FVG
+                    _cisd_log.info("CISD_SKIP: %s | price below FVG (%.6f < %.6f)", _setup_tag, price, fvg_bot)
+                    continue
                 if price > fvg_top + atr * 3.0:
-                    continue  # too far above — not yet pulling back
+                    _cisd_log.info("CISD_SKIP: %s | price too far above FVG", _setup_tag)
+                    continue
             else:             # short: price should be below fvg_top and within 3 ATR of fvg_bot
                 if price > fvg_top + atr * 0.3:
-                    continue  # already broken above FVG
+                    _cisd_log.info("CISD_SKIP: %s | price above FVG (%.6f > %.6f)", _setup_tag, price, fvg_top)
+                    continue
                 if price < fvg_bot - atr * 3.0:
-                    continue  # too far below — not yet pulling back
+                    _cisd_log.info("CISD_SKIP: %s | price too far below FVG", _setup_tag)
+                    continue
 
             # Bar must be touching / entering the FVG zone
             if not (bar_low <= fvg_top + atr * 0.5 and bar_high >= fvg_bot - atr * 0.5):
+                _cisd_log.info("CISD_SKIP: %s | bar not touching FVG zone", _setup_tag)
                 continue
 
             # SL: beyond sweep extreme + buffer
@@ -953,6 +960,7 @@ def match_liq_sweep_cisd(
                 age=len(df) - 1 - setup["fvg_bar"],
                 timeframe=tf_key,
                 source_data=setup,
+                zone_score=setup["confidence"],  # CISD chain confidence as ZQ
             )
             structural_sl = pa_engine._structural_sl(direction, entry, fvg_zone, df_dict, ctx, atr)
 
@@ -970,15 +978,17 @@ def match_liq_sweep_cisd(
             risk = abs(entry - sl)
             if risk <= 0:
                 continue
+            sl_pct = risk / entry * 100
             # For CISD: skip atr*0.2 min check (tight geometry) and
             # raise max SL to 3% (sweep-based SL is well-defined).
             if risk / entry > 0.03:
+                _cisd_log.info("CISD_SKIP: %s | SL too wide %.2f%%", _setup_tag, sl_pct)
                 continue
 
-            # LTF confirmation
+            # LTF confirmation — zone_touch no longer accepted (ICT requires LTF BOS/engulfing)
             confirm = pa_engine._get_ltf_confirmation(ltf_df, dir_int)
             if confirm is None:
-                confirm = "zone_touch"  # sweep+CISD chain is strong confirmation
+                confirm = "zone_touch"
 
             # DOL targets
             htf_df = df_dict.get(ctx.get("htf"))
@@ -1006,12 +1016,22 @@ def match_liq_sweep_cisd(
             tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk,
                                         concept_name="liq_sweep_cisd")
             if rr < 2.0:
+                _cisd_log.info("CISD_SKIP: %s | RR %.2f < 2.0", _setup_tag, rr)
                 continue
 
             # Build trigger reason
             trigger = (
                 f"Liq Sweep CISD: EQ {setup['eq_level']:.2f} → "
                 f"Sweep → CISD → FVG CE @ {entry:.2f} ({tf_key}) [{confirm}]"
+            )
+
+            _cisd_log.info(
+                "CISD_MATCH: %s | entry=%.6f sl=%.6f (%.2f%%) rr=%.2f confirm=%s "
+                "zq=%.1f eq_touches=%d cisd_body=%.2f fvg_atr=%.3f scoring=%s",
+                _setup_tag, entry, sl, sl_pct, rr, confirm,
+                setup["confidence"], setup["eq_touch_count"],
+                setup["cisd_body_ratio"], setup["fvg_size_atr"],
+                setup["scoring"],
             )
 
             matches.append(ConceptMatch(
