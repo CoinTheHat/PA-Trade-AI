@@ -2083,6 +2083,29 @@ class MarketScanner:
                                     "Zone dedup: %s %s skipped (zone traded %.1fh ago, window=%dh)",
                                     signal.pair, signal.strategy_name, zone_age_h, ZONE_DEDUP_HOURS,
                                 )
+                                # Save to near misses for zone dedup analysis
+                                if self.db and self.db.is_connected:
+                                    try:
+                                        import json as _json
+                                        concept = signal.metadata.get("concept", "") if signal.metadata else ""
+                                        await self.db.execute(
+                                            """INSERT INTO filtered_signals
+                                               (pair, concept, direction, score, risk_reward,
+                                                entry_price, stop_loss, take_profit,
+                                                reason, confirmation, timeframe, metadata)
+                                               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)""",
+                                            signal.pair, concept, signal.direction,
+                                            signal.confidence_score, signal.risk_reward,
+                                            signal.entry_price, signal.stop_loss,
+                                            _json.dumps(signal.take_profit) if signal.take_profit else None,
+                                            f"zone_dedup_{zone_age_h:.1f}h",
+                                            signal.metadata.get("confirmation", "") if signal.metadata else "",
+                                            signal.timeframe or "",
+                                            _json.dumps({"zone_fp": zone_fp, "zone_age_h": round(zone_age_h, 2),
+                                                         "score_breakdown": signal.confidence_breakdown}) if signal.confidence_breakdown else None,
+                                        )
+                                    except Exception as e:
+                                        logger.warning("zone_dedup filtered_signal insert failed: %s", e)
                                 break
                             else:
                                 # Window expired — allow re-entry
