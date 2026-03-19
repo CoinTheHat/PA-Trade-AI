@@ -16,9 +16,34 @@ logger = get_logger(__name__)
 
 
 COMMENTARY_SYSTEM = (
-    "Sen ICT/SMC uzmanısın. Kısa, net, Türkçe yorum yaz. "
-    "JSON değil, düz metin yaz. Max 3 cümle."
+    "Sen ICT/SMC uzmanısın. Sinyal için setup'a özel, teknik yorum yaz.\n"
+    "Kurallar:\n"
+    "- Türkçe, düz metin, JSON yazma\n"
+    "- 4 cümle yaz: 1) Ne oldu (price action), 2) Neden giriş, 3) Plan, 4) Dikkat\n"
+    "- Generic yorum yazma ('trend destekliyor', 'skor yüksek' gibi). Spesifik ol.\n"
+    "- Fiyat seviyelerini kullan. Invalidation seviyesini mutlaka belirt.\n"
+    "- ICT terimleri kullan: displacement, FVG, OB, sweep, BOS, CHoCH, mitigation"
 )
+
+# Konsept-özel ICT açıklamaları — LLM'ye setup bağlamı vermek için
+_CONCEPT_CONTEXT = {
+    "displacement_ob": (
+        "Displacement candle (güçlü momentum mumu) oluştu, açık fiyatından OB bölgesi "
+        "belirlendi. Fiyat bu OB'ye geri çekildiğinde giriş yapılıyor."
+    ),
+    "fvg_retrace": (
+        "BOS/CHoCH sonrası Fair Value Gap (FVG) oluştu. Fiyat FVG'nin CE (orta noktası) "
+        "seviyesine retrace yaptığında giriş yapılıyor."
+    ),
+    "ob_retest": (
+        "Order Block (kurumsal birikim/dağıtım bölgesi) tespit edildi. Fiyat OB'nin "
+        "proximal edge'ine geri döndüğünde giriş yapılıyor."
+    ),
+    "liq_sweep_cisd": (
+        "Equal High/Low'lar sweep edildi, ardından CISD (Change in State of Delivery) "
+        "oluştu. Oluşan FVG'nin CE'sine retrace'de giriş yapılıyor."
+    ),
+}
 
 
 async def generate_signal_commentary(
@@ -66,23 +91,34 @@ async def generate_commentary_text(
     ctx = pa_result.market_context
     confluences = ", ".join(z.zone_type.upper() for z in match.confluence_zones[:3]) or "Yok"
 
+    # Konsept-özel bağlam
+    concept_ctx = _CONCEPT_CONTEXT.get(match.concept_name, "")
+
+    # Skor detayları
+    breakdown = match.metadata.get("score_breakdown", {})
+    breakdown_str = ", ".join(
+        f"{k}: {v}" for k, v in breakdown.items()
+        if k not in ("rejected", "total") and v
+    ) or "Yok"
+
     prompt = (
-        f"Bir PA sinyali üretildi. Kısa Türkçe yorum yaz (max 4 cümle, düz metin).\n\n"
-        f"Pair: {pair}\n"
-        f"Konsept: {match.concept_name}\n"
-        f"Yön: {match.direction.upper()}\n"
-        f"Giriş: {match.entry_price:.6g}\n"
-        f"SL: {match.stop_loss:.6g}\n"
+        f"Sinyal detayları:\n"
+        f"Pair: {pair} | Yön: {match.direction.upper()} | Konsept: {match.concept_name}\n"
+        f"Giriş: {match.entry_price:.6g} | SL (invalidation): {match.stop_loss:.6g}\n"
         f"TP: {', '.join(f'{t:.6g}' for t in match.take_profit)}\n"
-        f"R:R: {match.risk_reward:.2f}\n"
-        f"Onay: {match.confirmation_type}\n"
-        f"Confluence: {confluences}\n"
-        f"Skor: {match.total_score}/100\n"
-        f"HTF Trend: {_format_trend(ctx.get('htf_trend', 0))}\n"
-        f"MTF Trend: {_format_trend(ctx.get('mtf_trend', 0))}\n"
-        f"Kill Zone: {ctx.get('kill_zone_name', 'Yok')}\n"
+        f"R:R: {match.risk_reward:.2f} | Skor: {match.total_score}/100\n"
+        f"Onay: {match.confirmation_type} | Confluence: {confluences}\n"
+        f"HTF Trend: {_format_trend(ctx.get('htf_trend', 0))} | "
         f"BTC Trend: {_format_trend(ctx.get('btc_trend', 0))}\n"
-        f"\nTetikleme: {match.trigger_reason}\n"
+        f"Kill Zone: {ctx.get('kill_zone_name', 'Yok')}\n\n"
+        f"Setup açıklaması: {concept_ctx}\n"
+        f"Tetikleme detayı: {match.trigger_reason}\n"
+        f"Skor detayı: {breakdown_str}\n\n"
+        f"Yukarıdaki bilgilere göre 4 cümle yaz:\n"
+        f"1. Ne oldu (hangi price action oluştu, spesifik fiyat seviyesi ver)\n"
+        f"2. Neden giriş (setup mantığı, ICT terimleriyle)\n"
+        f"3. Plan (TP hedefleri ve beklenti)\n"
+        f"4. Dikkat (risk + invalidation: fiyat {match.stop_loss:.6g} seviyesini geçerse plan geçersiz)"
     )
 
     try:
