@@ -321,15 +321,31 @@ class PAEngine:
         def _add_filtered(m, reason: str) -> None:
             bd = m.metadata.get("score_breakdown", {})
             rej = bd.get("rejected", "")
+            # Cap TPs like live system (TP1 max 0.8R, TP2 max 2.5R)
+            risk = abs(m.entry_price - m.stop_loss)
+            tp_list = list(m.take_profit) if m.take_profit else []
+            d_int = 1 if m.direction == "long" else -1
+            if risk > 0 and len(tp_list) >= 1:
+                tp1_r = abs(tp_list[0] - m.entry_price) / risk
+                if tp1_r > 0.8:
+                    tp_list[0] = round(m.entry_price + 0.8 * risk * d_int, 8)
+            if risk > 0 and len(tp_list) >= 2:
+                tp2_r = abs(tp_list[1] - m.entry_price) / risk
+                if tp2_r > 2.5:
+                    tp_list[1] = round(m.entry_price + 2.5 * risk * d_int, 8)
+            # Capped RR — skip if RR<2.0 after cap
+            capped_rr = abs(tp_list[1] - m.entry_price) / risk if risk > 0 and len(tp_list) >= 2 else m.risk_reward
+            if capped_rr < 2.0:
+                return
             _filtered.append(FilteredMatch(
                 pair=pair,
                 concept=m.concept_name,
                 direction=m.direction,
                 score=m.total_score,
-                risk_reward=round(m.risk_reward, 2),
+                risk_reward=round(capped_rr, 2),
                 entry_price=m.entry_price,
                 stop_loss=m.stop_loss,
-                take_profit=list(m.take_profit) if m.take_profit else [],
+                take_profit=tp_list,
                 reason=f"{reason}" + (f" | hard_reject={rej}" if rej else ""),
                 confirmation=m.confirmation_type or "",
                 timeframe=ltf,
