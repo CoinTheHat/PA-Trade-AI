@@ -430,6 +430,10 @@ class PAEngine:
                 m.risk_reward = vr.risk_reward
                 m.metadata["tp1_collapsed"] = vr.details.get("tp1_collapsed", False)
             if vr.passed:
+                # Post-validation RR check: collapse may have reduced RR
+                if m.risk_reward < self.min_rr and not force:
+                    _add_filtered(m, f"post_collapse RR {m.risk_reward:.2f}<{self.min_rr}")
+                    continue
                 m.metadata["net_rr"] = vr.net_rr
                 m.metadata["fee_details"] = vr.details.get("fee_check", {})
                 validated.append(m)
