@@ -33,7 +33,7 @@ NON_CRYPTO_BASES = {
     # ETFs / Indices
     "SPX", "QQQ", "SPY",
     # Commodities & precious metals
-    "XAUT", "PAXG", "XAG", "XPD", "XPT",
+    "XAUT", "PAXG", "XAU", "XAG", "XPD", "XPT",
 }
 
 
