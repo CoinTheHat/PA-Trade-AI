@@ -186,7 +186,7 @@ class SignalTracker:
                 pair_signals[pair] = []
             pair_signals[pair].append(sig)
 
-        logger.info("OUTCOME_LOOP: checking %d pairs (%d signals)", len(pair_signals), len(active))
+        logger.debug("OUTCOME_LOOP: checking %d pairs (%d signals)", len(pair_signals), len(active))
 
         for pair, signals in pair_signals.items():
             try:
@@ -219,7 +219,7 @@ class SignalTracker:
         if signal_time.tzinfo is None:
             signal_time = signal_time.replace(tzinfo=timezone.utc)
 
-        logger.info(
+        logger.debug(
             "OUTCOME_CHECK #%s %s %s status=%s | df=%d bars, first=%s last=%s",
             sig["id"], sig["pair"], sig["direction"], sig["status"],
             len(df),
@@ -242,7 +242,7 @@ class SignalTracker:
             df.index = df.index.tz_localize("UTC")
 
         recent = df[df.index >= signal_time]
-        logger.info(
+        logger.debug(
             "OUTCOME_CHECK #%s: signal_time=%s | df_tz=%s | recent=%d candles | entry=%.4f sl=%.4f tp1=%.4f",
             sig["id"], signal_time, getattr(df.index, 'tz', 'no_tz'), len(recent),
             entry, sl, tp_list[0] if tp_list else 0,
@@ -281,7 +281,7 @@ class SignalTracker:
             _first = recent.iloc[0]
             _first_low = float(_first["low"])
             _first_high = float(_first["high"])
-            logger.info(
+            logger.debug(
                 "ENTRY_DEBUG #%s: first_candle=%s open=%.6f high=%.6f low=%.6f close=%.6f | entry=%.6f | low<=entry? %s",
                 sig["id"], recent.index[0], float(_first["open"]), _first_high, _first_low, float(_first["close"]),
                 entry, _first_low <= entry,
@@ -397,7 +397,7 @@ class SignalTracker:
                 if rr > best_rr:
                     best_rr = rr
 
-        logger.info(
+        logger.debug(
             "OUTCOME_DONE #%s %s: entry_filled=%s candles_checked=%d best_rr=%.2f any_tp=%s",
             sig["id"], sig["pair"], entry_filled, _loop_count, best_rr, any_tp_hit,
         )
