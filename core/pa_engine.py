@@ -337,11 +337,13 @@ class PAEngine:
             capped_rr = abs(tp_list[1] - m.entry_price) / risk if risk > 0 and len(tp_list) >= 2 else m.risk_reward
             if capped_rr < 2.0:
                 return
+            # Use would_be_score if hard-rejected (real score, not 0)
+            real_score = bd.get("would_be_score", m.total_score) or m.total_score
             _filtered.append(FilteredMatch(
                 pair=pair,
                 concept=m.concept_name,
                 direction=m.direction,
-                score=m.total_score,
+                score=real_score,
                 risk_reward=round(capped_rr, 2),
                 entry_price=m.entry_price,
                 stop_loss=m.stop_loss,
@@ -1459,16 +1461,14 @@ class PAEngine:
 
         # ── Confirmation type ──
         breakdown["confirm"] = match.confirmation_type or "none"
+        _hard_reject = None
+
         # Hard reject: zone_touch for ob_retest/fvg_retrace has 0% WR
         if match.confirmation_type == "zone_touch":
             if concept not in ("displacement_ob", "liq_sweep_cisd", "fvg_poi_anchored"):
-                match.total_score = 0
-                match.metadata["score_breakdown"] = {"rejected": "zone_touch_no_confirm"}
-                return
+                _hard_reject = "zone_touch_no_confirm"
 
         # ── Counter-trend + pinbar = penalty (not hard reject) ──
-        # Near misses data: ct_pinbar 89% WR, +7.33R (26 signals, 16W/2L)
-        # Hard reject was eliminating profitable setups
         is_counter_trend = (htf_trend != 0 and htf_trend == -dir_int)
 
         # ── Confirmation scoring (strongest predictor: engulfing 90% WR vs pinbar 68% WR) ──
@@ -1483,11 +1483,7 @@ class PAEngine:
         zq = match.primary_zone.zone_score
         breakdown["zone_quality"] = round(zq, 2)
         if zq < 3.0 and concept != "liq_sweep_cisd":
-            # ZQ<3: reject (near misses data: ZQ<3 = 62% WR but unverified zone)
-            # liq_sweep_cisd exempt: CISD chain confidence != traditional zone quality
-            match.total_score = 0
-            match.metadata["score_breakdown"] = {**breakdown, "rejected": f"low_zone_quality (ZQ={zq:.1f})"}
-            return
+            _hard_reject = f"low_zone_quality (ZQ={zq:.1f})"
         if zq >= 7:
             score += 4
             breakdown["zq_high_bonus"] = 4
@@ -1503,6 +1499,15 @@ class PAEngine:
         # ── Clamp: cap bonus at _MAX_BONUS, floor at 0 ──
         max_score = match.base_score + _MAX_BONUS
         score = max(0, min(max_score, score))
+
+        # Apply hard reject AFTER full scoring — so breakdown has real score
+        if _hard_reject:
+            match.total_score = 0
+            breakdown["rejected"] = _hard_reject
+            breakdown["would_be_score"] = score  # what score would have been
+            match.metadata["score_breakdown"] = breakdown
+            return
+
         match.total_score = score
         match.confluence_bonus = score - match.base_score
         match.metadata["score_breakdown"] = breakdown
