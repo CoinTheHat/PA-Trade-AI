@@ -1465,11 +1465,12 @@ class PAEngine:
 
         # ── Zone quality scoring & hard filter ──
         zq = match.primary_zone.zone_score
-        if zq < 5.0 and concept != "liq_sweep_cisd":
-            # ZQ 3-5: 64% WR, +0.02% avg PnL — dead weight
+        breakdown["zone_quality"] = round(zq, 2)
+        if zq < 3.0 and concept != "liq_sweep_cisd":
+            # ZQ<3: reject (near misses data: ZQ<3 = 62% WR but unverified zone)
             # liq_sweep_cisd exempt: CISD chain confidence != traditional zone quality
             match.total_score = 0
-            match.metadata["score_breakdown"] = {**breakdown, "rejected": "low_zone_quality", "zq": zq}
+            match.metadata["score_breakdown"] = {**breakdown, "rejected": f"low_zone_quality (ZQ={zq:.1f})"}
             return
         if zq >= 7:
             score += 4
