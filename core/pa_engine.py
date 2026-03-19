@@ -1450,13 +1450,10 @@ class PAEngine:
                 match.metadata["score_breakdown"] = {"rejected": "zone_touch_no_confirm"}
                 return
 
-        # ── Counter-trend + pinbar = REJECT (generic, all concepts/tokens) ──
-        # CT engulfing: 88.2% WR (15W/2L), CT pinbar: 60.0% WR (21W/14L)
+        # ── Counter-trend + pinbar = penalty (not hard reject) ──
+        # Near misses data: ct_pinbar 89% WR, +7.33R (26 signals, 16W/2L)
+        # Hard reject was eliminating profitable setups
         is_counter_trend = (htf_trend != 0 and htf_trend == -dir_int)
-        if is_counter_trend and match.confirmation_type == "pinbar":
-            match.total_score = 0
-            match.metadata["score_breakdown"] = {**breakdown, "rejected": "ct_pinbar_reject"}
-            return
 
         # ── Confirmation scoring (strongest predictor: engulfing 90% WR vs pinbar 68% WR) ──
         if match.confirmation_type == "engulfing":
