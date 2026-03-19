@@ -186,8 +186,6 @@ class SignalTracker:
                 pair_signals[pair] = []
             pair_signals[pair].append(sig)
 
-        logger.debug("OUTCOME_LOOP: checking %d pairs (%d signals)", len(pair_signals), len(active))
-
         for pair, signals in pair_signals.items():
             try:
                 # Crypto pairs end with /USDT or /USDC; forex pairs don't
@@ -219,14 +217,6 @@ class SignalTracker:
         if signal_time.tzinfo is None:
             signal_time = signal_time.replace(tzinfo=timezone.utc)
 
-        logger.debug(
-            "OUTCOME_CHECK #%s %s %s status=%s | df=%d bars, first=%s last=%s",
-            sig["id"], sig["pair"], sig["direction"], sig["status"],
-            len(df),
-            df.index[0] if len(df) > 0 else "empty",
-            df.index[-1] if len(df) > 0 else "empty",
-        )
-
         direction = sig["direction"]
         sl = sig["stop_loss"]
         entry = sig["entry_price"]
@@ -242,11 +232,6 @@ class SignalTracker:
             df.index = df.index.tz_localize("UTC")
 
         recent = df[df.index >= signal_time]
-        logger.debug(
-            "OUTCOME_CHECK #%s: signal_time=%s | df_tz=%s | recent=%d candles | entry=%.4f sl=%.4f tp1=%.4f",
-            sig["id"], signal_time, getattr(df.index, 'tz', 'no_tz'), len(recent),
-            entry, sl, tp_list[0] if tp_list else 0,
-        )
         if recent.empty:
             logger.warning("OUTCOME_CHECK #%s: NO candles after signal_time %s (df range %s to %s)",
                          sig["id"], signal_time, df.index[0] if len(df) > 0 else "?", df.index[-1] if len(df) > 0 else "?")
@@ -277,15 +262,6 @@ class SignalTracker:
         entry_fill_time = signal_time
 
         _loop_count = 0
-        if len(recent) > 0 and not entry_filled:
-            _first = recent.iloc[0]
-            _first_low = float(_first["low"])
-            _first_high = float(_first["high"])
-            logger.debug(
-                "ENTRY_DEBUG #%s: first_candle=%s open=%.6f high=%.6f low=%.6f close=%.6f | entry=%.6f | low<=entry? %s",
-                sig["id"], recent.index[0], float(_first["open"]), _first_high, _first_low, float(_first["close"]),
-                entry, _first_low <= entry,
-            )
         for _, candle in recent.iterrows():
             high = float(candle["high"])
             low = float(candle["low"])
@@ -396,11 +372,6 @@ class SignalTracker:
                 rr = favorable / risk if risk > 0 else 0
                 if rr > best_rr:
                     best_rr = rr
-
-        logger.debug(
-            "OUTCOME_DONE #%s %s: entry_filled=%s candles_checked=%d best_rr=%.2f any_tp=%s",
-            sig["id"], sig["pair"], entry_filled, _loop_count, best_rr, any_tp_hit,
-        )
 
         # Update highest R:R
         if best_rr > (sig.get("highest_rr", 0) or 0):

@@ -130,6 +130,7 @@ class FilteredMatch:
     reason: str  # why it was filtered
     confirmation: str = ""
     timeframe: str = "15m"
+    metadata: dict = field(default_factory=dict)  # score_breakdown for analysis
 
 
 @dataclass
@@ -351,6 +352,7 @@ class PAEngine:
                 reason=f"{reason}" + (f" | hard_reject={rej}" if rej else ""),
                 confirmation=m.confirmation_type or "",
                 timeframe=ltf,
+                metadata=bd,
             ))
 
         # Filter (relaxed in force mode for /analyze)

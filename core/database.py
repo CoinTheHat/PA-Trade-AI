@@ -142,6 +142,7 @@ UPDATE filtered_signals SET pnl_pct = -1.0 WHERE outcome = 'sl_hit' AND pnl_pct 
 UPDATE filtered_signals SET pnl_pct = 0.27 WHERE outcome IN ('tp1_hit', 'be_exit') AND pnl_pct != 0.27;
 UPDATE filtered_signals SET pnl_pct = 1.94 WHERE outcome = 'tp2_hit' AND pnl_pct != 1.94;
 DELETE FROM filtered_signals WHERE created_at < NOW() - INTERVAL '30 days';
+ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS metadata JSONB;
 """
 
 

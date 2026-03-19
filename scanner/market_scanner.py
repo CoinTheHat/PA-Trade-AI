@@ -997,12 +997,13 @@ class MarketScanner:
                             """INSERT INTO filtered_signals
                                (pair, concept, direction, score, risk_reward,
                                 entry_price, stop_loss, take_profit,
-                                reason, confirmation, timeframe)
-                               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)""",
+                                reason, confirmation, timeframe, metadata)
+                               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)""",
                             fm.pair, fm.concept, fm.direction, fm.score,
                             fm.risk_reward, fm.entry_price, fm.stop_loss,
                             _json.dumps(fm.take_profit) if fm.take_profit else None,
                             fm.reason, fm.confirmation, fm.timeframe,
+                            _json.dumps(fm.metadata) if fm.metadata else None,
                         )
                     except Exception as e:
                         logger.warning("filtered_signal insert failed: %s", e)
