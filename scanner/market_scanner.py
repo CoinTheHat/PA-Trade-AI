@@ -2605,13 +2605,17 @@ class MarketScanner:
 
     async def _signal_outcome_loop(self) -> None:
         """Periodically check active signals for TP/SL outcomes."""
+        _cycle = 0
         while self._running:
             if self.signal_tracker:
                 try:
                     await self.signal_tracker.check_outcomes()
                 except Exception as e:
                     logger.error("Signal outcome check error: %s", e)
-            await asyncio.sleep(10)  # 10s polling — TP2 kaçırma riski azaltılır
+                _cycle += 1
+                if _cycle % 30 == 1:  # Log every ~5 minutes
+                    logger.info("OUTCOME_LOOP: cycle #%d alive", _cycle)
+            await asyncio.sleep(10)  # 10s polling
 
     async def _handle_signal(self, signal: Signal) -> None:
         """Handle a generated signal based on operating mode."""

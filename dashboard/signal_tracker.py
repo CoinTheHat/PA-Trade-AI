@@ -178,6 +178,8 @@ class SignalTracker:
         if not active:
             return
 
+        logger.debug("OUTCOME_LOOP: checking %d active signals", len(active))
+
         # Group by pair to minimize OHLCV calls
         pair_signals: dict[str, list] = {}
         for sig in active:
@@ -197,7 +199,8 @@ class SignalTracker:
 
                 df = await ex.get_ohlcv(pair, "1m", limit=1500)
                 if df is None or df.empty:
-                    logger.warning("OUTCOME_LOOP: no 1m data for %s", pair)
+                    logger.warning("OUTCOME_LOOP: no 1m data for %s — trying ticker fallback", pair)
+                    await self._ticker_fallback(pair, signals, ex)
                     continue
 
                 for sig in signals:
@@ -207,6 +210,48 @@ class SignalTracker:
                         logger.error("_check_signal EXCEPTION for #%s %s: %s", sig.get("id", "?"), pair, e, exc_info=True)
             except Exception as e:
                 logger.error("Outcome check failed for %s: %s", pair, e, exc_info=True)
+
+    async def _ticker_fallback(self, pair: str, signals: list, exchange) -> None:
+        """Fallback: check SL/TP using current ticker price when 1m data unavailable."""
+        try:
+            ticker = await exchange.get_ticker(pair)
+            if not ticker or not ticker.last:
+                return
+            price = ticker.last
+
+            for sig in signals:
+                direction = sig["direction"]
+                sl = sig["stop_loss"]
+                entry = sig["entry_price"]
+                status = sig["status"]
+                tp_raw = sig["take_profit"]
+                tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
+
+                if direction == "long":
+                    # SL check (only if no TP hit yet)
+                    if status == "active" and price <= sl:
+                        logger.info("TICKER_SL #%s %s LONG: price=%.8f <= sl=%.8f", sig["id"], pair, price, sl)
+                        await self._mark_sl_hit(sig, datetime.now(timezone.utc), sl)
+                    # BE check (after TP1 hit)
+                    elif status == "tp1_hit" and price <= entry:
+                        logger.info("TICKER_BE #%s %s LONG: price=%.8f <= entry=%.8f", sig["id"], pair, price, entry)
+                        await self._mark_breakeven(sig, datetime.now(timezone.utc))
+                    # TP checks
+                    elif status == "active" and tp_list and price >= tp_list[0]:
+                        logger.info("TICKER_TP1 #%s %s LONG: price=%.8f >= tp1=%.8f", sig["id"], pair, price, tp_list[0])
+                        await self._mark_tp_hit(sig, 1, datetime.now(timezone.utc), tp_list[0])
+                else:
+                    if status == "active" and price >= sl:
+                        logger.info("TICKER_SL #%s %s SHORT: price=%.8f >= sl=%.8f", sig["id"], pair, price, sl)
+                        await self._mark_sl_hit(sig, datetime.now(timezone.utc), sl)
+                    elif status == "tp1_hit" and price >= entry:
+                        logger.info("TICKER_BE #%s %s SHORT: price=%.8f >= entry=%.8f", sig["id"], pair, price, entry)
+                        await self._mark_breakeven(sig, datetime.now(timezone.utc))
+                    elif status == "active" and tp_list and price <= tp_list[0]:
+                        logger.info("TICKER_TP1 #%s %s SHORT: price=%.8f <= tp1=%.8f", sig["id"], pair, price, tp_list[0])
+                        await self._mark_tp_hit(sig, 1, datetime.now(timezone.utc), tp_list[0])
+        except Exception as e:
+            logger.error("Ticker fallback failed for %s: %s", pair, e)
 
     async def _check_signal(self, sig: dict, df) -> None:
         """Check a single signal against candle data."""
