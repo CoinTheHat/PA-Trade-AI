@@ -982,14 +982,13 @@ class MarketScanner:
                 for fm in pa_result.filtered_matches:
                     try:
                         import json as _json
-                        # Dedup: skip if same pair+concept+direction+entry already pending/entry_reached
+                        # Dedup: skip if same pair+concept+direction inserted in last 4 hours
                         existing = await self.db.fetch_one(
                             """SELECT id FROM filtered_signals
                                WHERE pair=$1 AND concept=$2 AND direction=$3
-                               AND entry_price=$4
-                               AND outcome IN ('pending','entry_reached')
+                               AND created_at > NOW() - INTERVAL '4 hours'
                                LIMIT 1""",
-                            fm.pair, fm.concept, fm.direction, fm.entry_price,
+                            fm.pair, fm.concept, fm.direction,
                         )
                         if existing:
                             continue
@@ -2089,6 +2088,16 @@ class MarketScanner:
                                     try:
                                         import json as _json
                                         concept = signal.metadata.get("concept", "") if signal.metadata else ""
+                                        # Dedup: skip if same pair+concept+direction inserted in last 4 hours
+                                        _zd_dup = await self.db.fetch_one(
+                                            """SELECT id FROM filtered_signals
+                                               WHERE pair=$1 AND concept=$2 AND direction=$3
+                                               AND created_at > NOW() - INTERVAL '4 hours'
+                                               LIMIT 1""",
+                                            signal.pair, concept, signal.direction,
+                                        )
+                                        if _zd_dup:
+                                            break
                                         await self.db.execute(
                                             """INSERT INTO filtered_signals
                                                (pair, concept, direction, score, risk_reward,
