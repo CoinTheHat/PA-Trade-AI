@@ -65,7 +65,7 @@ class SignalTracker:
             )
 
         is_long = signal.direction == "long"
-        tp1_max_r = 1.2
+        tp1_max_r = 0.8
 
         # Cap TP1
         if len(tps) >= 1:
@@ -78,22 +78,22 @@ class SignalTracker:
                     tps[0] = round(entry - risk * tp1_max_r, 8)
                 logger.warning(
                     "TP1_CAP_FIX: %s %s TP1 %.5f→%.5f (%.2fR→%.1fR) tf=%s",
-                    signal.pair, signal.direction, old_tp1, tps[0], tp1_r, tp1_max_r, tf,
+                    signal.pair, signal.direction, old_tp1, tps[0], tp1_r, tp1_max_r, signal.timeframe or "?",
                 )
 
         # Cap TP2
         if len(tps) >= 2:
             tp2_r = abs(tps[1] - entry) / risk
-            if tp2_r > 4.0:
+            if tp2_r > 2.5:
                 old_tp2 = tps[1]
                 if is_long:
-                    tps[1] = round(entry + risk * 4.0, 8)
+                    tps[1] = round(entry + risk * 2.5, 8)
                 else:
-                    tps[1] = round(entry - risk * 4.0, 8)
+                    tps[1] = round(entry - risk * 2.5, 8)
                 # Recalculate RR
                 signal.risk_reward = round(abs(tps[1] - entry) / risk, 2)
                 logger.warning(
-                    "TP2_CAP_FIX: %s %s TP2 %.5f→%.5f (%.2fR→4.0R)",
+                    "TP2_CAP_FIX: %s %s TP2 %.5f→%.5f (%.2fR→2.5R)",
                     signal.pair, signal.direction, old_tp2, tps[1], tp2_r,
                 )
 

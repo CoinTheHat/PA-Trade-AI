@@ -2075,7 +2075,8 @@ class MarketScanner:
                     zt = signal.metadata.get("zone_top")
                     zb = signal.metadata.get("zone_bottom")
                     if zt and zb:
-                        zone_fp = f"{signal.strategy_name}|{signal.direction}|{zt:.6g}|{zb:.6g}"
+                        concept = signal.metadata.get("concept", signal.strategy_name) if signal.metadata else signal.strategy_name
+                        zone_fp = f"{concept}|{signal.direction}|{zt:.6g}|{zb:.6g}"
                         if zone_fp in self._used_zones:
                             zone_age_h = (now - self._used_zones[zone_fp]) / 3600
                             if zone_age_h < ZONE_DEDUP_HOURS:
