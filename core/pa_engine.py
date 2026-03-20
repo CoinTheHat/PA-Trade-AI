@@ -1292,12 +1292,11 @@ class PAEngine:
         concept = match.concept_name
         weights = _CONCEPT_WEIGHTS.get(concept, _DEFAULT_WEIGHTS)
 
-        # ── BTC displacement_ob → REJECT (52.6% WR, -536 USDT in 120d) ──
+        # ── BTC displacement_ob → -5 penalty (was full reject) ──
         pair = ctx.get("pair", "") or ""
         if concept == "displacement_ob" and "BTC" in pair.upper():
-            match.total_score = 0
-            match.metadata["score_breakdown"] = {"rejected": "btc_displacement_ob_disabled"}
-            return
+            score -= 5
+            breakdown["btc_disp_penalty"] = -5
 
         # ── Trend alignment ──
         htf_trend = ctx.get("htf_trend", 0)
@@ -1499,7 +1498,8 @@ class PAEngine:
         zq = match.primary_zone.zone_score
         breakdown["zone_quality"] = round(zq, 2)
         if zq < 3.0 and concept != "liq_sweep_cisd":
-            _hard_reject = f"low_zone_quality (ZQ={zq:.1f})"
+            if match.confirmation_type != "pinbar":
+                _hard_reject = f"low_zone_quality (ZQ={zq:.1f})"
         if zq >= 7:
             score += 4
             breakdown["zq_high_bonus"] = 4
