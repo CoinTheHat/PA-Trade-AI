@@ -146,11 +146,11 @@ class PAEngineResult:
 
 CONCEPT_SCORES = {
     "fvg_poi_anchored":   80,   # FVG+POI overlap — dual institutional footprint (DISABLED)
-    "displacement_ob":    79,   # Displacement candle open retest — PF 5.08
-    "ob_retest":          74,   # Order Block proximal edge retest — classic ICT (was 77, PF 1.94)
-    "fvg_retrace":        76,   # FVG CE midpoint — imbalance fill (PF 1.58)
+    "displacement_ob":    72,   # Plan A: was 79 → 72 (bonuses must be earned, not given)
+    "ob_retest":          74,   # Order Block proximal edge retest — classic ICT (DISABLED)
+    "fvg_retrace":        68,   # Plan A: was 76 → 68 (base low, bonuses push up)
     "poi_edge":           73,   # POI proximal edge — conservative, highest fill (DISABLED)
-    "liq_sweep_cisd":     82,   # Liq Sweep → CISD → Inversed FVG entry (5-stage chain)
+    "liq_sweep_cisd":     82,   # Liq Sweep → CISD → Inversed FVG entry (DISABLED)
 }
 
 # Concepts that already include certain features — skip double-counting bonuses
@@ -167,18 +167,27 @@ _MAX_BONUS = 25  # Maximum total bonus on top of base score (was 20, raised for 
 # Calibrated from 4×AI consensus on 120d backtest (BTC/ETH/SOL/INJ)
 _CONCEPT_WEIGHTS = {
     "displacement_ob": {
-        "htf_trend": 3, "mtf_trend": 3, "ltf_trend": 2,
-        "recent_sweep": 3, "premium_discount": 1,
-        "counter_trend": "REJECT",  # 46 trade, 23W/23L = 50% WR → edge=0
-        "btc_conflict": -3, "mtf_against": -2,  # btc_conflict: -3 (v3 backtest: 87% WR, +$78/trade — penalty not justified)
-        "no_sweep": 0, "ranging": -2, "wrong_pd": 0,  # no_sweep/wrong_pd: removed (%85.7/%82.4 WR — penalty was harmful)
+        # Plan A (2026-03-20): data-driven from 83 live+NM trades
+        # htf_trend: was +3 → -3 (8% WR when present, INVERSE)
+        # mtf_trend: was +3 → -1 (13% WR, noise)
+        # engulfing: was +6 → handled in confirmation section (-2)
+        # no_sweep/wrong_pd: +3 each (33% WR, edge)
+        "htf_trend": -3, "mtf_trend": -1, "ltf_trend": 0,
+        "recent_sweep": 3, "premium_discount": -2,
+        "counter_trend": "REJECT",
+        "btc_conflict": -3, "mtf_against": -2,
+        "no_sweep": 3, "ranging": -3, "wrong_pd": 3,
     },
     "fvg_retrace": {
-        "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 3,
-        "recent_sweep": 3, "premium_discount": 1,
-        "counter_trend": 0,   # 78% WR in CT — fvg works as mean-reversion
-        "btc_conflict": -3, "mtf_against": -2,  # btc_conflict: -3 (v3 data: btc_conflict trades perform well)
-        "ranging": -2,
+        # Plan A (2026-03-20): data-driven from 101 live+NM trades
+        # ranging: was -2 → 0 (60% WR in range! penalty was harmful)
+        # premium_discount: was +1 → +3 (46% WR, +22% delta)
+        # htf_zone: +3 (50% WR, +34% delta)
+        "htf_trend": 2, "mtf_trend": 3, "ltf_trend": 3,
+        "recent_sweep": 3, "premium_discount": 3,
+        "counter_trend": 0,
+        "btc_conflict": -3, "mtf_against": -2,
+        "ranging": 0,
     },
     "ob_retest": {
         "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 3,
@@ -1486,13 +1495,21 @@ class PAEngine:
         # ── Counter-trend + pinbar = penalty (not hard reject) ──
         is_counter_trend = (htf_trend != 0 and htf_trend == -dir_int)
 
-        # ── Confirmation scoring (strongest predictor: engulfing 90% WR vs pinbar 68% WR) ──
-        if match.confirmation_type == "engulfing":
-            score += 6
-            breakdown["engulfing_bonus"] = 6
-        elif match.confirmation_type == "pinbar":
-            score -= 5
-            breakdown["pinbar_penalty"] = -5
+        # ── Confirmation scoring (Plan A: concept-specific) ──
+        if concept == "displacement_ob":
+            # disp_ob: engulfing 0% WR → penalty; pinbar neutral
+            if match.confirmation_type == "engulfing":
+                score -= 2
+                breakdown["engulfing_penalty"] = -2
+            # pinbar: 0 (neutral for disp_ob)
+        else:
+            # fvg_retrace: engulfing +4 (was +6), pinbar -1 (was -5)
+            if match.confirmation_type == "engulfing":
+                score += 4
+                breakdown["engulfing_bonus"] = 4
+            elif match.confirmation_type == "pinbar":
+                score -= 1
+                breakdown["pinbar_penalty"] = -1
 
         # ── Zone quality scoring & hard filter ──
         zq = match.primary_zone.zone_score
@@ -1501,11 +1518,14 @@ class PAEngine:
             if match.confirmation_type != "pinbar":
                 _hard_reject = f"low_zone_quality (ZQ={zq:.1f})"
         if zq >= 7:
-            score += 4
-            breakdown["zq_high_bonus"] = 4
+            zq_bonus = 5 if concept == "displacement_ob" else 4
+            score += zq_bonus
+            breakdown["zq_high_bonus"] = zq_bonus
         elif zq >= 5:
-            score += 2
-            breakdown["zq_mid_bonus"] = 2
+            zq_mid = -2 if concept == "fvg_retrace" else 0
+            if zq_mid != 0:
+                score += zq_mid
+                breakdown["zq_mid_penalty"] = zq_mid
 
         # Zone age: log
         age = match.primary_zone.age
