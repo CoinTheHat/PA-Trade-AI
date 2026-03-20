@@ -262,8 +262,13 @@ def match_fvg_retrace(
         if not has_msb:
             continue
 
-        # Entry at CE (Consequent Encroachment = 50% of FVG)
-        entry = fvg.midpoint
+        # Entry: configurable depth into FVG (0.75 = deep, backtest-optimized)
+        fvg_entry_depth = pa_engine.config.get("_fvg_entry_depth", 0.75)
+        fvg_height = abs(fvg.top - fvg.bottom)
+        if fvg.direction == 1:  # long: enter lower (closer to bottom)
+            entry = fvg.top - fvg_height * fvg_entry_depth
+        else:  # short: enter higher (closer to top)
+            entry = fvg.bottom + fvg_height * fvg_entry_depth
 
         # Impulse-retest check — price must have left FVG and returned
         retest_df = df_dict.get(fvg.timeframe, ltf_df)
@@ -389,7 +394,16 @@ def match_displacement_ob(
                 continue
 
             direction = "long" if dir_int == 1 else "short"
-            entry = disp["open"]
+            # Entry: configurable offset into displacement candle body
+            disp_entry_depth = pa_engine.config.get("_disp_entry_depth", 0.0)
+            if disp_entry_depth > 0:
+                body = abs(disp["close"] - disp["open"])
+                if dir_int == 1:  # long: shift entry lower
+                    entry = disp["open"] - body * disp_entry_depth
+                else:  # short: shift entry higher
+                    entry = disp["open"] + body * disp_entry_depth
+            else:
+                entry = disp["open"]
 
             # --- MSB validation (BOS/CHoCH required) ---
             has_msb = False
