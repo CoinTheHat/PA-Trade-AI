@@ -72,7 +72,7 @@
         "auto_fetch": true,
         "min_daily_volume_usdt": 10000000,
         "max_pairs": 40,
-        "blacklist": ["XAUT/USDT", "XAG/USDT"],
+        "blacklist": ["XAUT/USDT", "XAG/USDT", "PAXG/USDT"],
         "always_include": [
             "BTC/USDT",
             "ETH/USDT",
