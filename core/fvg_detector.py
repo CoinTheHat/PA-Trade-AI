@@ -128,7 +128,13 @@ def check_fvg_mitigation(df: pd.DataFrame) -> pd.DataFrame:
         fvg_mitigation_pct (float): 0.0 to 1.0
     """
     if "fvg" not in df.columns:
-        detect_fvg(df)
+        try:
+            detect_fvg(df)
+        except Exception:
+            logger.debug("detect_fvg failed inside check_fvg_mitigation, skipping")
+            df["fvg_mitigated"] = False
+            df["fvg_mitigation_pct"] = np.nan
+            return df
 
     mitigated = np.zeros(len(df), dtype=bool)
     mitigation_pct = np.full(len(df), np.nan)
