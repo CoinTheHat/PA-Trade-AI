@@ -68,11 +68,12 @@ def run_core_analysis(
     market_structure.determine_trend(df, swing_length)
 
     # SMC detectors may fail on low-liquidity pairs — guard each one
+    # fvg_mitigation and ob_mitigation depend on their parent detectors
+    _fvg_ok = False
+    _ob_ok = False
     for name, fn in [
         ("fvg", lambda: fvg_detector.detect_fvg(df)),
-        ("fvg_mitigation", lambda: fvg_detector.check_fvg_mitigation(df)),
         ("ob", lambda: order_block.detect_order_blocks(df, swing_length)),
-        ("ob_mitigation", lambda: order_block.check_ob_mitigation(df)),
         ("breaker", lambda: order_block.detect_breaker_blocks(df, swing_length)),
         ("liquidity_pools", lambda: liquidity.detect_liquidity_pools(df, swing_length)),
         ("liquidity_sweep", lambda: liquidity.detect_liquidity_sweep(df)),
@@ -80,8 +81,24 @@ def run_core_analysis(
     ]:
         try:
             fn()
+            if name == "fvg":
+                _fvg_ok = True
+            elif name == "ob":
+                _ob_ok = True
         except Exception as _e:
             _log.warning("SMC detector '%s' failed: %s", name, _e)
+
+    # Run dependent detectors only if parent succeeded
+    if _fvg_ok:
+        try:
+            fvg_detector.check_fvg_mitigation(df)
+        except Exception as _e:
+            _log.warning("SMC detector 'fvg_mitigation' failed: %s", _e)
+    if _ob_ok:
+        try:
+            order_block.check_ob_mitigation(df)
+        except Exception as _e:
+            _log.warning("SMC detector 'ob_mitigation' failed: %s", _e)
 
     # RSI 14 (Wilder's smoothing)
     delta = df["close"].diff()

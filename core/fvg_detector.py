@@ -136,6 +136,14 @@ def check_fvg_mitigation(df: pd.DataFrame) -> pd.DataFrame:
             df["fvg_mitigation_pct"] = np.nan
             return df
 
+    # Guard: even after detect_fvg, required columns may be missing
+    for col in ("fvg", "fvg_top", "fvg_bottom"):
+        if col not in df.columns:
+            logger.debug("check_fvg_mitigation: '%s' column missing, skipping", col)
+            df["fvg_mitigated"] = False
+            df["fvg_mitigation_pct"] = np.nan
+            return df
+
     mitigated = np.zeros(len(df), dtype=bool)
     mitigation_pct = np.full(len(df), np.nan)
 
