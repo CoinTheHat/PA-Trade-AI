@@ -582,7 +582,18 @@ class SignalTracker:
         confidence_breakdown, ai_analysis, created_at,
         (chart_data IS NOT NULL) as has_chart"""
 
-    async def get_signals(self, status: Optional[str] = None, limit: int = 50, offset: int = 0) -> list[dict]:
+    @staticmethod
+    def _build_time_filter(hours: Optional[int], param_idx: int) -> tuple[str, list, int]:
+        """Build an AND clause for signal_time filtering.
+
+        Returns (sql_clause, params, next_param_idx).
+        """
+        if hours is None:
+            return "", [], param_idx
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+        return f" AND signal_time >= ${param_idx}", [cutoff], param_idx + 1
+
+    async def get_signals(self, status: Optional[str] = None, limit: int = 50, offset: int = 0, hours: Optional[int] = None) -> list[dict]:
         """Get tracked signals for dashboard API."""
         if not self.db or not self.db.is_connected:
             logger.warning("get_signals: DB not connected, returning empty")
@@ -591,32 +602,40 @@ class SignalTracker:
         try:
             if status and status != "all":
                 if status == "tp_hit":
+                    tf, tp, ni = self._build_time_filter(hours, 1)
+                    params = tp + [limit, offset]
                     rows = await self.db.fetch(
                         f"""SELECT {self._SIGNAL_COLS} FROM tracked_signals
-                           WHERE status LIKE 'tp%' AND status NOT LIKE 'shadow%'
-                           ORDER BY signal_time DESC LIMIT $1 OFFSET $2""",
-                        limit, offset,
+                           WHERE status LIKE 'tp%' AND status NOT LIKE 'shadow%'{tf}
+                           ORDER BY signal_time DESC LIMIT ${ni} OFFSET ${ni + 1}""",
+                        *params,
                     )
                 elif status == "breakeven":
+                    tf, tp, ni = self._build_time_filter(hours, 1)
+                    params = tp + [limit, offset]
                     rows = await self.db.fetch(
                         f"""SELECT {self._SIGNAL_COLS} FROM tracked_signals
-                           WHERE status = 'breakeven'
-                           ORDER BY signal_time DESC LIMIT $1 OFFSET $2""",
-                        limit, offset,
+                           WHERE status = 'breakeven'{tf}
+                           ORDER BY signal_time DESC LIMIT ${ni} OFFSET ${ni + 1}""",
+                        *params,
                     )
                 else:
+                    tf, tp, ni = self._build_time_filter(hours, 2)
+                    params = [status] + tp + [limit, offset]
                     rows = await self.db.fetch(
                         f"""SELECT {self._SIGNAL_COLS} FROM tracked_signals
-                           WHERE status = $1
-                           ORDER BY signal_time DESC LIMIT $2 OFFSET $3""",
-                        status, limit, offset,
+                           WHERE status = $1{tf}
+                           ORDER BY signal_time DESC LIMIT ${ni} OFFSET ${ni + 1}""",
+                        *params,
                     )
             else:
+                tf, tp, ni = self._build_time_filter(hours, 1)
+                params = tp + [limit, offset]
                 rows = await self.db.fetch(
                     f"""SELECT {self._SIGNAL_COLS} FROM tracked_signals
-                       WHERE status NOT LIKE 'shadow%'
-                       ORDER BY signal_time DESC LIMIT $1 OFFSET $2""",
-                    limit, offset,
+                       WHERE status NOT LIKE 'shadow%'{tf}
+                       ORDER BY signal_time DESC LIMIT ${ni} OFFSET ${ni + 1}""",
+                    *params,
                 )
 
             return [self._row_to_dict(r) for r in rows]
@@ -624,38 +643,63 @@ class SignalTracker:
             logger.error("Failed to get signals: %s", e)
             return []
 
-    async def get_signal_count(self, status: Optional[str] = None) -> int:
+    async def get_signal_count(self, status: Optional[str] = None, hours: Optional[int] = None) -> int:
         """Get total signal count."""
         if not self.db or not self.db.is_connected:
             return 0
         try:
             if status and status != "all":
                 if status == "tp_hit":
+                    tf, tp, _ = self._build_time_filter(hours, 1)
                     return await self.db.fetch_val(
-                        "SELECT COUNT(*) FROM tracked_signals WHERE status LIKE 'tp%' AND status NOT LIKE 'shadow%'"
+                        f"SELECT COUNT(*) FROM tracked_signals WHERE status LIKE 'tp%' AND status NOT LIKE 'shadow%'{tf}",
+                        *tp,
                     )
+                tf, tp, _ = self._build_time_filter(hours, 2)
                 return await self.db.fetch_val(
-                    "SELECT COUNT(*) FROM tracked_signals WHERE status = $1", status
+                    f"SELECT COUNT(*) FROM tracked_signals WHERE status = $1{tf}",
+                    status, *tp,
                 )
-            return await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status NOT LIKE 'shadow%'")
+            tf, tp, _ = self._build_time_filter(hours, 1)
+            return await self.db.fetch_val(
+                f"SELECT COUNT(*) FROM tracked_signals WHERE status NOT LIKE 'shadow%'{tf}",
+                *tp,
+            )
         except Exception:
             return 0
 
-    async def get_stats(self) -> dict:
+    async def get_stats(self, hours: Optional[int] = None) -> dict:
         """Get overall signal performance statistics."""
         if not self.db or not self.db.is_connected:
             logger.warning("get_stats: DB not connected, returning empty")
             return {"total": 0}
 
+        # Time filter reused across all queries in this method
+        tf, tp, _ = self._build_time_filter(hours, 1)
+
         try:
-            total = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status NOT LIKE 'shadow%'") or 0
-            active = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'active'") or 0
+            total = await self.db.fetch_val(
+                f"SELECT COUNT(*) FROM tracked_signals WHERE status NOT LIKE 'shadow%'{tf}", *tp
+            ) or 0
+            active = await self.db.fetch_val(
+                f"SELECT COUNT(*) FROM tracked_signals WHERE status = 'active'{tf}", *tp
+            ) or 0
             # Final status counts (mutually exclusive)
-            tp1 = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'tp1_hit'") or 0
-            tp2 = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'tp2_hit'") or 0
-            sl = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'sl_hit'") or 0
-            be = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'breakeven'") or 0
-            expired = await self.db.fetch_val("SELECT COUNT(*) FROM tracked_signals WHERE status = 'expired'") or 0
+            tp1 = await self.db.fetch_val(
+                f"SELECT COUNT(*) FROM tracked_signals WHERE status = 'tp1_hit'{tf}", *tp
+            ) or 0
+            tp2 = await self.db.fetch_val(
+                f"SELECT COUNT(*) FROM tracked_signals WHERE status = 'tp2_hit'{tf}", *tp
+            ) or 0
+            sl = await self.db.fetch_val(
+                f"SELECT COUNT(*) FROM tracked_signals WHERE status = 'sl_hit'{tf}", *tp
+            ) or 0
+            be = await self.db.fetch_val(
+                f"SELECT COUNT(*) FROM tracked_signals WHERE status = 'breakeven'{tf}", *tp
+            ) or 0
+            expired = await self.db.fetch_val(
+                f"SELECT COUNT(*) FROM tracked_signals WHERE status = 'expired'{tf}", *tp
+            ) or 0
 
             resolved = total - active
             win_rate = round((tp1 + tp2 + be) / resolved * 100, 1) if resolved > 0 else 0
@@ -663,21 +707,25 @@ class SignalTracker:
             be_rate = round(be / resolved * 100, 1) if resolved > 0 else 0
 
             avg_pnl = await self.db.fetch_val(
-                "SELECT AVG(pnl_pct) FROM tracked_signals WHERE pnl_pct IS NOT NULL AND status NOT LIKE 'shadow%'"
+                f"SELECT AVG(pnl_pct) FROM tracked_signals WHERE pnl_pct IS NOT NULL AND status NOT LIKE 'shadow%'{tf}",
+                *tp,
             )
             total_pnl = await self.db.fetch_val(
-                "SELECT SUM(pnl_pct) FROM tracked_signals WHERE pnl_pct IS NOT NULL AND status NOT LIKE 'shadow%'"
+                f"SELECT SUM(pnl_pct) FROM tracked_signals WHERE pnl_pct IS NOT NULL AND status NOT LIKE 'shadow%'{tf}",
+                *tp,
             )
             avg_rr = await self.db.fetch_val(
-                "SELECT AVG(highest_rr) FROM tracked_signals WHERE highest_rr > 0 AND status NOT LIKE 'shadow%'"
+                f"SELECT AVG(highest_rr) FROM tracked_signals WHERE highest_rr > 0 AND status NOT LIKE 'shadow%'{tf}",
+                *tp,
             )
             # Total PnL in R (pnl% * entry / |entry - sl| / 100)
             total_pnl_r = await self.db.fetch_val(
-                """SELECT SUM(
+                f"""SELECT SUM(
                     CASE WHEN ABS(entry_price - stop_loss) > 0
                     THEN pnl_pct / 100 * entry_price / ABS(entry_price - stop_loss)
                     ELSE 0 END
-                ) FROM tracked_signals WHERE pnl_pct IS NOT NULL AND status NOT LIKE 'shadow%'"""
+                ) FROM tracked_signals WHERE pnl_pct IS NOT NULL AND status NOT LIKE 'shadow%'{tf}""",
+                *tp,
             )
 
             # Fee stats in R: fee_pct / sl_pct per trade, summed
@@ -687,7 +735,8 @@ class SignalTracker:
                     CASE WHEN ABS(entry_price - stop_loss) > 0
                     THEN ({total_fee_pct} / 100.0 * entry_price) / ABS(entry_price - stop_loss)
                     ELSE 0 END
-                ) FROM tracked_signals WHERE pnl_pct IS NOT NULL AND status NOT LIKE 'shadow%'"""
+                ) FROM tracked_signals WHERE pnl_pct IS NOT NULL AND status NOT LIKE 'shadow%'{tf}""",
+                *tp,
             )
 
             return {
@@ -711,13 +760,14 @@ class SignalTracker:
             logger.error("Failed to get stats: %s", e)
             return {"total": 0}
 
-    async def get_concept_stats(self) -> list[dict]:
+    async def get_concept_stats(self, hours: Optional[int] = None) -> list[dict]:
         """Get per-concept performance statistics."""
         if not self.db or not self.db.is_connected:
             return []
         try:
+            tf, tp, _ = self._build_time_filter(hours, 1)
             rows = await self.db.fetch(
-                """SELECT
+                f"""SELECT
                     strategy_name,
                     COUNT(*) as total,
                     COUNT(*) FILTER (WHERE status LIKE 'tp%') as wins,
@@ -731,9 +781,10 @@ class SignalTracker:
                         ELSE 0 END
                     ) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl_r
                 FROM tracked_signals
-                WHERE status NOT IN ('active') AND status NOT LIKE 'shadow%'
+                WHERE status NOT IN ('active') AND status NOT LIKE 'shadow%'{tf}
                 GROUP BY strategy_name
-                ORDER BY total DESC"""
+                ORDER BY total DESC""",
+                *tp,
             )
             result = []
             for r in rows:

@@ -15,12 +15,19 @@
                 extend: {
                     colors: {
                         brand: {
-                            green: '#3fb950',
-                            red: '#f85149',
-                            yellow: '#d29922',
-                            blue: '#58a6ff',
-                            purple: '#bc8cff',
-                            orange: '#f0883e',
+                            green: '#22c55e',
+                            red: '#ef4444',
+                            yellow: '#eab308',
+                            blue: '#0ea5e9',
+                            purple: '#8b5cf6',
+                            orange: '#f97316',
+                            indigo: '#6366f1',
+                        },
+                        surface: {
+                            base: '#0a0e17',
+                            card: '#111827',
+                            hover: '#1f2937',
+                            border: '#1e293b',
                         }
                     },
                     fontFamily: {
@@ -51,15 +58,26 @@
         .glass {
             backdrop-filter: blur(16px);
             -webkit-backdrop-filter: blur(16px);
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2), 0 0 0 1px rgba(255,255,255,0.03);
         }
 
         /* Concept badge colors */
-        .cbadge-displacement_ob { background: rgba(188,140,255,0.15); color: #bc8cff; }
-        .cbadge-fvg_retrace { background: rgba(88,166,255,0.15); color: #58a6ff; }
-        .cbadge-ob_retest { background: rgba(240,136,62,0.15); color: #f0883e; }
-        .cbadge-fvg_poi_anchored { background: rgba(210,153,34,0.15); color: #d29922; }
-        .cbadge-liq_sweep_cisd { background: rgba(63,185,80,0.15); color: #3fb950; }
-        .cbadge-default { background: rgba(139,148,158,0.15); color: #8b949e; }
+        .cbadge-displacement_ob { background: rgba(139,92,246,0.15); color: #a78bfa; }
+        .cbadge-fvg_retrace { background: rgba(14,165,233,0.15); color: #38bdf8; }
+        .cbadge-ob_retest { background: rgba(249,115,22,0.12); color: #fb923c; }
+        .cbadge-fvg_poi_anchored { background: rgba(234,179,8,0.12); color: #facc15; }
+        .cbadge-liq_sweep_cisd { background: rgba(34,197,94,0.12); color: #4ade80; }
+        .cbadge-default { background: rgba(148,163,184,0.12); color: #94a3b8; }
+
+        /* Table row hover & striping */
+        #signals-body tr:hover { background: rgba(30,41,59,0.5); }
+        #signals-body tr:nth-child(even) { background: rgba(15,23,42,0.3); }
+        #signals-body tr:nth-child(even):hover { background: rgba(30,41,59,0.5); }
+
+        /* Stat card glow for PnL hero */
+        .pnl-hero-glow {
+            box-shadow: 0 0 20px rgba(14,165,233,0.08), 0 1px 3px rgba(0,0,0,0.2);
+        }
 
         /* Pulse animation for status */
         @keyframes pulse-dot {
@@ -104,11 +122,11 @@
     </style>
 </head>
 
-<body class="bg-gray-950 dark:bg-gray-950 text-gray-100 dark:text-gray-100 font-sans min-h-screen transition-colors duration-300">
+<body class="bg-surface-base dark:bg-surface-base text-gray-100 dark:text-gray-100 font-sans min-h-screen transition-colors duration-300">
     <!-- Light mode body classes applied via JS -->
 
     <!-- ═══════════ HEADER ═══════════ -->
-    <header class="sticky top-0 z-50 glass bg-gray-950/80 dark:bg-gray-950/80 border-b border-gray-800/50 dark:border-gray-800/50 px-4 sm:px-6">
+    <header class="sticky top-0 z-50 glass bg-surface-base/90 dark:bg-surface-base/90 border-b border-surface-border dark:border-surface-border px-4 sm:px-6">
         <div class="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 py-3">
             <div class="flex items-center gap-3">
                 <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-brand-blue to-brand-purple flex items-center justify-center text-white font-bold text-sm">T</div>
@@ -137,35 +155,35 @@
         <!-- ── Stats Row ── -->
         <section id="stats-section" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
             <!-- PnL Hero Card -->
-            <div id="pnl-card" class="col-span-2 glass rounded-xl border border-gray-800/50 dark:border-gray-800/50 p-5 text-center transition-all duration-200 hover:scale-[1.02]">
+            <div id="pnl-card" class="col-span-2 glass pnl-hero-glow rounded-xl border border-brand-blue/20 dark:border-brand-blue/20 p-5 text-center transition-all duration-200 hover:scale-[1.02]">
                 <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">Net PnL</div>
                 <div id="s-pnl" class="text-3xl sm:text-4xl font-extrabold font-mono">-</div>
             </div>
-            <div class="glass rounded-xl border border-gray-800/50 dark:border-gray-800/50 p-4 text-center transition-all duration-200 hover:scale-[1.02]">
+            <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
                 <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">Toplam Sinyal</div>
                 <div id="s-total" class="text-2xl font-bold text-brand-blue font-mono">-</div>
             </div>
-            <div class="glass rounded-xl border border-gray-800/50 dark:border-gray-800/50 p-4 text-center transition-all duration-200 hover:scale-[1.02]">
+            <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
                 <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">Aktif</div>
                 <div id="s-active" class="text-2xl font-bold text-brand-yellow font-mono">-</div>
             </div>
-            <div class="glass rounded-xl border border-gray-800/50 dark:border-gray-800/50 p-4 text-center transition-all duration-200 hover:scale-[1.02]">
+            <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
                 <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">Win Rate</div>
                 <div id="s-tp1" class="text-2xl font-bold text-brand-green font-mono">-</div>
             </div>
-            <div class="glass rounded-xl border border-gray-800/50 dark:border-gray-800/50 p-4 text-center transition-all duration-200 hover:scale-[1.02]">
+            <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
                 <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">SL Rate</div>
                 <div id="s-sl" class="text-2xl font-bold text-brand-red font-mono">-</div>
             </div>
-            <div class="glass rounded-xl border border-gray-800/50 dark:border-gray-800/50 p-4 text-center transition-all duration-200 hover:scale-[1.02]">
+            <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
                 <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">BE Rate</div>
                 <div id="s-be" class="text-2xl font-bold text-brand-yellow font-mono">-</div>
             </div>
-            <div class="glass rounded-xl border border-gray-800/50 dark:border-gray-800/50 p-4 text-center transition-all duration-200 hover:scale-[1.02]">
+            <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
                 <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">Ort. R:R</div>
                 <div id="s-rr" class="text-2xl font-bold text-brand-blue font-mono">-</div>
             </div>
-            <div class="glass rounded-xl border border-gray-800/50 dark:border-gray-800/50 p-4 text-center transition-all duration-200 hover:scale-[1.02]">
+            <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
                 <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">Toplam Fee</div>
                 <div id="s-fees" class="text-2xl font-bold text-brand-red font-mono">-</div>
             </div>
@@ -174,7 +192,7 @@
         <!-- ── PnL Chart ── -->
         <section id="pnl-chart-wrap" class="glass rounded-xl border border-gray-800/50 dark:border-gray-800/50 p-4 sm:p-5">
             <div class="flex items-center justify-between mb-3">
-                <h2 class="text-sm font-semibold text-gray-400 dark:text-gray-400 uppercase tracking-wider">Equity Curve</h2>
+                <h2 class="text-sm font-bold text-gray-300 dark:text-gray-300 uppercase tracking-widest">Equity Curve</h2>
                 <span id="pnl-chart-label" class="text-xs text-gray-500"></span>
             </div>
             <div class="h-48 sm:h-56 lg:h-64">
@@ -184,40 +202,45 @@
 
         <!-- ── Concept Breakdown ── -->
         <section>
-            <h2 class="text-sm font-semibold text-gray-400 dark:text-gray-400 uppercase tracking-wider mb-3">Strateji Performansi</h2>
+            <h2 class="text-sm font-bold text-gray-300 dark:text-gray-300 uppercase tracking-widest mb-3">Strateji Performansi</h2>
             <div id="concept-row" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
         </section>
 
         <!-- ── Signals Section ── -->
         <section>
-            <div class="flex flex-wrap items-center gap-2 mb-4">
+            <div class="flex flex-wrap items-center gap-2 mb-3">
                 <button class="filter-btn active px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200" data-status="all">Hepsi</button>
                 <button class="filter-btn px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200" data-status="active">Aktif</button>
                 <button class="filter-btn px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200" data-status="tp_hit">TP Hit</button>
                 <button class="filter-btn px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200" data-status="sl_hit">SL Hit</button>
                 <button class="filter-btn px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200" data-status="breakeven">Breakeven</button>
                 <button class="filter-btn px-4 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200" data-status="expired">Expired</button>
+                <span class="w-px h-5 bg-gray-700/50 mx-1"></span>
+                <button class="time-btn active px-3 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200" data-hours="0">Tumu</button>
+                <button class="time-btn px-3 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200" data-hours="24">24s</button>
+                <button class="time-btn px-3 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200" data-hours="168">1H</button>
+                <button class="time-btn px-3 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200" data-hours="720">1A</button>
             </div>
             <div class="glass rounded-xl border border-gray-800/50 dark:border-gray-800/50 overflow-x-auto">
                 <table class="w-full text-sm">
                     <thead>
-                        <tr class="text-xs uppercase tracking-wider text-gray-500 dark:text-gray-500 border-b border-gray-800/50">
-                            <th class="px-3 py-3 text-left font-semibold">#</th>
-                            <th class="px-2 py-3 text-left font-semibold"></th>
-                            <th class="px-3 py-3 text-left font-semibold">Pair</th>
-                            <th class="px-3 py-3 text-left font-semibold hidden md:table-cell">TF</th>
-                            <th class="px-3 py-3 text-left font-semibold">Yon</th>
-                            <th class="px-3 py-3 text-left font-semibold hidden sm:table-cell">Konsept</th>
-                            <th class="px-3 py-3 text-left font-semibold hidden md:table-cell">Giris</th>
-                            <th class="px-3 py-3 text-left font-semibold hidden md:table-cell">Fiyat</th>
-                            <th class="px-3 py-3 text-left font-semibold hidden lg:table-cell">Stop</th>
-                            <th class="px-3 py-3 text-left font-semibold hidden lg:table-cell">TP1</th>
-                            <th class="px-3 py-3 text-left font-semibold hidden lg:table-cell">TP2</th>
-                            <th class="px-3 py-3 text-left font-semibold hidden md:table-cell">R:R</th>
-                            <th class="px-3 py-3 text-left font-semibold hidden md:table-cell">Guven</th>
-                            <th class="px-3 py-3 text-left font-semibold">Durum</th>
-                            <th class="px-3 py-3 text-left font-semibold">PnL</th>
-                            <th class="px-3 py-3 text-left font-semibold">Zaman</th>
+                        <tr class="text-[11px] uppercase tracking-widest text-gray-400 dark:text-gray-400 border-b-2 border-surface-border bg-surface-card/50">
+                            <th class="px-3 py-3.5 text-left font-bold">#</th>
+                            <th class="px-2 py-3.5 text-left font-bold"></th>
+                            <th class="px-3 py-3.5 text-left font-bold">Pair</th>
+                            <th class="px-3 py-3.5 text-left font-bold hidden md:table-cell">TF</th>
+                            <th class="px-3 py-3.5 text-left font-bold">Yon</th>
+                            <th class="px-3 py-3.5 text-left font-bold hidden sm:table-cell">Konsept</th>
+                            <th class="px-3 py-3.5 text-left font-bold hidden md:table-cell">Giris</th>
+                            <th class="px-3 py-3.5 text-left font-bold hidden md:table-cell">Fiyat</th>
+                            <th class="px-3 py-3.5 text-left font-bold hidden lg:table-cell">Stop</th>
+                            <th class="px-3 py-3.5 text-left font-bold hidden lg:table-cell">TP1</th>
+                            <th class="px-3 py-3.5 text-left font-bold hidden lg:table-cell">TP2</th>
+                            <th class="px-3 py-3.5 text-left font-bold hidden md:table-cell">R:R</th>
+                            <th class="px-3 py-3.5 text-left font-bold hidden md:table-cell">Skor</th>
+                            <th class="px-3 py-3.5 text-left font-bold">Durum</th>
+                            <th class="px-3 py-3.5 text-left font-bold">PnL</th>
+                            <th class="px-3 py-3.5 text-left font-bold">Zaman</th>
                         </tr>
                     </thead>
                     <tbody id="signals-body">
@@ -349,6 +372,7 @@
     <script>
     // ── Constants ──
     let currentFilter = 'all';
+    let currentTimeHours = 0;
     let signalCache = [];
     let pnlChart = null;
     let pnlRefreshCounter = 0;
@@ -574,6 +598,34 @@
         });
     });
 
+    // ── Time Filter Buttons ──
+    document.querySelectorAll('.time-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('.time-btn').forEach(b => {
+                b.classList.remove('active');
+                styleTimeBtn(b, false);
+            });
+            btn.classList.add('active');
+            styleTimeBtn(btn, true);
+            currentTimeHours = parseInt(btn.dataset.hours) || 0;
+            loadSignals();
+            loadStats();
+            loadConcepts();
+        });
+    });
+
+    function styleTimeBtn(btn, active) {
+        const isDark = document.documentElement.classList.contains('dark');
+        if (active) {
+            btn.className = `time-btn active px-3 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 ${isDark ? 'bg-indigo-500/20 text-indigo-400 border-indigo-500/30' : 'bg-indigo-50 text-indigo-600 border-indigo-200'}`;
+        } else {
+            btn.className = `time-btn px-3 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 ${isDark ? 'bg-gray-800/30 text-gray-400 border-gray-700/50 hover:bg-gray-700/30' : 'bg-gray-100 text-gray-500 border-gray-200 hover:bg-gray-200'}`;
+        }
+    }
+
+    // Style time buttons on init
+    document.querySelectorAll('.time-btn').forEach(b => styleTimeBtn(b, b.classList.contains('active')));
+
     // ── Load Status ──
     async function loadStatus() {
         try {
@@ -594,7 +646,9 @@
     // ── Load Stats ──
     async function loadStats() {
         try {
-            const res = await fetch('/api/stats');
+            let statsUrl = '/api/stats';
+            if (currentTimeHours > 0) statsUrl += `?hours=${currentTimeHours}`;
+            const res = await fetch(statsUrl);
             const s = await res.json();
             document.getElementById('s-total').textContent = s.total || 0;
             document.getElementById('s-active').textContent = s.active || 0;
@@ -734,7 +788,9 @@
     // ── Concept Stats ──
     async function loadConcepts() {
         try {
-            const res = await fetch('/api/stats/concepts');
+            let conceptsUrl = '/api/stats/concepts';
+            if (currentTimeHours > 0) conceptsUrl += `?hours=${currentTimeHours}`;
+            const res = await fetch(conceptsUrl);
             const data = await res.json();
             renderConcepts(data.concepts || []);
         } catch (e) { }
@@ -771,9 +827,10 @@
     // ── Load Signals ──
     async function loadSignals() {
         try {
-            const url = currentFilter === 'all'
+            let url = currentFilter === 'all'
                 ? '/api/signals?limit=100'
                 : `/api/signals?status=${currentFilter}&limit=100`;
+            if (currentTimeHours > 0) url += `&hours=${currentTimeHours}`;
             const res = await fetch(url);
             const data = await res.json();
             signalCache = data.signals || [];

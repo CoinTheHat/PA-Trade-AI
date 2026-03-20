@@ -66,13 +66,15 @@ class DashboardServer:
             return web.Response(text="Dashboard not found", status=404)
 
     async def _api_signals(self, request: web.Request) -> web.Response:
-        """GET /api/signals?status=active&limit=50&offset=0"""
+        """GET /api/signals?status=active&limit=50&offset=0&hours=24"""
         status = request.query.get("status")
         limit = int(request.query.get("limit", 50))
         offset = int(request.query.get("offset", 0))
+        hours_raw = request.query.get("hours")
+        hours = int(hours_raw) if hours_raw is not None else None
 
-        signals = await self.signal_tracker.get_signals(status=status, limit=limit, offset=offset)
-        total = await self.signal_tracker.get_signal_count(status=status)
+        signals = await self.signal_tracker.get_signals(status=status, limit=limit, offset=offset, hours=hours)
+        total = await self.signal_tracker.get_signal_count(status=status, hours=hours)
 
         # Attach real-time current market price for active trades
         if signals:
@@ -101,13 +103,17 @@ class DashboardServer:
         return web.json_response({"signals": signals, "total": total})
 
     async def _api_stats(self, request: web.Request) -> web.Response:
-        """GET /api/stats — overall signal performance."""
-        stats = await self.signal_tracker.get_stats()
+        """GET /api/stats?hours=24 — overall signal performance."""
+        hours_raw = request.query.get("hours")
+        hours = int(hours_raw) if hours_raw is not None else None
+        stats = await self.signal_tracker.get_stats(hours=hours)
         return web.json_response(stats)
 
     async def _api_concept_stats(self, request: web.Request) -> web.Response:
-        """GET /api/stats/concepts — per-concept performance breakdown."""
-        concepts = await self.signal_tracker.get_concept_stats()
+        """GET /api/stats/concepts?hours=24 — per-concept performance breakdown."""
+        hours_raw = request.query.get("hours")
+        hours = int(hours_raw) if hours_raw is not None else None
+        concepts = await self.signal_tracker.get_concept_stats(hours=hours)
         return web.json_response({"concepts": concepts})
 
     async def _api_chart(self, request: web.Request) -> web.Response:
