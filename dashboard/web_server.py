@@ -258,6 +258,9 @@ class DashboardServer:
 
             outcome_stats = {
                 "wins": nm_wins,
+                "tp1": nm_tp1,
+                "tp2": nm_tp2,
+                "be": nm_be,
                 "losses": nm_losses,
                 "active": nm_active,
                 "expired": nm_expired,

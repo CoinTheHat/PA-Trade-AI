@@ -1122,7 +1122,9 @@
             const totalRColor = totalR >= 0 ? 'text-brand-green' : 'text-brand-red';
             statsEl.innerHTML = `
                 <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">NM Win Rate</div><div class="text-xl font-bold ${nmWrColor} font-mono">${nmWr}%</div></div>
-                <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">TP Hit</div><div class="text-xl font-bold text-brand-green font-mono">${(os.wins||0) + tp2Count}</div></div>
+                <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">TP2</div><div class="text-xl font-bold text-brand-green font-mono">${os.tp2||0}</div></div>
+                <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">TP1</div><div class="text-xl font-bold text-emerald-400 font-mono">${os.tp1||0}</div></div>
+                <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">BE</div><div class="text-xl font-bold text-brand-blue font-mono">${os.be||0}</div></div>
                 <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">SL Hit</div><div class="text-xl font-bold text-brand-red font-mono">${os.losses||0}</div></div>
                 <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">Entry Bekl.</div><div class="text-xl font-bold text-brand-yellow font-mono">${os.active||0}</div></div>
                 <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">Toplam PnL</div><div class="text-xl font-bold ${totalRColor} font-mono">${totalR >= 0 ? '+' : ''}${totalR.toFixed(2)}R</div></div>
