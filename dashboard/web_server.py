@@ -21,27 +21,52 @@ _START_TIME = time.time()
 _API_KEY = os.environ.get("DASHBOARD_API_KEY", "")
 
 
+_LOGIN_HTML = """<!DOCTYPE html>
+<html lang="tr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TradeAI Login</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0e17;color:#e2e8f0;font-family:Inter,system-ui,sans-serif}
+.box{background:#111827;border:1px solid #1e293b;border-radius:16px;padding:40px;width:340px;text-align:center;box-shadow:0 4px 24px rgba(0,0,0,0.4)}
+h2{margin:0 0 8px;font-size:20px;background:linear-gradient(135deg,#0ea5e9,#6366f1);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+p{color:#64748b;font-size:13px;margin:0 0 24px}
+input{width:100%;box-sizing:border-box;padding:12px 16px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;font-size:14px;outline:none;margin-bottom:16px}
+input:focus{border-color:#6366f1}
+button{width:100%;padding:12px;border:none;border-radius:8px;background:linear-gradient(135deg,#0ea5e9,#6366f1);color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+button:hover{opacity:0.9}
+.err{color:#ef4444;font-size:12px;margin-top:8px;display:none}
+</style></head><body>
+<div class="box">
+<h2>TradeAI Dashboard</h2>
+<p>Devam etmek için API key girin</p>
+<form id="f"><input type="password" id="k" placeholder="API Key" autofocus>
+<button type="submit">Giriş</button>
+<div class="err" id="e">Yanlış key</div></form>
+<script>
+document.getElementById('f').onsubmit=async function(ev){
+  ev.preventDefault();
+  const k=document.getElementById('k').value.trim();
+  if(!k)return;
+  const r=await fetch('/api/status',{headers:{'Authorization':'Bearer '+k}});
+  if(r.ok){localStorage.setItem('dash_key',k);location.href='/?auth=1';}
+  else{document.getElementById('e').style.display='block';}
+};
+// Auto-login if key saved
+const sk=localStorage.getItem('dash_key');
+if(sk){fetch('/api/status',{headers:{'Authorization':'Bearer '+sk}}).then(r=>{if(r.ok)location.href='/?auth=1';});}
+</script>
+</div></body></html>"""
+
+
 @web.middleware
 async def _auth_middleware(request: web.Request, handler):
-    """Check auth on all routes when DASHBOARD_API_KEY is set.
+    """Auth middleware: Bearer token on /api/*, login page on /.
 
-    - /         → requires ?key=<key> query param (browser access)
-    - /api/*    → requires Authorization: Bearer <key> header (JS fetch)
+    Browser flow: / shows login → key saved to localStorage → JS uses Bearer header.
     """
     if not _API_KEY:
         return await handler(request)
 
-    # Index page: check ?key= query param
-    if request.path == "/":
-        if request.query.get("key") != _API_KEY:
-            return web.Response(
-                text="<h2>Dashboard erişimi için key gerekli</h2><p>URL: /?key=YOUR_KEY</p>",
-                content_type="text/html",
-                status=401,
-            )
-        return await handler(request)
-
-    # API routes: check Bearer token
+    # API routes: check Bearer token header
     if request.path.startswith("/api/"):
         auth = request.headers.get("Authorization", "")
         if auth != f"Bearer {_API_KEY}":
@@ -89,18 +114,21 @@ class DashboardServer:
         logger.info("Dashboard server started on port %d", self.port)
 
     async def _index(self, request: web.Request) -> web.Response:
-        """Serve the dashboard HTML page (inject API key via meta tag)."""
+        """Serve login page or dashboard based on auth state.
+
+        When DASHBOARD_API_KEY is set, serves login HTML first.
+        The login JS validates the key via /api/status, saves to localStorage,
+        then reloads. On reload, the JS auto-redirects to /?auth=1.
+        When ?auth=1 is present, serve the real dashboard.
+        """
+        # If auth enabled and no ?auth=1 param, show login page
+        if _API_KEY and request.query.get("auth") != "1":
+            return web.Response(text=_LOGIN_HTML, content_type="text/html")
+
         html_path = os.path.join(os.path.dirname(__file__), "index.html")
         try:
             with open(html_path, "r", encoding="utf-8") as f:
-                html = f.read()
-            # Inject API key so JS fetch calls can authenticate
-            if _API_KEY:
-                html = html.replace(
-                    '<meta charset="UTF-8">',
-                    f'<meta charset="UTF-8">\n    <meta name="api-key" content="{_API_KEY}">',
-                )
-            return web.Response(text=html, content_type="text/html")
+                return web.Response(text=f.read(), content_type="text/html")
         except FileNotFoundError:
             return web.Response(text="Dashboard not found", status=404)
 

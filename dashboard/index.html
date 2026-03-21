@@ -378,11 +378,16 @@
     let pnlRefreshCounter = 0;
 
     // ── Auth ──
-    const _apiKey = document.querySelector('meta[name="api-key"]')?.content || '';
+    const _apiKey = localStorage.getItem('dash_key') || '';
     function apiFetch(url) {
         const opts = {};
         if (_apiKey) opts.headers = { 'Authorization': 'Bearer ' + _apiKey };
         return fetch(url, opts);
+    }
+    // If API calls start failing (key expired/changed), redirect to login
+    function authCheck(res) {
+        if (res.status === 401) { localStorage.removeItem('dash_key'); location.href = '/'; }
+        return res;
     }
 
     const CONCEPT_DISPLAY = {
