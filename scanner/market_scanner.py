@@ -258,21 +258,19 @@ class MarketScanner:
         else:
             expiry = SETUP_EXPIRY_FOREX if market_type == "forex" else SETUP_EXPIRY_CRYPTO
 
-        # Use real zone boundaries from PA Engine if available
-        meta = signal.metadata or {}
-        if meta.get("zone_top") and meta.get("zone_bottom"):
-            zone_low = meta["zone_bottom"]
-            zone_high = meta["zone_top"]
-        else:
-            buffer_pct = (
-                self.config.get("entry_zone_buffer_pct_forex", ZONE_BUFFER_PCT_FOREX)
-                if market_type == "forex"
-                else self.config.get("entry_zone_buffer_pct", ZONE_BUFFER_PCT_CRYPTO)
-            )
-            zone_low, zone_high = derive_entry_zone(
-                signal.entry_price, signal.stop_loss, signal.direction,
-                market_type, buffer_pct,
-            )
+        # Entry zone: buffer around entry_price (NOT the OB/FVG zone).
+        # OB/FVG zone boundaries stay in metadata for reference, but entry
+        # depth adjustments (0.25 displacement, 0.75 FVG) can place the entry
+        # outside the structural zone, so we always derive from entry_price.
+        buffer_pct = (
+            self.config.get("entry_zone_buffer_pct_forex", ZONE_BUFFER_PCT_FOREX)
+            if market_type == "forex"
+            else self.config.get("entry_zone_buffer_pct", ZONE_BUFFER_PCT_CRYPTO)
+        )
+        zone_low, zone_high = derive_entry_zone(
+            signal.entry_price, signal.stop_loss, signal.direction,
+            market_type, buffer_pct,
+        )
 
         setup_id = f"{signal.pair}_{signal.direction}_{signal.strategy_name}_{int(now)}"
 
