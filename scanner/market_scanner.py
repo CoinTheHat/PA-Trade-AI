@@ -978,34 +978,14 @@ class MarketScanner:
             pa_result = pa_engine.scan(df_dict, pair, config.get("market_type", "crypto"), btc_df=btc_df, force=force_entry)
 
             # Save filtered (near-miss) setups to DB for analysis (with dedup)
-            if pa_result.filtered_matches and self.db and self.db.is_connected:
+            if pa_result.filtered_matches:
                 for fm in pa_result.filtered_matches:
-                    try:
-                        import json as _json
-                        # Dedup: skip if same pair+concept+direction inserted in last 4 hours
-                        existing = await self.db.fetch_one(
-                            """SELECT id FROM filtered_signals
-                               WHERE pair=$1 AND concept=$2 AND direction=$3
-                               AND created_at > NOW() - INTERVAL '4 hours'
-                               LIMIT 1""",
-                            fm.pair, fm.concept, fm.direction,
-                        )
-                        if existing:
-                            continue
-                        await self.db.execute(
-                            """INSERT INTO filtered_signals
-                               (pair, concept, direction, score, risk_reward,
-                                entry_price, stop_loss, take_profit,
-                                reason, confirmation, timeframe, metadata)
-                               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)""",
-                            fm.pair, fm.concept, fm.direction, fm.score,
-                            fm.risk_reward, fm.entry_price, fm.stop_loss,
-                            _json.dumps(fm.take_profit) if fm.take_profit else None,
-                            fm.reason, fm.confirmation, fm.timeframe,
-                            _json.dumps(fm.metadata) if fm.metadata else None,
-                        )
-                    except Exception as e:
-                        logger.warning("filtered_signal insert failed: %s", e)
+                    await self._save_filtered_signal(
+                        fm.pair, fm.concept, fm.direction, fm.score,
+                        fm.risk_reward, fm.entry_price, fm.stop_loss,
+                        fm.take_profit, fm.reason, fm.confirmation,
+                        fm.timeframe, fm.metadata,
+                    )
 
             if pa_result.best_match:
                 match = pa_result.best_match
@@ -2084,38 +2064,20 @@ class MarketScanner:
                                     signal.pair, signal.strategy_name, zone_age_h, ZONE_DEDUP_HOURS,
                                 )
                                 # Save to near misses for zone dedup analysis
-                                if self.db and self.db.is_connected:
-                                    try:
-                                        import json as _json
-                                        concept = signal.metadata.get("concept", "") if signal.metadata else ""
-                                        # Dedup: skip if same pair+concept+direction inserted in last 4 hours
-                                        _zd_dup = await self.db.fetch_one(
-                                            """SELECT id FROM filtered_signals
-                                               WHERE pair=$1 AND concept=$2 AND direction=$3
-                                               AND created_at > NOW() - INTERVAL '4 hours'
-                                               LIMIT 1""",
-                                            signal.pair, concept, signal.direction,
-                                        )
-                                        if _zd_dup:
-                                            break
-                                        await self.db.execute(
-                                            """INSERT INTO filtered_signals
-                                               (pair, concept, direction, score, risk_reward,
-                                                entry_price, stop_loss, take_profit,
-                                                reason, confirmation, timeframe, metadata)
-                                               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)""",
-                                            signal.pair, concept, signal.direction,
-                                            signal.confidence_score, signal.risk_reward,
-                                            signal.entry_price, signal.stop_loss,
-                                            _json.dumps(signal.take_profit) if signal.take_profit else None,
-                                            f"zone_dedup_{zone_age_h:.1f}h",
-                                            signal.metadata.get("confirmation", "") if signal.metadata else "",
-                                            signal.timeframe or "",
-                                            _json.dumps({"zone_fp": zone_fp, "zone_age_h": round(zone_age_h, 2),
-                                                         "score_breakdown": signal.confidence_breakdown}) if signal.confidence_breakdown else None,
-                                        )
-                                    except Exception as e:
-                                        logger.warning("zone_dedup filtered_signal insert failed: %s", e)
+                                concept = signal.metadata.get("concept", "") if signal.metadata else ""
+                                saved = await self._save_filtered_signal(
+                                    signal.pair, concept, signal.direction,
+                                    signal.confidence_score, signal.risk_reward,
+                                    signal.entry_price, signal.stop_loss,
+                                    signal.take_profit,
+                                    f"zone_dedup_{zone_age_h:.1f}h",
+                                    signal.metadata.get("confirmation", "") if signal.metadata else "",
+                                    signal.timeframe or "",
+                                    {"zone_fp": zone_fp, "zone_age_h": round(zone_age_h, 2),
+                                     "score_breakdown": signal.confidence_breakdown} if signal.confidence_breakdown else None,
+                                )
+                                if not saved:
+                                    pass  # dedup or error — already logged
                                 break
                             else:
                                 # Window expired — allow re-entry
@@ -2603,6 +2565,54 @@ class MarketScanner:
             logger.debug("LimitWatcher re-analysis error for %s: %s", pair, e)
             return True  # error = optimistic pass
 
+    async def _save_filtered_signal(
+        self,
+        pair: str,
+        concept: str,
+        direction: str,
+        score: float,
+        risk_reward: float,
+        entry_price: float,
+        stop_loss: float,
+        take_profit=None,
+        reason: str = "",
+        confirmation: str = "",
+        timeframe: str = "",
+        metadata=None,
+    ) -> bool:
+        """Save a filtered (near-miss) signal to DB with 4h dedup.
+
+        Returns True if saved, False if duplicate or error.
+        """
+        if not self.db or not self.db.is_connected:
+            return False
+        try:
+            existing = await self.db.fetch_one(
+                """SELECT id FROM filtered_signals
+                   WHERE pair=$1 AND concept=$2 AND direction=$3
+                   AND created_at > NOW() - INTERVAL '4 hours'
+                   LIMIT 1""",
+                pair, concept, direction,
+            )
+            if existing:
+                return False
+            await self.db.execute(
+                """INSERT INTO filtered_signals
+                   (pair, concept, direction, score, risk_reward,
+                    entry_price, stop_loss, take_profit,
+                    reason, confirmation, timeframe, metadata)
+                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)""",
+                pair, concept, direction, score, risk_reward,
+                entry_price, stop_loss,
+                json.dumps(take_profit) if take_profit else None,
+                reason, confirmation, timeframe,
+                json.dumps(metadata) if metadata else None,
+            )
+            return True
+        except Exception as e:
+            logger.warning("filtered_signal insert failed: %s", e)
+            return False
+
     async def _signal_outcome_loop(self) -> None:
         """Periodically check active signals for TP/SL outcomes."""
         _cycle = 0
@@ -3082,8 +3092,7 @@ class MarketScanner:
             sl = row["stop_loss"]
             tps = row["take_profit"]  # JSONB → list or None
             if isinstance(tps, str):
-                import json as _json
-                tps = _json.loads(tps)
+                tps = json.loads(tps)
             tp1 = tps[0] if tps and len(tps) > 0 else None
             outcome = row["outcome"]
             highest_rr = row["highest_rr"] or 0
