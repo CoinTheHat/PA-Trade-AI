@@ -156,35 +156,35 @@
         <section id="stats-section" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
             <!-- PnL Hero Card -->
             <div id="pnl-card" class="col-span-2 glass pnl-hero-glow rounded-xl border border-brand-blue/20 dark:border-brand-blue/20 p-5 text-center transition-all duration-200 hover:scale-[1.02]">
-                <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">Net PnL</div>
+                <div class="text-xs font-semibold tracking-wider text-gray-400 dark:text-gray-400 mb-1">NET PNL</div>
                 <div id="s-pnl" class="text-3xl sm:text-4xl font-extrabold font-mono">-</div>
             </div>
             <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
-                <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">Toplam Sinyal</div>
+                <div class="text-xs font-semibold tracking-wider text-gray-400 dark:text-gray-400 mb-1">TOPLAM SINYAL</div>
                 <div id="s-total" class="text-2xl font-bold text-brand-blue font-mono">-</div>
             </div>
             <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
-                <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">Aktif</div>
+                <div class="text-xs font-semibold tracking-wider text-gray-400 dark:text-gray-400 mb-1">AKTIF</div>
                 <div id="s-active" class="text-2xl font-bold text-brand-yellow font-mono">-</div>
             </div>
             <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
-                <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">Win Rate</div>
+                <div class="text-xs font-semibold tracking-wider text-gray-400 dark:text-gray-400 mb-1">WIN RATE</div>
                 <div id="s-tp1" class="text-2xl font-bold text-brand-green font-mono">-</div>
             </div>
             <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
-                <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">SL Rate</div>
+                <div class="text-xs font-semibold tracking-wider text-gray-400 dark:text-gray-400 mb-1">SL RATE</div>
                 <div id="s-sl" class="text-2xl font-bold text-brand-red font-mono">-</div>
             </div>
             <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
-                <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">BE Rate</div>
+                <div class="text-xs font-semibold tracking-wider text-gray-400 dark:text-gray-400 mb-1">BE RATE</div>
                 <div id="s-be" class="text-2xl font-bold text-brand-yellow font-mono">-</div>
             </div>
             <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
-                <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">Ort. R:R</div>
+                <div class="text-xs font-semibold tracking-wider text-gray-400 dark:text-gray-400 mb-1">ORT. R:R</div>
                 <div id="s-rr" class="text-2xl font-bold text-brand-blue font-mono">-</div>
             </div>
             <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
-                <div class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400 mb-1">Toplam Fee</div>
+                <div class="text-xs font-semibold tracking-wider text-gray-400 dark:text-gray-400 mb-1">TOPLAM FEE</div>
                 <div id="s-fees" class="text-2xl font-bold text-brand-red font-mono">-</div>
             </div>
         </section>
@@ -192,7 +192,15 @@
         <!-- ── PnL Chart ── -->
         <section id="pnl-chart-wrap" class="glass rounded-xl border border-gray-800/50 dark:border-gray-800/50 p-4 sm:p-5">
             <div class="flex items-center justify-between mb-3">
-                <h2 class="text-sm font-bold text-gray-300 dark:text-gray-300 uppercase tracking-widest">Equity Curve</h2>
+                <div class="flex items-center gap-3">
+                    <h2 class="text-sm font-bold text-gray-300 dark:text-gray-300 tracking-widest">EQUITY CURVE</h2>
+                    <div id="pnl-range-btns" class="flex gap-1">
+                        <button data-range="24h" class="px-2 py-0.5 text-[10px] font-medium rounded bg-gray-800 text-gray-400 hover:text-white transition-colors">24H</button>
+                        <button data-range="7d" class="px-2 py-0.5 text-[10px] font-medium rounded bg-gray-800 text-gray-400 hover:text-white transition-colors">1W</button>
+                        <button data-range="30d" class="px-2 py-0.5 text-[10px] font-medium rounded bg-gray-800 text-gray-400 hover:text-white transition-colors">1M</button>
+                        <button data-range="all" class="px-2 py-0.5 text-[10px] font-medium rounded bg-indigo-600 text-white transition-colors">ALL</button>
+                    </div>
+                </div>
                 <span id="pnl-chart-label" class="text-xs text-gray-500"></span>
             </div>
             <div class="h-48 sm:h-56 lg:h-64">
@@ -202,7 +210,7 @@
 
         <!-- ── Concept Breakdown ── -->
         <section>
-            <h2 class="text-sm font-bold text-gray-300 dark:text-gray-300 uppercase tracking-widest mb-3">Strateji Performansı</h2>
+            <h2 class="text-sm font-bold text-gray-300 dark:text-gray-300 tracking-widest mb-3">STRATEJI PERFORMANSI</h2>
             <div id="concept-row" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
         </section>
 
@@ -256,7 +264,7 @@
                 <svg id="shadow-chevron" class="w-4 h-4 text-gray-500 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
                 </svg>
-                <h2 class="text-sm font-semibold text-gray-400 uppercase tracking-wider group-hover:text-gray-300 transition-colors">Shadow Positions</h2>
+                <h2 class="text-sm font-semibold text-gray-400 tracking-wider group-hover:text-gray-300 transition-colors">SHADOW POSITIONS</h2>
                 <span id="shadow-count" class="text-xs text-brand-purple font-semibold"></span>
             </button>
             <div id="shadow-content" class="section-content">
@@ -312,7 +320,7 @@
                     <svg id="nm-chevron" class="w-4 h-4 text-gray-500 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
                     </svg>
-                    <h2 class="text-sm font-semibold text-gray-400 uppercase tracking-wider group-hover:text-gray-300 transition-colors">Near Misses</h2>
+                    <h2 class="text-sm font-semibold text-gray-400 tracking-wider group-hover:text-gray-300 transition-colors">NEAR MISSES</h2>
                     <span id="nm-count" class="text-xs text-brand-yellow font-semibold"></span>
                 </button>
                 <select id="nm-hours" class="ml-auto bg-gray-900/50 dark:bg-gray-900/50 text-gray-300 border border-gray-700/50 rounded-lg px-3 py-1 text-xs font-medium focus:outline-none focus:border-brand-blue">
@@ -481,8 +489,8 @@
 
         // Card labels
         document.querySelectorAll('#stats-section .text-xs').forEach(el => {
-            if (el.classList.contains('uppercase')) {
-                el.className = `text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-gray-400' : 'text-gray-500'} mb-1`;
+            if (el.classList.contains('tracking-wider') && el.classList.contains('mb-1')) {
+                el.className = `text-xs font-semibold tracking-wider ${isDark ? 'text-gray-400' : 'text-gray-500'} mb-1`;
             }
         });
 
@@ -719,11 +727,43 @@
     }
 
     // ── PnL Chart ──
+    let _allTrades = [];  // cached for range filter
+    let _pnlRange = 'all';
+
+    function _filterTradesByRange(trades, range) {
+        if (range === 'all' || !trades.length) return trades;
+        const now = new Date();
+        let cutoff;
+        if (range === '24h') cutoff = new Date(now - 24 * 60 * 60 * 1000);
+        else if (range === '7d') cutoff = new Date(now - 7 * 24 * 60 * 60 * 1000);
+        else if (range === '30d') cutoff = new Date(now - 30 * 24 * 60 * 60 * 1000);
+        else return trades;
+        const filtered = trades.filter(t => new Date(t.date) >= cutoff);
+        // Recalculate cumulative PnL from the filtered start
+        let cum = 0;
+        return filtered.map(t => ({ ...t, cumulative_pnl_r: (cum += t.pnl_r) }));
+    }
+
+    // Range button click handlers
+    document.getElementById('pnl-range-btns').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-range]');
+        if (!btn) return;
+        _pnlRange = btn.dataset.range;
+        // Update button styles
+        document.querySelectorAll('#pnl-range-btns button').forEach(b => {
+            b.className = b === btn
+                ? 'px-2 py-0.5 text-[10px] font-medium rounded bg-indigo-600 text-white transition-colors'
+                : 'px-2 py-0.5 text-[10px] font-medium rounded bg-gray-800 text-gray-400 hover:text-white transition-colors';
+        });
+        renderPnlChart([], _filterTradesByRange(_allTrades, _pnlRange));
+    });
+
     async function loadPnlHistory() {
         try {
             const res = await apiFetch('/api/stats/pnl-history');
             const data = await res.json();
-            renderPnlChart(data.daily || [], data.trades || []);
+            _allTrades = data.trades || [];
+            renderPnlChart(data.daily || [], _filterTradesByRange(_allTrades, _pnlRange));
         } catch (e) {
             document.getElementById('pnl-chart-label').textContent = 'Veri yüklenemedi';
         }
@@ -1068,12 +1108,12 @@
         const cardCls = `glass rounded-xl border ${isDark ? 'border-gray-800/50 bg-gray-900/30' : 'border-gray-200 bg-white/60'} p-3 text-center`;
 
         statsEl.innerHTML = `
-            <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">Shadow WR</div><div class="text-xl font-bold ${wrColor} font-mono">${wr}%</div></div>
-            <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">Wins</div><div class="text-xl font-bold text-brand-green font-mono">${s.wins||0}</div></div>
-            <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">Losses</div><div class="text-xl font-bold text-brand-red font-mono">${s.losses||0}</div></div>
-            <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">Aktif</div><div class="text-xl font-bold text-brand-yellow font-mono">${s.active_count||0}</div></div>
-            <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">Ort Win R:R</div><div class="text-xl font-bold text-brand-blue font-mono">${s.avg_win_rr ? s.avg_win_rr + 'R' : '-'}</div></div>
-            <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">Karar</div><div class="text-sm font-bold ${wrColor}">${verdict}</div></div>
+            <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">SHADOW WR</div><div class="text-xl font-bold ${wrColor} font-mono">${wr}%</div></div>
+            <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">WINS</div><div class="text-xl font-bold text-brand-green font-mono">${s.wins||0}</div></div>
+            <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">LOSSES</div><div class="text-xl font-bold text-brand-red font-mono">${s.losses||0}</div></div>
+            <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">AKTIF</div><div class="text-xl font-bold text-brand-yellow font-mono">${s.active_count||0}</div></div>
+            <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">ORT WIN R:R</div><div class="text-xl font-bold text-brand-blue font-mono">${s.avg_win_rr ? s.avg_win_rr + 'R' : '-'}</div></div>
+            <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">KARAR</div><div class="text-sm font-bold ${wrColor}">${verdict}</div></div>
         `;
 
         // Active shadow
@@ -1184,14 +1224,14 @@
             const nmVerdict = nmWr >= 60 ? 'Filtreleri gevşet!' : nmWr < 40 ? 'Filtreler doğru' : 'Sınırda';
             const totalRColor = totalR >= 0 ? 'text-brand-green' : 'text-brand-red';
             statsEl.innerHTML = `
-                <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">NM Win Rate</div><div class="text-xl font-bold ${nmWrColor} font-mono">${nmWr}%</div></div>
-                <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">TP2</div><div class="text-xl font-bold text-brand-green font-mono">${os.tp2||0}</div></div>
-                <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">TP1</div><div class="text-xl font-bold text-emerald-400 font-mono">${os.tp1||0}</div></div>
-                <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">BE</div><div class="text-xl font-bold text-brand-blue font-mono">${os.be||0}</div></div>
-                <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">SL Hit</div><div class="text-xl font-bold text-brand-red font-mono">${os.losses||0}</div></div>
-                <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">Entry Bekl.</div><div class="text-xl font-bold text-brand-yellow font-mono">${os.active||0}</div></div>
-                <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">Toplam PnL</div><div class="text-xl font-bold ${totalRColor} font-mono">${totalR >= 0 ? '+' : ''}${totalR.toFixed(2)}R</div></div>
-                <div class="${cardCls}"><div class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">Karar</div><div class="text-sm font-bold ${nmWrColor}">${nmVerdict}</div></div>
+                <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">NM WIN RATE</div><div class="text-xl font-bold ${nmWrColor} font-mono">${nmWr}%</div></div>
+                <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">TP2</div><div class="text-xl font-bold text-brand-green font-mono">${os.tp2||0}</div></div>
+                <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">TP1</div><div class="text-xl font-bold text-emerald-400 font-mono">${os.tp1||0}</div></div>
+                <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">BE</div><div class="text-xl font-bold text-brand-blue font-mono">${os.be||0}</div></div>
+                <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">SL HIT</div><div class="text-xl font-bold text-brand-red font-mono">${os.losses||0}</div></div>
+                <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">ENTRY BEKL.</div><div class="text-xl font-bold text-brand-yellow font-mono">${os.active||0}</div></div>
+                <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">TOPLAM PNL</div><div class="text-xl font-bold ${totalRColor} font-mono">${totalR >= 0 ? '+' : ''}${totalR.toFixed(2)}R</div></div>
+                <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">KARAR</div><div class="text-sm font-bold ${nmWrColor}">${nmVerdict}</div></div>
             `;
         } else {
             statsEl.innerHTML = '';
