@@ -377,6 +377,14 @@
     let pnlChart = null;
     let pnlRefreshCounter = 0;
 
+    // ── Auth ──
+    const _apiKey = document.querySelector('meta[name="api-key"]')?.content || '';
+    function apiFetch(url) {
+        const opts = {};
+        if (_apiKey) opts.headers = { 'Authorization': 'Bearer ' + _apiKey };
+        return fetch(url, opts);
+    }
+
     const CONCEPT_DISPLAY = {
         'displacement_ob': 'Displacement OB',
         'fvg_retrace': 'FVG Retrace',
@@ -629,7 +637,7 @@
     // ── Load Status ──
     async function loadStatus() {
         try {
-            const res = await fetch('/api/status');
+            const res = await apiFetch('/api/status');
             const d = await res.json();
             const badge = document.getElementById('status-badge');
             const isDark = document.documentElement.classList.contains('dark');
@@ -648,7 +656,7 @@
         try {
             let statsUrl = '/api/stats';
             if (currentTimeHours > 0) statsUrl += `?hours=${currentTimeHours}`;
-            const res = await fetch(statsUrl);
+            const res = await apiFetch(statsUrl);
             const s = await res.json();
             document.getElementById('s-total').textContent = s.total || 0;
             document.getElementById('s-active').textContent = s.active || 0;
@@ -680,7 +688,7 @@
     // ── PnL Chart ──
     async function loadPnlHistory() {
         try {
-            const res = await fetch('/api/stats/pnl-history');
+            const res = await apiFetch('/api/stats/pnl-history');
             const data = await res.json();
             renderPnlChart(data.daily || [], data.trades || []);
         } catch (e) {
@@ -790,7 +798,7 @@
         try {
             let conceptsUrl = '/api/stats/concepts';
             if (currentTimeHours > 0) conceptsUrl += `?hours=${currentTimeHours}`;
-            const res = await fetch(conceptsUrl);
+            const res = await apiFetch(conceptsUrl);
             const data = await res.json();
             renderConcepts(data.concepts || []);
         } catch (e) { }
@@ -831,7 +839,7 @@
                 ? '/api/signals?limit=100'
                 : `/api/signals?status=${currentFilter}&limit=100`;
             if (currentTimeHours > 0) url += `&hours=${currentTimeHours}`;
-            const res = await fetch(url);
+            const res = await apiFetch(url);
             const data = await res.json();
             signalCache = data.signals || [];
             renderSignals(signalCache);
@@ -965,7 +973,7 @@
     // ── Shadow Positions ──
     async function loadShadow() {
         try {
-            const res = await fetch('/api/shadow-positions');
+            const res = await apiFetch('/api/shadow-positions');
             const data = await res.json();
             renderShadow(data);
         } catch (e) {
@@ -1080,7 +1088,7 @@
     async function loadNearMisses() {
         const hours = document.getElementById('nm-hours').value;
         try {
-            const res = await fetch(`/api/near-misses?hours=${hours}`);
+            const res = await apiFetch(`/api/near-misses?hours=${hours}`);
             const data = await res.json();
             renderNearMisses(data);
         } catch (e) {

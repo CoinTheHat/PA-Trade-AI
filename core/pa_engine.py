@@ -731,8 +731,10 @@ class PAEngine:
 
         # BTC correlation
         ctx["btc_trend"] = 0
+        ctx["btc_data_available"] = False
         if btc_df is not None and "trend" in btc_df.columns and len(btc_df) > 0:
             ctx["btc_trend"] = int(btc_df["trend"].iloc[-1])
+            ctx["btc_data_available"] = True
 
         # Premium / Discount via HTF swing range (ICT OTE concept)
         ctx["premium_discount"] = 0  # 0=neutral, 1=discount, -1=premium
@@ -1391,6 +1393,13 @@ class PAEngine:
                     breakdown["btc_conflict"] = "yes"
             else:
                 breakdown["btc_conflict"] = "yes"  # BTC itself, log only
+
+        # ── BTC data unavailable → conservative penalty (altcoins only) ──
+        if market_type == "crypto" and not ctx.get("btc_data_available") and pair != "BTC/USDT":
+            btc_miss_penalty = weights.get("btc_data_missing", -3)
+            if btc_miss_penalty != 0:
+                score += btc_miss_penalty
+                breakdown["btc_data_missing"] = btc_miss_penalty
 
         # ── Confluence: other zones at same level → bonus ──
         conf_count = 0

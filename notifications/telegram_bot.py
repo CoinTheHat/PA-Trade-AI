@@ -286,6 +286,17 @@ class TelegramBot:
         except Exception as e:
             logger.error("Failed to send Telegram message: %s", e)
 
+    # --- Authorization ---
+
+    def _is_authorized(self, update: Update) -> bool:
+        """Check if the message/callback comes from the configured chat_id."""
+        chat = update.effective_chat
+        if chat and chat.id == self.chat_id:
+            return True
+        user = update.effective_user
+        logger.warning("UNAUTHORIZED Telegram access: chat_id=%s user=%s", chat.id if chat else "?", user.username if user else "?")
+        return False
+
     # --- Command Handlers ---
 
     async def _cmd_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -308,6 +319,8 @@ class TelegramBot:
         )
 
     async def _cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
         mode = self.config.get("mode", "signal_only")
         auto = self.config.get("auto_trade", {})
         auto_enabled = auto.get("enabled", False)
@@ -330,6 +343,8 @@ class TelegramBot:
         await update.message.reply_text(text, parse_mode="HTML")
 
     async def _cmd_positions(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
         if not self.exchange:
             await update.message.reply_text("\u274c Exchange bağlı değil.")
             return
@@ -354,6 +369,8 @@ class TelegramBot:
         await update.message.reply_text(text, parse_mode="HTML")
 
     async def _cmd_history(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
         if not self.journal:
             await update.message.reply_text("\u274c Journal yapılandırılmamış.")
             return
@@ -363,6 +380,8 @@ class TelegramBot:
         await update.message.reply_text(text, parse_mode="HTML")
 
     async def _cmd_stats(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
         if not self.journal:
             await update.message.reply_text("\u274c Journal yapılandırılmamış.")
             return
@@ -372,6 +391,8 @@ class TelegramBot:
         await update.message.reply_text(text, parse_mode="HTML")
 
     async def _cmd_pairs(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
         pairs_config = self.config.get("pairs", {})
         crypto = pairs_config.get("crypto", [])
         forex = pairs_config.get("forex", [])
@@ -391,6 +412,8 @@ class TelegramBot:
         await update.message.reply_text(text, parse_mode="HTML")
 
     async def _cmd_balance(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
         if not self.exchange:
             await update.message.reply_text("\u274c Exchange bağlı değil.")
             return
@@ -404,6 +427,8 @@ class TelegramBot:
         await update.message.reply_text(text, parse_mode="HTML")
 
     async def _cmd_close(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
         if not context.args:
             if not self.exchange:
                 await update.message.reply_text("\u274c Exchange bağlı değil.")
@@ -471,6 +496,8 @@ class TelegramBot:
         )
 
     async def _cmd_settings(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
         conf_threshold = self.config.get("confidence_threshold", 60)
         scan_interval = self.config.get("scan_interval", 60)
         auto = self.config.get("auto_trade", {})
@@ -599,6 +626,8 @@ class TelegramBot:
 
     async def _handle_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle plain text messages — treat as coin name and trigger analyze."""
+        if not self._is_authorized(update):
+            return
         text = update.message.text.strip().upper()
 
         if not text or len(text) > 20:
@@ -614,6 +643,8 @@ class TelegramBot:
     # --- Analyze Flow: Command + Callbacks ---
 
     async def _cmd_analyze(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
         if not context.args:
             keyboard = self._build_pair_selection_keyboard("az_")
             await update.message.reply_text(
@@ -679,6 +710,8 @@ class TelegramBot:
             await message.reply_text(f"\u274c Analiz hatasi: {e}")
 
     async def _cmd_autotrade(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
         auto = self.config.get("auto_trade", {})
         current = auto.get("enabled", False)
 
@@ -706,6 +739,8 @@ class TelegramBot:
 
     async def _handle_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Route inline keyboard button presses."""
+        if not self._is_authorized(update):
+            return
         query = update.callback_query
         await query.answer()
 
@@ -1008,6 +1043,4 @@ class TelegramBot:
             await query.message.reply_text(msg, parse_mode="HTML")
         else:
             # Fallback: run fresh analyze if signal not found in pending
-            tf = parts[3] if len(parts) >= 4 else "15m"
-            style = "scalp" if tf in ("5m", "15m") else "daily"
-            await self._run_analyze(query.message, pair, tf, style)
+            await self._run_analyze(query.message, pair)

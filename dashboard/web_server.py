@@ -17,6 +17,19 @@ logger = get_logger(__name__)
 
 _START_TIME = time.time()
 
+# Dashboard API key — set DASHBOARD_API_KEY env var to enable auth
+_API_KEY = os.environ.get("DASHBOARD_API_KEY", "")
+
+
+@web.middleware
+async def _auth_middleware(request: web.Request, handler):
+    """Check Bearer token on /api/* routes when DASHBOARD_API_KEY is set."""
+    if _API_KEY and request.path.startswith("/api/"):
+        auth = request.headers.get("Authorization", "")
+        if auth != f"Bearer {_API_KEY}":
+            return web.json_response({"error": "unauthorized"}, status=401)
+    return await handler(request)
+
 
 class DashboardServer:
     """aiohttp web server for the signal tracking dashboard."""
@@ -26,7 +39,7 @@ class DashboardServer:
         self.signal_tracker = signal_tracker
         self.scanner = scanner
         self.port = port
-        self.app = web.Application()
+        self.app = web.Application(middlewares=[_auth_middleware])
         self._setup_routes()
 
     def _setup_routes(self):
@@ -57,11 +70,18 @@ class DashboardServer:
         logger.info("Dashboard server started on port %d", self.port)
 
     async def _index(self, request: web.Request) -> web.Response:
-        """Serve the dashboard HTML page."""
+        """Serve the dashboard HTML page (inject API key via meta tag)."""
         html_path = os.path.join(os.path.dirname(__file__), "index.html")
         try:
             with open(html_path, "r", encoding="utf-8") as f:
-                return web.Response(text=f.read(), content_type="text/html")
+                html = f.read()
+            # Inject API key so JS fetch calls can authenticate
+            if _API_KEY:
+                html = html.replace(
+                    '<meta charset="UTF-8">',
+                    f'<meta charset="UTF-8">\n    <meta name="api-key" content="{_API_KEY}">',
+                )
+            return web.Response(text=html, content_type="text/html")
         except FileNotFoundError:
             return web.Response(text="Dashboard not found", status=404)
 
@@ -437,7 +457,7 @@ class DashboardServer:
             return web.json_response({"daily": [], "trades": [], "error": str(e)})
 
     async def _api_status(self, request: web.Request) -> web.Response:
-        """GET /api/status — bot health check."""
+        """GET /api/status — bot health check with real connectivity info."""
         uptime_s = int(time.time() - _START_TIME)
         hours, remainder = divmod(uptime_s, 3600)
         minutes, seconds = divmod(remainder, 60)
@@ -451,10 +471,18 @@ class DashboardServer:
             else:
                 pairs_count = len(self.scanner.config.get("pairs", {}).get("crypto", []))
 
+        # Real connectivity checks
+        db_ok = bool(self.db and self.db.is_connected)
+        exchange_ok = bool(self.signal_tracker and self.signal_tracker.exchange)
+
+        status_code = 200 if db_ok else 503
+
         return web.json_response({
             "running": True,
             "uptime": f"{hours}h {minutes}m {seconds}s",
             "scan_count": scan_count,
             "pairs": pairs_count,
+            "db": db_ok,
+            "exchange": exchange_ok,
             "timestamp": datetime.now(timezone.utc).isoformat(),
-        })
+        }, status=status_code)

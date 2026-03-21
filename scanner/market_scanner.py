@@ -971,8 +971,8 @@ class MarketScanner:
                             btc_4h = _resample(btc_15m, "4h")
                             run_core_analysis(btc_4h, swing_length=5, timeframe="4h")
                             btc_df = btc_4h
-                    except Exception:
-                        pass
+                    except Exception as _btc_err:
+                        logger.warning("BTC 4H fetch failed for %s: %s (btc_df=None, penalty will apply)", pair, _btc_err)
 
             pa_engine = PAEngine(config, self.risk_config)
             pa_result = pa_engine.scan(df_dict, pair, config.get("market_type", "crypto"), btc_df=btc_df, force=force_entry)
@@ -2641,6 +2641,10 @@ class MarketScanner:
         auto_max_lev = auto_config.get("max_leverage", 3)
         auto_max_amt = auto_config.get("max_amount_pct", 10)
         auto_pairs = auto_config.get("allowed_pairs", [])
+
+        # Hard block: never auto-trade in signal_only mode
+        if self.config.get("mode") == "signal_only":
+            auto_enabled = False
 
         # Auto-trade mode: high confidence signals execute automatically
         if (
