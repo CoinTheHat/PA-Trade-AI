@@ -395,7 +395,7 @@ def match_displacement_ob(
 
             direction = "long" if dir_int == 1 else "short"
             # Entry: configurable offset into displacement candle body
-            disp_entry_depth = pa_engine.config.get("_disp_entry_depth", 0.0)
+            disp_entry_depth = pa_engine.config.get("_disp_entry_depth", 0.25)
             if disp_entry_depth > 0:
                 body = abs(disp["close"] - disp["open"])
                 if dir_int == 1:  # long: shift entry lower
