@@ -736,24 +736,33 @@
 
         if (pnlChart) pnlChart.destroy();
 
-        if (!daily.length) {
+        if (!trades.length) {
             document.getElementById('pnl-chart-label').textContent = 'Henüz trade verisi yok';
             return;
         }
 
-        const labels = daily.map(d => d.date);
-        const values = daily.map(d => d.cumulative_pnl_r);
+        // Per-trade data points (each trade = one point on the curve)
+        const labels = trades.map((t, i) => `#${i + 1}`);
+        const values = trades.map(t => t.cumulative_pnl_r);
         const lastVal = values[values.length - 1] || 0;
         const isPositive = lastVal >= 0;
 
-        document.getElementById('pnl-chart-label').textContent = `${trades.length} trade | ${(lastVal >= 0 ? '+' : '') + lastVal.toFixed(1)}R`;
+        // Per-point colors: green for winning trades, red for losing
+        const pointColors = trades.map(t => t.pnl_r >= 0 ? '#3fb950' : '#f85149');
+
+        // Max drawdown calculation
+        let peak = 0, maxDD = 0;
+        for (const v of values) { if (v > peak) peak = v; const dd = peak - v; if (dd > maxDD) maxDD = dd; }
+
+        document.getElementById('pnl-chart-label').textContent =
+            `${trades.length} trade | ${(lastVal >= 0 ? '+' : '') + lastVal.toFixed(1)}R | DD ${maxDD.toFixed(1)}R`;
 
         const gradient = ctx.createLinearGradient(0, 0, 0, canvas.parentElement.clientHeight);
         if (isPositive) {
-            gradient.addColorStop(0, isDark ? 'rgba(63,185,80,0.25)' : 'rgba(63,185,80,0.15)');
+            gradient.addColorStop(0, isDark ? 'rgba(63,185,80,0.20)' : 'rgba(63,185,80,0.12)');
             gradient.addColorStop(1, 'rgba(63,185,80,0)');
         } else {
-            gradient.addColorStop(0, isDark ? 'rgba(248,81,73,0.25)' : 'rgba(248,81,73,0.15)');
+            gradient.addColorStop(0, isDark ? 'rgba(248,81,73,0.20)' : 'rgba(248,81,73,0.12)');
             gradient.addColorStop(1, 'rgba(248,81,73,0)');
         }
 
@@ -767,11 +776,19 @@
                     borderColor: isPositive ? '#3fb950' : '#f85149',
                     backgroundColor: gradient,
                     fill: true,
-                    tension: 0.3,
-                    pointRadius: daily.length > 30 ? 0 : 3,
-                    pointHoverRadius: 6,
-                    pointBackgroundColor: isPositive ? '#3fb950' : '#f85149',
+                    tension: 0.25,
+                    pointRadius: trades.length > 80 ? 2 : 4,
+                    pointHoverRadius: 7,
+                    pointBackgroundColor: pointColors,
+                    pointBorderColor: pointColors,
                     borderWidth: 2,
+                    segment: {
+                        borderColor: ctx2 => {
+                            const prev = ctx2.p0.parsed.y;
+                            const curr = ctx2.p1.parsed.y;
+                            return curr < prev ? '#f85149' : '#3fb950';
+                        }
+                    }
                 }]
             },
             options: {
@@ -789,11 +806,20 @@
                         padding: 10,
                         displayColors: false,
                         callbacks: {
-                            title: items => items[0].label,
-                            label: item => `PnL: ${item.raw >= 0 ? '+' : ''}${item.raw.toFixed(2)}R`,
+                            title: items => {
+                                const t = trades[items[0].dataIndex];
+                                return t ? `${t.pair} (${t.concept})` : items[0].label;
+                            },
+                            label: item => {
+                                const t = trades[item.dataIndex];
+                                const pnl = t ? t.pnl_r : item.raw;
+                                return `Trade: ${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}R`;
+                            },
                             afterLabel: item => {
-                                const d = daily[item.dataIndex];
-                                return d ? `${d.trade_count} trade` : '';
+                                const t = trades[item.dataIndex];
+                                if (!t) return '';
+                                const dt = t.date ? t.date.slice(5, 16).replace('T', ' ') : '';
+                                return `Kümülatif: ${item.raw >= 0 ? '+' : ''}${item.raw.toFixed(2)}R\n${dt}`;
                             }
                         }
                     }
@@ -804,11 +830,7 @@
                         ticks: {
                             color: isDark ? '#6e7681' : '#9ca3af',
                             font: { size: 10, family: 'Inter' },
-                            maxTicksLimit: 10,
-                            callback: function(val, idx) {
-                                const label = this.getLabelForValue(val);
-                                return label.slice(5); // MM-DD
-                            }
+                            maxTicksLimit: 15,
                         },
                         border: { display: false }
                     },
