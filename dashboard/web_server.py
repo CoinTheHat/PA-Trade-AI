@@ -23,11 +23,30 @@ _API_KEY = os.environ.get("DASHBOARD_API_KEY", "")
 
 @web.middleware
 async def _auth_middleware(request: web.Request, handler):
-    """Check Bearer token on /api/* routes when DASHBOARD_API_KEY is set."""
-    if _API_KEY and request.path.startswith("/api/"):
+    """Check auth on all routes when DASHBOARD_API_KEY is set.
+
+    - /         → requires ?key=<key> query param (browser access)
+    - /api/*    → requires Authorization: Bearer <key> header (JS fetch)
+    """
+    if not _API_KEY:
+        return await handler(request)
+
+    # Index page: check ?key= query param
+    if request.path == "/":
+        if request.query.get("key") != _API_KEY:
+            return web.Response(
+                text="<h2>Dashboard erişimi için key gerekli</h2><p>URL: /?key=YOUR_KEY</p>",
+                content_type="text/html",
+                status=401,
+            )
+        return await handler(request)
+
+    # API routes: check Bearer token
+    if request.path.startswith("/api/"):
         auth = request.headers.get("Authorization", "")
         if auth != f"Bearer {_API_KEY}":
             return web.json_response({"error": "unauthorized"}, status=401)
+
     return await handler(request)
 
 
