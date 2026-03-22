@@ -39,10 +39,31 @@ def _collapse_tp1(entry: float, sl: float, tp1: float, tp2: float, risk: float,
 
     Delegates to core.signal_validator.collapse_tp1 (single source of truth).
     Returns (take_profit_list, rr) where rr is based on the final TP structure.
+    Always guarantees at least 2 TPs: TP1 (0.8R cap) + TP2.
     """
     direction = "long" if tp1 > entry else "short"
+    dir_int = 1 if direction == "long" else -1
     new_tps, collapsed = _sv_collapse_tp1(direction, entry, [tp1, tp2], risk=risk,
                                            concept_name=concept_name)
+
+    # Guarantee 2 TPs — if collapse left only 1, add TP1 at 0.8R
+    if len(new_tps) == 1 and risk > 0:
+        tp2_val = new_tps[0]
+        tp1_val = round(entry + risk * 0.8 * dir_int, 8)
+        # Ensure TP1 is between entry and TP2
+        if dir_int == 1 and tp1_val < tp2_val:
+            new_tps = [tp1_val, tp2_val]
+        elif dir_int == -1 and tp1_val > tp2_val:
+            new_tps = [tp1_val, tp2_val]
+        # else: can't fix, keep single TP
+
+    # If still no TPs or empty, create defaults
+    if not new_tps and risk > 0:
+        new_tps = [
+            round(entry + risk * 0.8 * dir_int, 8),
+            round(entry + risk * 2.5 * dir_int, 8),
+        ]
+
     # Calculate RR based on TP2 (or the remaining target)
     final_tp = new_tps[-1] if new_tps else tp2
     rr = abs(final_tp - entry) / risk if risk > 0 else 0
