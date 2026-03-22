@@ -1073,3 +1073,316 @@ def match_liq_sweep_cisd(
             ))
 
     return matches
+
+
+# ── NEW STRATEGY 6: BREAKER BLOCK ──────────────────────────────────
+
+
+def match_breaker_block(
+    zones: list, df_dict: dict, ctx: dict,
+    price: float, atr: float,
+    pa_engine,
+) -> list:
+    """BREAKER_BLOCK: Entry at a mitigated (broken) Order Block.
+
+    ICT Breaker Block concept:
+      1. An OB forms (bullish or bearish)
+      2. Price breaks through the OB (mitigates it) → it becomes a Breaker
+      3. The broken bullish OB becomes bearish breaker (supply), vice versa
+      4. Price returns to test the breaker zone → entry
+
+    Entry: configurable depth into breaker zone (default 0.5 = midpoint)
+    SL: structural (beyond breaker zone + ATR buffer)
+    TP: DOL targets (next liquidity / imbalance)
+    """
+    from core.pa_engine import ConceptMatch, CONCEPT_SCORES
+
+    matches = []
+    ltf_df = df_dict.get(ctx["ltf"])
+    mtf_df = df_dict.get(ctx["mtf"])
+    if ltf_df is None or len(ltf_df) < 10:
+        return matches
+
+    bar_high = float(ltf_df["high"].iloc[-1])
+    bar_low = float(ltf_df["low"].iloc[-1])
+
+    breaker_zones = [z for z in zones if z.zone_type == "breaker"]
+
+    for brk in breaker_zones:
+        brk_range = brk.top - brk.bottom
+        if brk_range < atr * 0.2 or brk_range > atr * 3.0:
+            continue
+        if brk.age > 80:
+            continue
+
+        direction = "long" if brk.direction == 1 else "short"
+        dir_int = brk.direction
+
+        if not pa_engine._price_in_zone(price, brk, atr, 1.5):
+            continue
+        if not pa_engine._bar_touches_zone(bar_high, bar_low, brk, atr, 0.5):
+            continue
+
+        # BOS/CHoCH in same direction required
+        has_msb = False
+        for tf_key in [ctx["ltf"], ctx["mtf"]]:
+            tf_df = df_dict.get(tf_key)
+            if tf_df is None or "bos" not in tf_df.columns:
+                continue
+            recent = tf_df.iloc[-30:]
+            for i in range(len(recent)):
+                bos_v = int(recent["bos"].values[i])
+                choch_v = int(recent["choch"].values[i]) if "choch" in recent.columns else 0
+                if dir_int == 1 and (bos_v == 1 or choch_v == 1):
+                    has_msb = True
+                    break
+                if dir_int == -1 and (bos_v == -1 or choch_v == -1):
+                    has_msb = True
+                    break
+            if has_msb:
+                break
+        if not has_msb:
+            continue
+
+        retest_df = df_dict.get(brk.timeframe, ltf_df)
+        if not pa_engine._has_impulse_and_retest(retest_df, brk, atr, min_away_mult=0.8):
+            continue
+
+        brk_entry_depth = pa_engine.config.get("_brk_entry_depth", 0.5)
+        brk_height = abs(brk.top - brk.bottom)
+        if dir_int == 1:
+            entry = brk.top - brk_height * brk_entry_depth
+        else:
+            entry = brk.bottom + brk_height * brk_entry_depth
+
+        confirm = pa_engine._get_ltf_confirmation(ltf_df, dir_int)
+        if confirm is None:
+            confirm = "zone_touch"
+
+        sl = pa_engine._structural_sl(direction, entry, brk, df_dict, ctx, atr,
+                                       concept_name="breaker_block")
+        if sl is None:
+            continue
+        risk = abs(entry - sl)
+        if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
+            continue
+
+        htf_df = df_dict.get(ctx.get("htf"))
+        targets = BaseStrategy.find_dol_targets(
+            direction=dir_int, entry_price=entry, risk=risk,
+            ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
+            htf_df=htf_df,
+        )
+        if not targets:
+            continue
+        if len(targets) >= 2:
+            tp1, tp2 = targets[0], targets[1]
+        else:
+            single = targets[0]
+            if abs(single - entry) / risk > 1.5:
+                tp1 = round(entry + risk * 1.5 * dir_int, 8)
+                tp2 = single
+            else:
+                tp1 = single
+                tp2 = round(entry + risk * 2.5 * dir_int, 8)
+        tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk,
+                                     concept_name="breaker_block")
+        if rr < 2.0:
+            continue
+
+        matches.append(ConceptMatch(
+            concept_name="breaker_block",
+            direction=direction,
+            primary_zone=brk,
+            confirmation_type=confirm,
+            entry_price=entry,
+            stop_loss=sl,
+            take_profit=tp_list,
+            risk_reward=rr,
+            base_score=CONCEPT_SCORES.get("breaker_block", 70),
+            trigger_reason=f"Breaker Block @ {entry:.2f} ({brk.timeframe}) [{confirm}]",
+            metadata={
+                "entry_method": "BREAKER_BLOCK",
+                "breaker_strength": getattr(brk, "strength", 0),
+                "breaker_age": brk.age,
+                "has_msb": has_msb,
+            },
+        ))
+
+    return matches
+
+
+# ── NEW STRATEGY 7: SWEEP + MSS + FVG ─────────────────────────────
+
+
+def match_sweep_mss(
+    zones: list, df_dict: dict, ctx: dict,
+    price: float, atr: float,
+    pa_engine,
+) -> list:
+    """SWEEP_MSS: Liquidity Sweep → Market Structure Shift → FVG entry.
+
+    Core ICT 2022 Mentorship model:
+      1. Equal highs/lows form liquidity pool
+      2. Price sweeps liquidity (wick beyond, close back inside)
+      3. CHoCH/MSS occurs (reversal confirmation)
+      4. Displacement creates FVG during the MSS
+      5. Price retraces to FVG → entry
+
+    SL: beyond sweep wick + ATR buffer
+    TP: DOL targets (opposing liquidity pool)
+    """
+    from core.pa_engine import ConceptMatch, CONCEPT_SCORES
+
+    matches = []
+    ltf_df = df_dict.get(ctx["ltf"])
+    mtf_df = df_dict.get(ctx["mtf"])
+    if ltf_df is None or len(ltf_df) < 20:
+        return matches
+
+    _pair = ctx.get("pair", "?")
+    bar_high = float(ltf_df["high"].iloc[-1])
+    bar_low = float(ltf_df["low"].iloc[-1])
+    for tf_key, df in [(ctx["ltf"], ltf_df), (ctx["mtf"], mtf_df)]:
+        if df is None or len(df) < 20:
+            continue
+        if "sweep" not in df.columns or "choch" not in df.columns:
+            continue
+
+        for dir_int in [1, -1]:
+            direction = "long" if dir_int == 1 else "short"
+
+            # Step 1: Find recent sweep (last 80 bars — was 50)
+            sweep_idx = None
+            sweep_price_val = None
+            lookback_start = max(0, len(df) - 80)
+            for si in range(len(df) - 1, lookback_start - 1, -1):
+                sv = int(df["sweep"].values[si]) if not np.isnan(df["sweep"].values[si]) else 0
+                if dir_int == 1 and sv == -1:  # sellside sweep → bullish
+                    sweep_idx = si
+                    sweep_price_val = float(df["low"].values[si])
+                    break
+                if dir_int == -1 and sv == 1:  # buyside sweep → bearish
+                    sweep_idx = si
+                    sweep_price_val = float(df["high"].values[si])
+                    break
+
+            if sweep_idx is None:
+                logger.debug("SWEEP_DBG: %s %s %s — no sweep in last 50 bars", ctx.get("pair","?"), direction, tf_key)
+                continue
+
+            # Step 2: CHoCH/BOS AFTER sweep (within 40 bars — was 25)
+            choch_idx = None
+            choch_end = min(len(df), sweep_idx + 41)
+            for ci in range(sweep_idx, choch_end):
+                choch_v = int(df["choch"].values[ci]) if not np.isnan(df["choch"].values[ci]) else 0
+                bos_v = int(df["bos"].values[ci]) if "bos" in df.columns and not np.isnan(df["bos"].values[ci]) else 0
+                if dir_int == 1 and (choch_v == 1 or bos_v == 1):
+                    choch_idx = ci
+                    break
+                if dir_int == -1 and (choch_v == -1 or bos_v == -1):
+                    choch_idx = ci
+                    break
+
+            if choch_idx is None:
+                logger.debug("SWEEP_DBG: %s %s %s — sweep@%d but no CHoCH/BOS within 25 bars", ctx.get("pair","?"), direction, tf_key, sweep_idx)
+                continue
+
+            # Step 3: FVG near/after MSS (within 30 bars age diff — was 20)
+            fvg_zone = None
+            mss_age = len(df) - 1 - choch_idx
+            for z in zones:
+                if z.zone_type == "fvg" and z.direction == dir_int:
+                    if abs(z.age - mss_age) <= 30:
+                        fvg_zone = z
+                        break
+
+            if fvg_zone is None:
+                logger.debug("SWEEP_DBG: %s %s %s — sweep+CHoCH but no FVG within 20 bars (mss_age=%d)", ctx.get("pair","?"), direction, tf_key, mss_age)
+                continue
+
+            fvg_range = fvg_zone.top - fvg_zone.bottom
+            if fvg_range < atr * 0.10 or fvg_range > atr * 3.0:
+                logger.debug("SWEEP_DBG: %s %s %s — FVG range %.4f out of bounds (atr=%.4f)", ctx.get("pair","?"), direction, tf_key, fvg_range, atr)
+                continue
+
+            if not pa_engine._price_in_zone(price, fvg_zone, atr, 2.5):
+                continue
+            if not pa_engine._bar_touches_zone(bar_high, bar_low, fvg_zone, atr, 0.5):
+                logger.debug("SWEEP_DBG: %s %s %s — bar doesn't touch FVG zone", ctx.get("pair","?"), direction, tf_key)
+                continue
+            # Removed _has_impulse_and_retest — sweep+CHoCH is sufficient confirmation
+
+            # Entry: depth into FVG
+            sweep_entry_depth = pa_engine.config.get("_sweep_entry_depth", 0.7)
+            fvg_height = abs(fvg_zone.top - fvg_zone.bottom)
+            if dir_int == 1:
+                entry = fvg_zone.top - fvg_height * sweep_entry_depth
+            else:
+                entry = fvg_zone.bottom + fvg_height * sweep_entry_depth
+
+            confirm = pa_engine._get_ltf_confirmation(ltf_df, dir_int)
+            if confirm is None:
+                confirm = "zone_touch"
+
+            # SL: beyond sweep wick + ATR buffer
+            if dir_int == 1:
+                sl_raw = sweep_price_val - atr * 0.4
+            else:
+                sl_raw = sweep_price_val + atr * 0.4
+            struct_sl = pa_engine._structural_sl(direction, entry, fvg_zone, df_dict, ctx, atr,
+                                                  concept_name="sweep_mss")
+            if struct_sl is not None:
+                sl = max(sl_raw, struct_sl) if dir_int == 1 else min(sl_raw, struct_sl)
+            else:
+                sl = sl_raw
+
+            risk = abs(entry - sl)
+            if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.03:
+                continue
+            if (dir_int == 1 and sl >= entry) or (dir_int == -1 and sl <= entry):
+                continue
+
+            htf_df = df_dict.get(ctx.get("htf"))
+            targets = BaseStrategy.find_dol_targets(
+                direction=dir_int, entry_price=entry, risk=risk,
+                ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
+                htf_df=htf_df,
+            )
+            if not targets:
+                continue
+            if len(targets) >= 2:
+                tp1, tp2 = targets[0], targets[1]
+            else:
+                single = targets[0]
+                if abs(single - entry) / risk > 1.5:
+                    tp1 = round(entry + risk * 1.5 * dir_int, 8)
+                    tp2 = single
+                else:
+                    tp1 = single
+                    tp2 = round(entry + risk * 2.5 * dir_int, 8)
+            tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk,
+                                         concept_name="sweep_mss")
+            if rr < 2.0:
+                continue
+
+            matches.append(ConceptMatch(
+                concept_name="sweep_mss",
+                direction=direction,
+                primary_zone=fvg_zone,
+                confirmation_type=confirm,
+                entry_price=entry,
+                stop_loss=sl,
+                take_profit=tp_list,
+                risk_reward=rr,
+                base_score=CONCEPT_SCORES.get("sweep_mss", 72),
+                trigger_reason=f"Sweep+MSS FVG @ {entry:.2f} ({tf_key}) [{confirm}]",
+                metadata={
+                    "entry_method": "SWEEP_MSS",
+                    "sweep_price": sweep_price_val,
+                    "sweep_to_choch_bars": choch_idx - sweep_idx,
+                    "has_eq_level": any(z.zone_type == "eq_level" for z in zones),
+                },
+            ))
+
+    return matches

@@ -446,6 +446,12 @@ class MarketScanner:
                 target = target[part]
             target[path_parts[-1]] = val
 
+        # ACTIVE_CONCEPTS env var override (comma-separated)
+        _ac_env = os.environ.get("ACTIVE_CONCEPTS", "")
+        if _ac_env:
+            self.config["active_concepts"] = [c.strip() for c in _ac_env.split(",") if c.strip()]
+            logger.info("active_concepts from env: %s", self.config["active_concepts"])
+
         logger.info("Configs loaded — decision_mode=%s", self.config.get("decision_mode", "pa_engine"))
 
     async def _init_exchange(self) -> None:

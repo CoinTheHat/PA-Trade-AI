@@ -36,6 +36,8 @@ from strategies.algola_entries import (
     match_displacement_ob,
     match_ob_retest,
     match_liq_sweep_cisd,
+    match_breaker_block,
+    match_sweep_mss,
 )
 
 logger = get_logger(__name__)
@@ -151,6 +153,8 @@ CONCEPT_SCORES = {
     "fvg_retrace":        68,   # Plan A: was 76 → 68 (base low, bonuses push up)
     "poi_edge":           73,   # POI proximal edge — conservative, highest fill (DISABLED)
     "liq_sweep_cisd":     82,   # Liq Sweep → CISD → Inversed FVG entry (DISABLED)
+    "breaker_block":      70,   # Breaker Block — mitigated OB retest (NEW)
+    "sweep_mss":          72,   # Sweep + MSS + FVG — core ICT model (NEW)
 }
 
 # Concepts that already include certain features — skip double-counting bonuses
@@ -158,6 +162,8 @@ _SKIP_BONUS = {
     "fvg_poi_anchored": {"zone_confluence"},   # FVG+POI overlap IS the concept
     "displacement_ob": {"zone_confluence", "displacement"},  # Displacement+FVG IS the concept
     "liq_sweep_cisd": {"zone_confluence"},    # FVG is part of the chain
+    "breaker_block": {"zone_confluence"},      # Breaker zone IS the concept
+    "sweep_mss": {"zone_confluence", "recent_sweep"},  # Sweep is part of the chain
 }
 
 _MAX_BONUS = 25  # Maximum total bonus on top of base score (was 20, raised for engulfing+ZQ bonuses)
@@ -199,6 +205,19 @@ _CONCEPT_WEIGHTS = {
         "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 2,
         "recent_sweep": 3, "premium_discount": 1,
         "counter_trend": "REJECT",  # ICT: CISD must be with HTF trend
+        "btc_conflict": -3, "mtf_against": -2,
+    },
+    "breaker_block": {
+        "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 2,
+        "recent_sweep": 3, "premium_discount": 2,
+        "counter_trend": -3,  # breakers can work counter-trend but penalty
+        "btc_conflict": -3, "mtf_against": -2,
+    },
+    "sweep_mss": {
+        "htf_trend": 2, "mtf_trend": 2, "ltf_trend": 2,
+        "recent_sweep": 0,  # sweep is already part of the setup
+        "premium_discount": 3,  # P/D alignment very important for reversals
+        "counter_trend": 0,  # sweep_mss IS a reversal pattern
         "btc_conflict": -3, "mtf_against": -2,
     },
 }
@@ -261,6 +280,8 @@ class PAEngine:
             "fvg_retrace": lambda z, d, c, p, a: match_fvg_retrace(z, d, c, p, a, _self),
             "displacement_ob": lambda z, d, c, p, a: match_displacement_ob(z, d, c, p, a, _self),
             "liq_sweep_cisd": lambda z, d, c, p, a: match_liq_sweep_cisd(z, d, c, p, a, _self),
+            "breaker_block": lambda z, d, c, p, a: match_breaker_block(z, d, c, p, a, _self),
+            "sweep_mss": lambda z, d, c, p, a: match_sweep_mss(z, d, c, p, a, _self),
         }
         # Aliases: config-level concept IDs → PA engine IDs
         _aliases = {
@@ -1308,6 +1329,12 @@ class PAEngine:
         if concept == "displacement_ob" and "BTC" in pair.upper():
             score -= 5
             breakdown["btc_disp_penalty"] = -5
+
+        # ── BTC breaker_block → hard reject (backtest: -1.71R / 7 trades) ──
+        if concept == "breaker_block" and "BTC" in pair.upper():
+            match.total_score = 0
+            match.metadata["score_breakdown"] = {**breakdown, "rejected": "btc_breaker_disabled"}
+            return
 
         # ── Trend alignment ──
         htf_trend = ctx.get("htf_trend", 0)
