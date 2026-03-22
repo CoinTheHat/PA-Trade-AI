@@ -257,6 +257,112 @@ def get_active_fvgs(df: pd.DataFrame, lookback: int = 100) -> list[dict]:
     return active
 
 
+# ── IFVG (Inversion Fair Value Gap) Detection ──────────────────────
+
+
+def detect_ifvg(df: pd.DataFrame, min_atr_mult: float = 0.25) -> pd.DataFrame:
+    """Detect Inversion Fair Value Gaps.
+
+    An IFVG is a standard FVG that has been **invalidated** by price closing
+    through it.  The zone flips polarity:
+      - Bullish FVG (support) closed below  →  Bearish IFVG (resistance / short zone)
+      - Bearish FVG (resistance) closed above →  Bullish IFVG (support / long zone)
+
+    Requires ``detect_fvg()`` to have run first (uses fvg/fvg_top/fvg_bottom).
+
+    Adds columns:
+        ifvg       (int):   1 = bullish IFVG (long), -1 = bearish IFVG (short), 0 = none
+        ifvg_top   (float): top of the inverted zone (same as original FVG)
+        ifvg_bottom(float): bottom of the inverted zone
+        ifvg_inv_bar (int): bar index where inversion happened
+    """
+    n = len(df)
+
+    # Ensure FVG columns exist
+    for col in ("fvg", "fvg_top", "fvg_bottom"):
+        if col not in df.columns:
+            df["ifvg"] = 0
+            df["ifvg_top"] = np.nan
+            df["ifvg_bottom"] = np.nan
+            df["ifvg_inv_bar"] = 0
+            return df
+
+    fvg_vals = df["fvg"].values
+    fvg_top = df["fvg_top"].values
+    fvg_bot = df["fvg_bottom"].values
+    close = df["close"].values
+    high = df["high"].values
+    low = df["low"].values
+
+    # ATR for min-size filter
+    prev_close = np.roll(close, 1)
+    prev_close[0] = close[0]
+    tr = np.maximum(high - low,
+                    np.maximum(np.abs(high - prev_close),
+                               np.abs(low - prev_close)))
+    atr = pd.Series(tr).rolling(window=14, min_periods=1).mean().values
+
+    ifvg = np.zeros(n, dtype=int)
+    ifvg_top_arr = np.full(n, np.nan)
+    ifvg_bot_arr = np.full(n, np.nan)
+    ifvg_inv_bar = np.zeros(n, dtype=int)
+
+    # Track active FVGs waiting for inversion
+    # (fvg_index, direction, top, bottom)
+    active = []
+    new_this_bar = []
+
+    for i in range(n):
+        # Add FVGs from previous bar (avoid self-inversion)
+        active.extend(new_this_bar)
+        new_this_bar = []
+
+        # Register new FVG
+        if fvg_vals[i] != 0 and not np.isnan(fvg_top[i]):
+            gap_size = abs(fvg_top[i] - fvg_bot[i])
+            if gap_size >= atr[i] * min_atr_mult:
+                new_this_bar.append((i, int(fvg_vals[i]), fvg_top[i], fvg_bot[i]))
+
+        # Check inversion for active FVGs
+        remaining = []
+        for idx, direction, top, bottom in active:
+            if direction == 1:
+                # Bullish FVG → becomes Bearish IFVG when close < bottom
+                if close[i] < bottom:
+                    # INVERTED! Bullish FVG → Bearish IFVG (short zone)
+                    ifvg[idx] = -1  # short zone
+                    ifvg_top_arr[idx] = top
+                    ifvg_bot_arr[idx] = bottom
+                    ifvg_inv_bar[idx] = i
+                    continue  # consumed, don't track anymore
+            else:
+                # Bearish FVG → becomes Bullish IFVG when close > top
+                if close[i] > top:
+                    # INVERTED! Bearish FVG → Bullish IFVG (long zone)
+                    ifvg[idx] = 1  # long zone
+                    ifvg_top_arr[idx] = top
+                    ifvg_bot_arr[idx] = bottom
+                    ifvg_inv_bar[idx] = i
+                    continue
+
+            # Age out after 200 bars
+            if i - idx < 200:
+                remaining.append((idx, direction, top, bottom))
+
+        active = remaining
+
+    df["ifvg"] = ifvg
+    df["ifvg_top"] = ifvg_top_arr
+    df["ifvg_bottom"] = ifvg_bot_arr
+    df["ifvg_inv_bar"] = ifvg_inv_bar
+
+    bull_cnt = (ifvg == 1).sum()
+    bear_cnt = (ifvg == -1).sum()
+    logger.debug("IFVGs detected: %d bullish, %d bearish", bull_cnt, bear_cnt)
+
+    return df
+
+
 def multi_tf_fvg(dataframes: dict[str, pd.DataFrame]) -> list[dict]:
     """Merge FVGs from multiple timeframes and score confluence.
 

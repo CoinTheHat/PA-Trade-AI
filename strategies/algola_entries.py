@@ -1386,3 +1386,212 @@ def match_sweep_mss(
             ))
 
     return matches
+
+
+# ── NEW STRATEGY 8: IFVG (Inversion Fair Value Gap) — PJ Trades Model ──
+
+
+def _is_singular_fvg(df, ifvg_zone, max_cluster_bars: int = 10) -> bool:
+    """Check if the IFVG's original FVG is singular (not part of a cluster).
+
+    DodgysDD rule: reject if 3+ FVGs exist within max_cluster_bars of each other.
+    Singular FVGs "stick right out" — clusters indicate chop.
+    """
+    if "fvg" not in df.columns:
+        return True  # can't check, assume singular
+
+    src = ifvg_zone.source_data or {}
+    fvg_idx = src.get("fvg_idx")
+    if fvg_idx is None:
+        return True
+
+    fvg_vals = df["fvg"].values
+    start = max(0, fvg_idx - max_cluster_bars)
+    end = min(len(df), fvg_idx + max_cluster_bars + 1)
+
+    same_dir_count = 0
+    for j in range(start, end):
+        if fvg_vals[j] != 0:
+            same_dir_count += 1
+
+    return same_dir_count < 3  # less than 3 = singular
+
+
+def match_ifvg_entry(
+    zones: list, df_dict: dict, ctx: dict,
+    price: float, atr: float,
+    pa_engine,
+) -> list:
+    """IFVG_ENTRY v2: Inversion Fair Value Gap entry with quality filters.
+
+    PJ Trades + DodgysDD model:
+      1. FVG forms → price CLOSES through it → IFVG (polarity flip)
+      2. Price returns to test the IFVG zone → entry
+
+    Quality filters (v2):
+      - Singular FVG: reject if 3+ FVGs cluster within 10 bars (DodgysDD)
+      - Sweep bonus: +3 if liquidity sweep within 50 bars (PJ Trades A+)
+      - Displacement strength: inversion candle body ratio checked
+      - Score threshold effectively 75+ (base 72 + need bonuses)
+      - zone_touch confirmation: hard reject (need pinbar/engulfing)
+
+    Debug logging: IFVG_DBG lines for every filter decision.
+    """
+    from core.pa_engine import ConceptMatch, CONCEPT_SCORES
+
+    matches = []
+    ltf_df = df_dict.get(ctx["ltf"])
+    mtf_df = df_dict.get(ctx["mtf"])
+    if ltf_df is None or len(ltf_df) < 10:
+        return matches
+
+    _pair = ctx.get("pair", "?")
+    bar_high = float(ltf_df["high"].iloc[-1])
+    bar_low = float(ltf_df["low"].iloc[-1])
+
+    # Filter IFVG zones
+    ifvg_zones = [z for z in zones if z.zone_type == "ifvg"]
+
+    for ifvg in ifvg_zones:
+        ifvg_range = ifvg.top - ifvg.bottom
+        direction = "long" if ifvg.direction == 1 else "short"
+        dir_int = ifvg.direction
+
+        # ── Filter 1: Size ──
+        if ifvg_range < atr * 0.15 or ifvg_range > atr * 3.0:
+            logger.debug("IFVG_DBG: %s %s SKIP size=%.4f atr=%.4f (out of 0.15-3.0x)",
+                         _pair, direction, ifvg_range, atr)
+            continue
+
+        # ── Filter 2: Age ──
+        if ifvg.age > 60:
+            logger.debug("IFVG_DBG: %s %s SKIP age=%d > 60", _pair, direction, ifvg.age)
+            continue
+
+        # ── Filter 3: Singular FVG (DodgysDD) ──
+        retest_df = df_dict.get(ifvg.timeframe, ltf_df)
+        is_singular = _is_singular_fvg(retest_df, ifvg)
+        if not is_singular:
+            logger.debug("IFVG_DBG: %s %s SKIP cluster — not singular FVG", _pair, direction)
+            continue
+
+        # ── Filter 4: Price proximity ──
+        if not pa_engine._price_in_zone(price, ifvg, atr, 2.0):
+            continue
+        if not pa_engine._bar_touches_zone(bar_high, bar_low, ifvg, atr, 0.5):
+            continue
+
+        # ── Filter 5: Confirmation — zone_touch hard reject ──
+        confirm = pa_engine._get_ltf_confirmation(ltf_df, dir_int)
+        if confirm is None or confirm == "zone_touch":
+            logger.debug("IFVG_DBG: %s %s SKIP confirm=%s (need pinbar/engulfing)",
+                         _pair, direction, confirm)
+            continue
+
+        # ── Entry calculation ──
+        ifvg_entry_depth = pa_engine.config.get("_ifvg_entry_depth", 0.75)
+        ifvg_height = abs(ifvg.top - ifvg.bottom)
+        if dir_int == 1:
+            entry = ifvg.top - ifvg_height * ifvg_entry_depth
+        else:
+            entry = ifvg.bottom + ifvg_height * ifvg_entry_depth
+
+        # ── SL ──
+        sl = pa_engine._structural_sl(direction, entry, ifvg, df_dict, ctx, atr,
+                                       concept_name="ifvg_entry")
+        if sl is None:
+            logger.debug("IFVG_DBG: %s %s SKIP no valid SL", _pair, direction)
+            continue
+        risk = abs(entry - sl)
+        if risk <= 0 or risk < atr * 0.15:
+            continue
+        risk_pct = risk / entry
+        if risk_pct > 0.02:
+            logger.debug("IFVG_DBG: %s %s SKIP risk=%.2f%% > 2%%", _pair, direction, risk_pct * 100)
+            continue
+        if (dir_int == 1 and sl >= entry) or (dir_int == -1 and sl <= entry):
+            continue
+
+        # ── TP ──
+        htf_df = df_dict.get(ctx.get("htf"))
+        targets = BaseStrategy.find_dol_targets(
+            direction=dir_int, entry_price=entry, risk=risk,
+            ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
+            htf_df=htf_df,
+        )
+        if not targets:
+            logger.debug("IFVG_DBG: %s %s SKIP no DOL targets", _pair, direction)
+            continue
+        if len(targets) >= 2:
+            tp1, tp2 = targets[0], targets[1]
+        else:
+            single = targets[0]
+            if abs(single - entry) / risk > 1.5:
+                tp1 = round(entry + risk * 1.5 * dir_int, 8)
+                tp2 = single
+            else:
+                tp1 = single
+                tp2 = round(entry + risk * 2.5 * dir_int, 8)
+        tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk,
+                                     concept_name="ifvg_entry")
+        if rr < 2.0:
+            logger.debug("IFVG_DBG: %s %s SKIP rr=%.2f < 2.0", _pair, direction, rr)
+            continue
+
+        # ── Sweep check (PJ Trades A+ bonus) ──
+        has_sweep = False
+        for tf_key in [ctx["ltf"], ctx["mtf"]]:
+            tf_df = df_dict.get(tf_key)
+            if tf_df is None or "sweep" not in tf_df.columns:
+                continue
+            sweep_vals = tf_df["sweep"].values
+            for si in range(max(0, len(tf_df) - 50), len(tf_df)):
+                sv = int(sweep_vals[si]) if not np.isnan(sweep_vals[si]) else 0
+                if dir_int == 1 and sv == -1:
+                    has_sweep = True
+                    break
+                if dir_int == -1 and sv == 1:
+                    has_sweep = True
+                    break
+            if has_sweep:
+                break
+
+        # ── Displacement strength of inversion candle ──
+        inv_displacement = False
+        src = ifvg.source_data or {}
+        inv_bar = src.get("inv_bar")
+        if inv_bar and inv_bar < len(retest_df):
+            inv_candle = retest_df.iloc[inv_bar]
+            body = abs(inv_candle["close"] - inv_candle["open"])
+            full_range = inv_candle["high"] - inv_candle["low"]
+            if full_range > 0 and body / full_range > 0.6:
+                inv_displacement = True
+
+        logger.debug(
+            "IFVG_DBG: %s %s PASS entry=%.4f sl=%.4f rr=%.2f age=%d singular=%s "
+            "sweep=%s displacement=%s confirm=%s",
+            _pair, direction, entry, sl, rr, ifvg.age, is_singular,
+            has_sweep, inv_displacement, confirm,
+        )
+
+        matches.append(ConceptMatch(
+            concept_name="ifvg_entry",
+            direction=direction,
+            primary_zone=ifvg,
+            confirmation_type=confirm,
+            entry_price=entry,
+            stop_loss=sl,
+            take_profit=tp_list,
+            risk_reward=rr,
+            base_score=CONCEPT_SCORES.get("ifvg_entry", 72),
+            trigger_reason=f"IFVG @ {entry:.2f} ({ifvg.timeframe}) [{confirm}]",
+            metadata={
+                "entry_method": "IFVG_ENTRY",
+                "ifvg_age": ifvg.age,
+                "has_sweep": has_sweep,
+                "singular_fvg": is_singular,
+                "inv_displacement": inv_displacement,
+            },
+        ))
+
+    return matches

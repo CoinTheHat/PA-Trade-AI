@@ -94,6 +94,10 @@ def run_core_analysis(
             fvg_detector.check_fvg_mitigation(df)
         except Exception as _e:
             _log.warning("SMC detector 'fvg_mitigation' failed: %s", _e)
+        try:
+            fvg_detector.detect_ifvg(df)
+        except Exception as _e:
+            _log.warning("SMC detector 'ifvg' failed: %s", _e)
     if _ob_ok:
         try:
             order_block.check_ob_mitigation(df)

@@ -38,6 +38,7 @@ from strategies.algola_entries import (
     match_liq_sweep_cisd,
     match_breaker_block,
     match_sweep_mss,
+    match_ifvg_entry,
 )
 
 logger = get_logger(__name__)
@@ -155,6 +156,7 @@ CONCEPT_SCORES = {
     "liq_sweep_cisd":     82,   # Liq Sweep → CISD → Inversed FVG entry (DISABLED)
     "breaker_block":      70,   # Breaker Block — mitigated OB retest (NEW)
     "sweep_mss":          72,   # Sweep + MSS + FVG — core ICT model (NEW)
+    "ifvg_entry":         75,   # Inversion FVG — base raised (70-74 was +0.58R/263t, near zero)
 }
 
 # Concepts that already include certain features — skip double-counting bonuses
@@ -164,6 +166,7 @@ _SKIP_BONUS = {
     "liq_sweep_cisd": {"zone_confluence"},    # FVG is part of the chain
     "breaker_block": {"zone_confluence"},      # Breaker zone IS the concept
     "sweep_mss": {"zone_confluence", "recent_sweep"},  # Sweep is part of the chain
+    "ifvg_entry": {"zone_confluence"},  # IFVG zone IS the concept
 }
 
 _MAX_BONUS = 25  # Maximum total bonus on top of base score (was 20, raised for engulfing+ZQ bonuses)
@@ -181,18 +184,16 @@ _CONCEPT_WEIGHTS = {
         "htf_trend": -3, "mtf_trend": -1, "ltf_trend": 0,
         "recent_sweep": 3, "premium_discount": -2,
         "counter_trend": "REJECT",
-        "btc_conflict": -3, "mtf_against": -2,
-        "no_sweep": 3, "ranging": -3, "wrong_pd": 3,
+        "btc_conflict": 0, "mtf_against": -2,  # btc_conflict: was -3, 240d shows 90.5% WR with conflict
+        "no_sweep": 3, "ranging": -3, "wrong_pd": -3,  # wrong_pd: was +3, 240d shows 84% of SLs have wrong_pd
     },
     "fvg_retrace": {
-        # Plan A (2026-03-20): data-driven from 101 live+NM trades
-        # ranging: was -2 → 0 (60% WR in range! penalty was harmful)
-        # premium_discount: was +1 → +3 (46% WR, +22% delta)
-        # htf_zone: +3 (50% WR, +34% delta)
+        # 240d backtest: 93.7% WR, +622R. btc_conflict 93.5% WR, counter_trend 93.5% WR
+        # Both penalties unnecessary — this strategy works in ALL conditions
         "htf_trend": 2, "mtf_trend": 3, "ltf_trend": 3,
         "recent_sweep": 3, "premium_discount": 3,
         "counter_trend": 0,
-        "btc_conflict": -3, "mtf_against": -2,
+        "btc_conflict": 0, "mtf_against": 0,  # 240d: both still 93.5% WR, penalties were blocking good trades
         "ranging": 0,
     },
     "ob_retest": {
@@ -211,14 +212,22 @@ _CONCEPT_WEIGHTS = {
         "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 2,
         "recent_sweep": 3, "premium_discount": 2,
         "counter_trend": -3,  # breakers can work counter-trend but penalty
-        "btc_conflict": -3, "mtf_against": -2,
+        "btc_conflict": "REJECT", "mtf_against": -2,  # btc_conflict: 240d 59.4% WR, -5.67R
     },
     "sweep_mss": {
         "htf_trend": 2, "mtf_trend": 2, "ltf_trend": 2,
         "recent_sweep": 0,  # sweep is already part of the setup
         "premium_discount": 3,  # P/D alignment very important for reversals
         "counter_trend": 0,  # sweep_mss IS a reversal pattern
-        "btc_conflict": -3, "mtf_against": -2,
+        "btc_conflict": 0, "mtf_against": -2,  # btc_conflict: 240d 93.8% WR WITH conflict (reversal works)
+    },
+    "ifvg_entry": {
+        "htf_trend": 2, "mtf_trend": 2, "ltf_trend": 3,
+        "recent_sweep": 3,  # sweep before IFVG = PJ Trades A+ model
+        "premium_discount": 3,
+        "counter_trend": -3,
+        "btc_conflict": "REJECT",  # BTC'ye ters IFVG zararlı (backtest: -12.31R / 110t)
+        "mtf_against": -2,
     },
 }
 _DEFAULT_WEIGHTS = {
@@ -282,6 +291,7 @@ class PAEngine:
             "liq_sweep_cisd": lambda z, d, c, p, a: match_liq_sweep_cisd(z, d, c, p, a, _self),
             "breaker_block": lambda z, d, c, p, a: match_breaker_block(z, d, c, p, a, _self),
             "sweep_mss": lambda z, d, c, p, a: match_sweep_mss(z, d, c, p, a, _self),
+            "ifvg_entry": lambda z, d, c, p, a: match_ifvg_entry(z, d, c, p, a, _self),
         }
         # Aliases: config-level concept IDs → PA engine IDs
         _aliases = {
@@ -603,10 +613,10 @@ class PAEngine:
         # TF weight for scoring
         _TF_WEIGHT = {"1w": 5, "1d": 4, "4h": 3, "1h": 2, "15m": 1, "5m": 0}
         # Only zone types used by active Algola strategies
-        _ALLOWED_ZONES = {"ob", "fvg", "ftr", "breaker"}
+        _ALLOWED_ZONES = {"ob", "fvg", "ftr", "breaker", "ifvg"}
         # Zone type base quality
         _ZONE_QUALITY = {
-            "ob": 8, "fvg": 6, "ftr": 7, "breaker": 7,
+            "ob": 8, "fvg": 6, "ftr": 7, "breaker": 7, "ifvg": 7,
         }
 
         ltf_key = context.get("ltf", "15m")
@@ -925,6 +935,32 @@ class PAEngine:
                     ))
             except Exception as e:
                 logger.warning("FVG collection failed on %s: %s", tf_key, e)
+
+            # IFVGs (Inversion Fair Value Gaps)
+            try:
+                if "ifvg" in df.columns:
+                    ifvg_vals = df["ifvg"].values
+                    ifvg_top = df["ifvg_top"].values
+                    ifvg_bot = df["ifvg_bottom"].values
+                    ifvg_inv = df["ifvg_inv_bar"].values
+                    for j in range(max(0, n - 100), n):
+                        if ifvg_vals[j] != 0 and not np.isnan(ifvg_top[j]):
+                            inv_bar = int(ifvg_inv[j])
+                            age_from_inv = n - 1 - inv_bar if inv_bar > 0 else n - 1 - j
+                            if age_from_inv > 80:
+                                continue
+                            zones.append(Zone(
+                                zone_type="ifvg",
+                                direction=int(ifvg_vals[j]),
+                                top=float(ifvg_top[j]),
+                                bottom=float(ifvg_bot[j]),
+                                strength=0.7,
+                                age=age_from_inv,
+                                timeframe=tf_key,
+                                source_data={"fvg_idx": j, "inv_bar": inv_bar},
+                            ))
+            except Exception as e:
+                logger.warning("IFVG collection failed on %s: %s", tf_key, e)
 
             # QML
             try:
@@ -1324,17 +1360,17 @@ class PAEngine:
         concept = match.concept_name
         weights = _CONCEPT_WEIGHTS.get(concept, _DEFAULT_WEIGHTS)
 
-        # ── BTC displacement_ob → -5 penalty (was full reject) ──
+        # ── BTC-specific adjustments ──
+        # NOTE: Temporarily disabled for 240d full backtest evaluation.
+        # Re-enable after analyzing results per-concept per-token.
         pair = ctx.get("pair", "") or ""
-        if concept == "displacement_ob" and "BTC" in pair.upper():
-            score -= 5
-            breakdown["btc_disp_penalty"] = -5
-
-        # ── BTC breaker_block → hard reject (backtest: -1.71R / 7 trades) ──
-        if concept == "breaker_block" and "BTC" in pair.upper():
-            match.total_score = 0
-            match.metadata["score_breakdown"] = {**breakdown, "rejected": "btc_breaker_disabled"}
-            return
+        # if concept == "displacement_ob" and "BTC" in pair.upper():
+        #     score -= 5
+        #     breakdown["btc_disp_penalty"] = -5
+        # if concept == "breaker_block" and "BTC" in pair.upper():
+        #     match.total_score = 0
+        #     match.metadata["score_breakdown"] = {**breakdown, "rejected": "btc_breaker_disabled"}
+        #     return
 
         # ── Trend alignment ──
         htf_trend = ctx.get("htf_trend", 0)
@@ -1538,8 +1574,16 @@ class PAEngine:
                 score -= 2
                 breakdown["engulfing_penalty"] = -2
             # pinbar: 0 (neutral for disp_ob)
+        elif concept == "sweep_mss":
+            # sweep_mss: engulfing 91.3% WR vs pinbar 74.1% — big gap
+            if match.confirmation_type == "engulfing":
+                score += 4
+                breakdown["engulfing_bonus"] = 4
+            elif match.confirmation_type == "pinbar":
+                score -= 3
+                breakdown["pinbar_penalty"] = -3
         else:
-            # fvg_retrace: engulfing +4 (was +6), pinbar -1 (was -5)
+            # fvg_retrace / breaker / ifvg: engulfing +4, pinbar -1
             if match.confirmation_type == "engulfing":
                 score += 4
                 breakdown["engulfing_bonus"] = 4
@@ -1562,6 +1606,18 @@ class PAEngine:
             if zq_mid != 0:
                 score += zq_mid
                 breakdown["zq_mid_penalty"] = zq_mid
+
+        # ── IFVG-specific bonuses ──
+        if concept == "ifvg_entry":
+            meta = match.metadata or {}
+            if meta.get("inv_displacement"):
+                score += 3
+                breakdown["inv_displacement_bonus"] = 3
+            if meta.get("has_sweep"):
+                # sweep bonus already applied via recent_sweep,
+                # but add extra for IFVG (PJ Trades A+ model)
+                score += 2
+                breakdown["ifvg_sweep_bonus"] = 2
 
         # Zone age: log
         age = match.primary_zone.age
