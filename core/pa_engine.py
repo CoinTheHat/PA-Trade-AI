@@ -1449,7 +1449,11 @@ class PAEngine:
                     penalty = btc_penalty_override
                 else:
                     penalty = weights.get("btc_conflict", -3)
-                if penalty != 0:
+                if penalty == "REJECT":
+                    match.total_score = 0
+                    match.metadata["score_breakdown"] = {**breakdown, "rejected": "btc_conflict_reject"}
+                    return
+                if isinstance(penalty, (int, float)) and penalty != 0:
                     score += penalty
                     breakdown["btc_conflict"] = penalty
                 else:
