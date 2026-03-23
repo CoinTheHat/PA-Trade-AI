@@ -256,8 +256,8 @@ def match_fvg_retrace(
         if fvg_range > atr * 3.0:
             continue  # too wide
 
-        # Reject stale FVGs — old gaps are unreliable
-        if fvg.age > 50:
+        # Reject stale FVGs — old gaps less reliable (relaxed from 50 to 60)
+        if fvg.age > 60:
             continue
 
         direction = "long" if fvg.direction == 1 else "short"
@@ -1485,8 +1485,13 @@ def match_ifvg_entry(
             continue
 
         # ── Filter 2: Age ──
-        if ifvg.age > 60:
-            logger.debug("IFVG_DBG: %s %s SKIP age=%d > 60", _pair, direction, ifvg.age)
+        if ifvg.age > 25:
+            logger.debug("IFVG_DBG: %s %s SKIP age=%d > 25", _pair, direction, ifvg.age)
+            continue
+
+        # ── Filter 2b: 4h zone reject (59% WR, 36% instant SL) ──
+        if ifvg.timeframe == "4h":
+            logger.debug("IFVG_DBG: %s %s SKIP 4h zone (unreliable)", _pair, direction)
             continue
 
         # ── Filter 3: Singular FVG (DodgysDD) ──
@@ -1510,7 +1515,7 @@ def match_ifvg_entry(
             continue
 
         # ── Entry calculation ──
-        ifvg_entry_depth = pa_engine.config.get("_ifvg_entry_depth", 0.75)
+        ifvg_entry_depth = pa_engine.config.get("_ifvg_entry_depth", 0.50)
         ifvg_height = abs(ifvg.top - ifvg.bottom)
         if dir_int == 1:
             entry = ifvg.top - ifvg_height * ifvg_entry_depth

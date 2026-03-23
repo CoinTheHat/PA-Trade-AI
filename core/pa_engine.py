@@ -1577,6 +1577,10 @@ class PAEngine:
             if match.confirmation_type == "engulfing":
                 score -= 2
                 breakdown["engulfing_penalty"] = -2
+            elif match.confirmation_type == "zone_touch":
+                # zone_touch 82.2% WR vs engulfing 96.8% — 14pt gap
+                score -= 3
+                breakdown["zone_touch_penalty"] = -3
             # pinbar: 0 (neutral for disp_ob)
         elif concept == "sweep_mss":
             # sweep_mss: engulfing 91.3% WR vs pinbar 74.1% — big gap
@@ -1586,8 +1590,16 @@ class PAEngine:
             elif match.confirmation_type == "pinbar":
                 score -= 3
                 breakdown["pinbar_penalty"] = -3
+        elif concept == "breaker_block":
+            # breaker: engulfing 93.6% WR vs pinbar 85.1% — penalty for pinbar
+            if match.confirmation_type == "engulfing":
+                score += 4
+                breakdown["engulfing_bonus"] = 4
+            elif match.confirmation_type == "pinbar":
+                score -= 3
+                breakdown["pinbar_penalty"] = -3
         else:
-            # fvg_retrace / breaker / ifvg: engulfing +4, pinbar -1
+            # fvg_retrace / ifvg: engulfing +4, pinbar -1
             if match.confirmation_type == "engulfing":
                 score += 4
                 breakdown["engulfing_bonus"] = 4
