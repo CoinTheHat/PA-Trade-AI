@@ -46,23 +46,19 @@ def _collapse_tp1(entry: float, sl: float, tp1: float, tp2: float, risk: float,
     new_tps, collapsed = _sv_collapse_tp1(direction, entry, [tp1, tp2], risk=risk,
                                            concept_name=concept_name)
 
-    # Guarantee 2 TPs — if collapse left only 1, add TP1 at 0.8R
-    if len(new_tps) == 1 and risk > 0:
-        tp2_val = new_tps[0]
+    # Guarantee 2 TPs — always TP1 (0.8R) + TP2 (2.5R or DOL)
+    if len(new_tps) < 2 and risk > 0:
         tp1_val = round(entry + risk * 0.8 * dir_int, 8)
-        # Ensure TP1 is between entry and TP2
-        if dir_int == 1 and tp1_val < tp2_val:
+        tp2_val = round(entry + risk * 2.5 * dir_int, 8)
+        if len(new_tps) == 1:
+            existing = new_tps[0]
+            # Use existing as TP2 if it's further than 0.8R, else create both
+            if abs(existing - entry) > abs(tp1_val - entry):
+                new_tps = [tp1_val, existing]
+            else:
+                new_tps = [tp1_val, tp2_val]
+        else:
             new_tps = [tp1_val, tp2_val]
-        elif dir_int == -1 and tp1_val > tp2_val:
-            new_tps = [tp1_val, tp2_val]
-        # else: can't fix, keep single TP
-
-    # If still no TPs or empty, create defaults
-    if not new_tps and risk > 0:
-        new_tps = [
-            round(entry + risk * 0.8 * dir_int, 8),
-            round(entry + risk * 2.5 * dir_int, 8),
-        ]
 
     # Calculate RR based on TP2 (or the remaining target)
     final_tp = new_tps[-1] if new_tps else tp2
@@ -543,13 +539,6 @@ def match_displacement_ob(
                                         concept_name="displacement_ob")
 
             # Safety: ensure at least 2 TPs
-            if len(tp_list) < 2:
-                if len(tp_list) == 1:
-                    fallback_tp2 = round(entry + risk * 2.5 * dir_int, 8)
-                    tp_list.append(fallback_tp2)
-                else:
-                    continue
-
             if rr < 1.8:
                 continue
 
@@ -1619,5 +1608,116 @@ def match_ifvg_entry(
                 "inv_displacement": inv_displacement,
             },
         ))
+
+    return matches
+
+
+# ── NEW STRATEGY 9: PO3 / AMD (Power of 3) ──────────────────────
+
+
+def match_po3_amd(
+    zones: list, df_dict: dict, ctx: dict,
+    price: float, atr: float,
+    pa_engine,
+) -> list:
+    """PO3_AMD: Power of 3 / Accumulation-Manipulation-Distribution.
+
+    Full ICT model:
+      1. Accumulation: ATR-compressed range (15-100 bars)
+      2. Manipulation: BSL/SSL sweep (fake breakout)
+      3. Distribution: Displacement + MSS (real move)
+      4. Entry: MSS FVG > IFVG > FVG retrace > OB > Displacement
+
+    Uses standalone PO3Detector from strategies/po3_amd.py
+    """
+    from core.pa_engine import ConceptMatch, CONCEPT_SCORES
+    from strategies.po3_amd import PO3Detector, Candle as PO3Candle, Direction
+
+    matches = []
+    ltf_df = df_dict.get(ctx["ltf"])
+    if ltf_df is None or len(ltf_df) < 150:
+        return matches
+
+    # Convert DataFrame to PO3 Candle list
+    candles = []
+    for i in range(len(ltf_df)):
+        candles.append(PO3Candle(
+            timestamp=int(ltf_df.index[i].timestamp()) if hasattr(ltf_df.index[i], 'timestamp') else i,
+            open=float(ltf_df["open"].values[i]),
+            high=float(ltf_df["high"].values[i]),
+            low=float(ltf_df["low"].values[i]),
+            close=float(ltf_df["close"].values[i]),
+            volume=float(ltf_df["volume"].values[i]) if "volume" in ltf_df.columns else 0,
+        ))
+
+    # Run PO3 detector
+    detector = PO3Detector(pa_engine.config)
+    signal = detector.scan(
+        candles=candles,
+        token=ctx.get("pair", ""),
+        timeframe=ctx.get("ltf", "15m"),
+    )
+
+    if signal is None:
+        return matches
+
+    direction = "long" if signal.direction == Direction.LONG else "short"
+    dir_int = 1 if direction == "long" else -1
+
+    # Entry validation
+    entry = signal.entry_price
+    sl = signal.stop_loss
+    risk = abs(entry - sl)
+    if risk <= 0 or risk / entry > 0.03:
+        return matches
+    if (dir_int == 1 and sl >= entry) or (dir_int == -1 and sl <= entry):
+        return matches
+
+    # TP
+    tp_list = [signal.tp1, signal.tp2]
+    rr = abs(signal.tp2 - entry) / risk if risk > 0 else 0
+    if rr < 2.0:
+        rr = 2.5
+        if dir_int == 1:
+            tp_list = [round(entry + risk * 0.8, 8), round(entry + risk * 2.5, 8)]
+        else:
+            tp_list = [round(entry - risk * 0.8, 8), round(entry - risk * 2.5, 8)]
+
+    # Confirmation type from entry model
+    confirm = signal.entry_model.value if signal.entry_model else "zone_touch"
+
+    # Build zone-like object for scoring
+    # Find closest zone from PA engine zones
+    best_zone = None
+    for z in zones:
+        if z.direction == dir_int:
+            zone_mid = (z.top + z.bottom) / 2
+            if abs(zone_mid - entry) < atr * 2:
+                best_zone = z
+                break
+
+    matches.append(ConceptMatch(
+        concept_name="po3_amd",
+        direction=direction,
+        primary_zone=best_zone or zones[0] if zones else None,
+        confirmation_type=confirm,
+        entry_price=entry,
+        stop_loss=sl,
+        take_profit=tp_list,
+        risk_reward=min(rr, 2.5),
+        base_score=CONCEPT_SCORES.get("po3_amd", 72),
+        trigger_reason=f"PO3 {signal.rating} @ {entry:.2f} ({ctx.get('ltf','15m')}) [{confirm}]",
+        metadata={
+            "entry_method": "PO3_AMD",
+            "entry_model": signal.entry_model.value if signal.entry_model else "?",
+            "rating": signal.rating,
+            "acc_bars": signal.accumulation.bar_count if signal.accumulation else 0,
+            "acc_compression": round(signal.accumulation.compression_ratio, 3) if signal.accumulation else 0,
+            "manip_penetration": round(signal.manipulation.penetration_pct, 1) if signal.manipulation else 0,
+            "has_displacement": signal.distribution.displacement_detected if signal.distribution else False,
+            "has_mss": signal.distribution.mss_detected if signal.distribution else False,
+            "confluence_flags": signal.confluence_flags,
+        },
+    ))
 
     return matches
