@@ -53,8 +53,17 @@ class PairFetcher:
         self._last_fetch: Optional[datetime] = None
 
     def _get_filter_config(self) -> dict:
-        """Get pair filter configuration with defaults."""
-        return {**DEFAULT_FILTER, **self.config.get("pair_filter", {})}
+        """Get pair filter configuration with defaults.
+
+        Supports PAIR_WHITELIST env var (comma-separated):
+            PAIR_WHITELIST=BTC/USDT,ETH/USDT,SOL/USDT
+        """
+        cfg = {**DEFAULT_FILTER, **self.config.get("pair_filter", {})}
+        # Env var override for whitelist (Railway-friendly)
+        env_wl = os.environ.get("PAIR_WHITELIST", "")
+        if env_wl:
+            cfg["whitelist"] = [p.strip() for p in env_wl.split(",") if p.strip()]
+        return cfg
 
     async def fetch_top_pairs(self) -> list[str]:
         """Fetch top USDT swap pairs from exchange sorted by 24h volume.
@@ -71,6 +80,9 @@ class PairFetcher:
         max_pairs = filter_cfg.get("max_pairs", 40)
         blacklist = set(filter_cfg.get("blacklist", []))
         always_include = filter_cfg.get("always_include", [])
+        whitelist = set(filter_cfg.get("whitelist", []))
+        if whitelist:
+            logger.info("Whitelist active: %d pairs", len(whitelist))
 
         try:
             # Fetch all tickers (includes 24h volume)
@@ -115,6 +127,10 @@ class PairFetcher:
                 continue
             # Skip leveraged tokens (3L, 3S, UP, DOWN, etc.)
             if any(base.endswith(s) for s in ("3L", "3S", "5L", "5S", "UP", "DOWN", "BULL", "BEAR")):
+                continue
+
+            # Whitelist filter — if set, only allow whitelisted pairs
+            if whitelist and clean_symbol not in whitelist:
                 continue
 
             # Volume filter
