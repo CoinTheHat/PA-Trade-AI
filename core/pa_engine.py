@@ -378,6 +378,18 @@ class PAEngine:
             risk = abs(m.entry_price - m.stop_loss)
             tp_list = list(m.take_profit) if m.take_profit else []
             d_int = 1 if m.direction == "long" else -1
+            # Guarantee 2 TPs before capping
+            if risk > 0 and len(tp_list) < 2:
+                tp1_f = round(m.entry_price + 0.8 * risk * d_int, 8)
+                tp2_f = round(m.entry_price + 2.5 * risk * d_int, 8)
+                if len(tp_list) == 1:
+                    existing = tp_list[0]
+                    if abs(existing - m.entry_price) > abs(tp1_f - m.entry_price):
+                        tp_list = [tp1_f, existing]
+                    else:
+                        tp_list = [tp1_f, tp2_f]
+                else:
+                    tp_list = [tp1_f, tp2_f]
             if risk > 0 and len(tp_list) >= 1:
                 tp1_r = abs(tp_list[0] - m.entry_price) / risk
                 if tp1_r > 0.8:
@@ -594,6 +606,13 @@ class PAEngine:
             )
 
         m.take_profit = [tp1, tp2]
+
+        # Safety: guarantee exactly 2 TPs
+        if len(m.take_profit) < 2:
+            tp1_safe = round(m.entry_price + risk * 0.8 * (1 if is_long else -1), 8)
+            tp2_safe = round(m.entry_price + risk * 2.5 * (1 if is_long else -1), 8)
+            m.take_profit = [tp1_safe, tp2_safe]
+            logger.warning("TP_SAFETY: %s forced 2 TPs (was %d)", m.concept_name, len(m.take_profit))
 
         # RR = TP2 distance (setup quality measure), TP1 is just partial close
         tp2_rr_val = abs(tp2 - m.entry_price) / risk
