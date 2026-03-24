@@ -233,15 +233,15 @@ class SignalTracker:
                 tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
 
                 if direction == "long":
-                    # SL check (only if no TP hit yet)
                     if status == "active" and price <= sl:
                         logger.info("TICKER_SL #%s %s LONG: price=%.8f <= sl=%.8f", sig["id"], pair, price, sl)
                         await self._mark_sl_hit(sig, datetime.now(timezone.utc), sl)
-                    # BE check (after TP1 hit)
+                    elif status == "tp1_hit" and len(tp_list) >= 2 and price >= tp_list[1]:
+                        logger.info("TICKER_TP2 #%s %s LONG: price=%.8f >= tp2=%.8f", sig["id"], pair, price, tp_list[1])
+                        await self._mark_tp_hit(sig, 2, datetime.now(timezone.utc), tp_list[1])
                     elif status == "tp1_hit" and price <= entry:
                         logger.info("TICKER_BE #%s %s LONG: price=%.8f <= entry=%.8f", sig["id"], pair, price, entry)
                         await self._mark_breakeven(sig, datetime.now(timezone.utc))
-                    # TP checks
                     elif status == "active" and tp_list and price >= tp_list[0]:
                         logger.info("TICKER_TP1 #%s %s LONG: price=%.8f >= tp1=%.8f", sig["id"], pair, price, tp_list[0])
                         await self._mark_tp_hit(sig, 1, datetime.now(timezone.utc), tp_list[0])
@@ -249,6 +249,9 @@ class SignalTracker:
                     if status == "active" and price >= sl:
                         logger.info("TICKER_SL #%s %s SHORT: price=%.8f >= sl=%.8f", sig["id"], pair, price, sl)
                         await self._mark_sl_hit(sig, datetime.now(timezone.utc), sl)
+                    elif status == "tp1_hit" and len(tp_list) >= 2 and price <= tp_list[1]:
+                        logger.info("TICKER_TP2 #%s %s SHORT: price=%.8f <= tp2=%.8f", sig["id"], pair, price, tp_list[1])
+                        await self._mark_tp_hit(sig, 2, datetime.now(timezone.utc), tp_list[1])
                     elif status == "tp1_hit" and price >= entry:
                         logger.info("TICKER_BE #%s %s SHORT: price=%.8f >= entry=%.8f", sig["id"], pair, price, entry)
                         await self._mark_breakeven(sig, datetime.now(timezone.utc))
