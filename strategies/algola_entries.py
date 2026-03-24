@@ -1504,7 +1504,7 @@ def match_ifvg_entry(
             continue
 
         # ── Entry calculation ──
-        ifvg_entry_depth = pa_engine.config.get("_ifvg_entry_depth", 0.50)
+        ifvg_entry_depth = pa_engine.config.get("_ifvg_entry_depth", 0.75)
         ifvg_height = abs(ifvg.top - ifvg.bottom)
         if dir_int == 1:
             entry = ifvg.top - ifvg_height * ifvg_entry_depth
@@ -1602,6 +1602,7 @@ def match_ifvg_entry(
             trigger_reason=f"IFVG @ {entry:.2f} ({ifvg.timeframe}) [{confirm}]",
             metadata={
                 "entry_method": "IFVG_ENTRY",
+                "ifvg_entry_depth": ifvg_entry_depth,
                 "ifvg_age": ifvg.age,
                 "has_sweep": has_sweep,
                 "singular_fvg": is_singular,
