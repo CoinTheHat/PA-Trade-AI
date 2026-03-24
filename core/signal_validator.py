@@ -156,8 +156,12 @@ def collapse_tp1(
     tp1_dist = abs(tp1 - entry)
     tp1_dist_pct = tp1_dist / entry if entry > 0 else 0
 
-    # Auto-collapse: TP1 too close (< 0.5%)
+    # Auto-collapse: TP1 too close (< 0.5%) → set TP1 to 0.8R instead of removing
     if tp1_dist_pct < collapse_threshold_pct:
+        if risk > 0:
+            tp1_at_min_rr = (entry + risk * min_tp1_rr) if direction == "long" else (entry - risk * min_tp1_rr)
+            logger.debug("TP1 too close (%.4f%%), moved to %.2fR: %.6f", tp1_dist_pct * 100, min_tp1_rr, tp1_at_min_rr)
+            return [tp1_at_min_rr, tps[1]], True
         logger.debug("TP1 collapsed: dist=%.4f%% < %.1f%% threshold", tp1_dist_pct * 100, collapse_threshold_pct * 100)
         return [tps[1]], True
 

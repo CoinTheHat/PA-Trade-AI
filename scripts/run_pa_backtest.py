@@ -135,6 +135,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--tag", default=None, help="Custom tag for output filenames (e.g. v3_tp25)")
     p.add_argument("--btc-conflict-penalty", type=int, default=None,
                     help="BTC conflict penalty override (default: -3 from weights, use -999 for hard block)")
+    p.add_argument("--fvg-entry-depth", type=float, default=None,
+                    help="FVG entry depth (0.5=midpoint, 0.65=deeper, 0.75=distal). Default: 0.5")
+    p.add_argument("--disp-entry-depth", type=float, default=None,
+                    help="Displacement entry depth into body (0=open, 0.15=15%% deeper). Default: 0")
+    p.add_argument("--ifvg-entry-depth", type=float, default=None,
+                    help="IFVG entry depth (0=edge, 0.25=shallow, 0.5=CE, 0.75=deep). Default: 0.5")
     return p.parse_args()
 
 
@@ -431,6 +437,17 @@ def main() -> None:
         config["_btc_conflict_penalty"] = args.btc_conflict_penalty
         label = "BLOCK" if args.btc_conflict_penalty == -999 else str(args.btc_conflict_penalty)
         print(f"  BTC conflict penalty override: {label}")
+
+    # Entry depth overrides
+    if args.fvg_entry_depth is not None:
+        config["_fvg_entry_depth"] = args.fvg_entry_depth
+        print(f"  FVG entry depth: {args.fvg_entry_depth} (0.5=CE, 0.65=deep, 0.75=distal)")
+    if args.disp_entry_depth is not None:
+        config["_disp_entry_depth"] = args.disp_entry_depth
+        print(f"  Displacement entry depth: {args.disp_entry_depth}")
+    if args.ifvg_entry_depth is not None:
+        config["_ifvg_entry_depth"] = args.ifvg_entry_depth
+        print(f"  IFVG entry depth: {args.ifvg_entry_depth} (0=edge, 0.25=shallow, 0.5=CE, 0.75=deep)")
 
     # BTC 4H for altcoin correlation filter (parity with live scan_pair)
     # Live builds BTC 4H from 15m via resample_ohlcv — do the same here.

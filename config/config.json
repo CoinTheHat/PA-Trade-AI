@@ -3,7 +3,9 @@
     "decision_mode": "pa_engine",
     "active_concepts": [
         "fvg_retrace",
-        "displacement_ob"
+        "displacement_ob",
+        "breaker_block",
+        "sweep_mss"
     ],
     "_fvg_entry_depth": 0.75,
     "strategy_mode": "pa",
