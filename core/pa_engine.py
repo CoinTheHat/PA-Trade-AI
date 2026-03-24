@@ -39,6 +39,7 @@ from strategies.algola_entries import (
     match_breaker_block,
     match_sweep_mss,
     match_ifvg_entry,
+    match_po3_amd,
 )
 
 logger = get_logger(__name__)
@@ -157,6 +158,7 @@ CONCEPT_SCORES = {
     "breaker_block":      70,   # Breaker Block — mitigated OB retest (NEW)
     "sweep_mss":          72,   # Sweep + MSS + FVG — core ICT model (NEW)
     "ifvg_entry":         75,   # Inversion FVG — base raised (70-74 was +0.58R/263t, near zero)
+    "po3_amd":            72,   # Power of 3 / AMD — Accumulation-Manipulation-Distribution (NEW)
 }
 
 # Concepts that already include certain features — skip double-counting bonuses
@@ -167,6 +169,7 @@ _SKIP_BONUS = {
     "breaker_block": {"zone_confluence"},      # Breaker zone IS the concept
     "sweep_mss": {"zone_confluence", "recent_sweep"},  # Sweep is part of the chain
     "ifvg_entry": {"zone_confluence"},  # IFVG zone IS the concept
+    "po3_amd": {"zone_confluence", "displacement", "recent_sweep"},  # PO3 has its own scoring
 }
 
 _MAX_BONUS = 25  # Maximum total bonus on top of base score (was 20, raised for engulfing+ZQ bonuses)
@@ -228,6 +231,14 @@ _CONCEPT_WEIGHTS = {
         "counter_trend": -3,
         "btc_conflict": "REJECT",  # BTC'ye ters IFVG zararlı (backtest: -12.31R / 110t)
         "mtf_against": -2,
+    },
+    "po3_amd": {
+        # PO3 has its own internal scoring — minimal PA Engine scoring
+        "htf_trend": 2, "mtf_trend": 0, "ltf_trend": 0,
+        "recent_sweep": 0,  # sweep is built into PO3 pipeline
+        "premium_discount": 0,  # PO3 handles P/D internally
+        "counter_trend": -3,
+        "btc_conflict": -3, "mtf_against": -2,
     },
 }
 _DEFAULT_WEIGHTS = {
@@ -292,6 +303,7 @@ class PAEngine:
             "breaker_block": lambda z, d, c, p, a: match_breaker_block(z, d, c, p, a, _self),
             "sweep_mss": lambda z, d, c, p, a: match_sweep_mss(z, d, c, p, a, _self),
             "ifvg_entry": lambda z, d, c, p, a: match_ifvg_entry(z, d, c, p, a, _self),
+            # "po3_amd": disabled — 240d backtest: -225R, %47 WR
         }
         # Aliases: config-level concept IDs → PA engine IDs
         _aliases = {
@@ -1579,8 +1591,14 @@ class PAEngine:
                 breakdown["engulfing_penalty"] = -2
             elif match.confirmation_type == "zone_touch":
                 # zone_touch 82.2% WR vs engulfing 96.8% — 14pt gap
-                score -= 3
-                breakdown["zone_touch_penalty"] = -3
+                zt_tf = match.primary_zone.timeframe
+                if zt_tf == "1h":
+                    # zone_touch+1h = %22 SL (240d data) — hard penalty
+                    score -= 5
+                    breakdown["zone_touch_1h_penalty"] = -5
+                else:
+                    score -= 3
+                    breakdown["zone_touch_penalty"] = -3
             # pinbar: 0 (neutral for disp_ob)
         elif concept == "sweep_mss":
             # sweep_mss: engulfing 91.3% WR vs pinbar 74.1% — big gap
@@ -1613,6 +1631,10 @@ class PAEngine:
         if zq < 3.0 and concept != "liq_sweep_cisd":
             if match.confirmation_type != "pinbar":
                 _hard_reject = f"low_zone_quality (ZQ={zq:.1f})"
+        # sweep_mss ZQ<4: %27 SL vs %5-7 SL (240d data)
+        if concept == "sweep_mss" and zq < 4.0:
+            score -= 8
+            breakdown["zq_low_penalty"] = -8
         if zq >= 7:
             zq_bonus = 5 if concept == "displacement_ob" else 4
             score += zq_bonus

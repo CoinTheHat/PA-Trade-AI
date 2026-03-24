@@ -1348,8 +1348,8 @@ def match_sweep_mss(
                 sl = sl_raw
 
             risk = abs(entry - sl)
-            if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.03:
-                continue
+            if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.01:
+                continue  # sweep_mss max risk 1.0% (was 3.0%)
             if (dir_int == 1 and sl >= entry) or (dir_int == -1 and sl <= entry):
                 continue
 

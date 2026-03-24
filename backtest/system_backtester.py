@@ -45,6 +45,7 @@ class SystemBacktestConfig:
     funding_rate_8h: float = 0.01  # % per 8h funding period (Bitget avg)
     zone_dedup_hours: float = 6.0  # 6h window — 0-6h repeats 64% WR (bad), 6h+ 87-91% (good). Aligned with live.
     cooldown_hours: float = 4.0  # post-SL cooldown (0 = disabled)
+    be_offset_r: float = 0.2  # BE = entry ± offset*R (0 = exact entry, 0.2 = entry+0.2R)
 
 
 def validate_ohlcv_df(df: pd.DataFrame) -> None:
@@ -141,9 +142,10 @@ class SystemBacktester(Backtester):
         **kwargs,
     ):
         cfg = replay_config or SystemBacktestConfig()
-        # Pass trail_only to parent Backtester
+        # Pass config to parent Backtester
         kwargs.setdefault("trail_only", cfg.trail_only)
         kwargs.setdefault("funding_rate_8h", cfg.funding_rate_8h)
+        kwargs.setdefault("be_offset_r", cfg.be_offset_r)
         super().__init__(*args, **kwargs)
         self.replay_config = cfg
         if signal_generator is None:

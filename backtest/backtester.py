@@ -96,6 +96,7 @@ class Backtester:
         leverage: int = 1,
         trail_only: bool = False,
         funding_rate_8h: float = 0.01,
+        be_offset_r: float = 0.2,
     ):
         self.slippage_pct = slippage_pct
         self.fee_pct = fee_pct
@@ -104,6 +105,7 @@ class Backtester:
         self.leverage = leverage
         self.trail_only = trail_only
         self.funding_rate_8h = funding_rate_8h
+        self.be_offset_r = be_offset_r
 
     def run(
         self,
@@ -506,22 +508,35 @@ class Backtester:
         tp_list = trade["take_profit"]
         entry = float(trade["entry_price"])
         risk = abs(entry - float(trade.get("initial_stop_loss", sl)))
+        dir_int = 1 if direction == "long" else -1
 
-        bar_open = float(bar["open"])
         bar_high = float(bar["high"])
         bar_low = float(bar["low"])
-        bar_close = float(bar["close"])
 
-        tp1 = tp_list[0] if tp_list else None
-        tp2 = tp_list[1] if len(tp_list) > 1 else None
-        already_partial = trade.get("partial_taken", False)
+        # ── 3-Tier TP System ──
+        # TP1: 0.8R (1/3 close, SL→entry+0.2R)
+        # TP2: 1.8R (1/3 close, SL→1.0R)
+        # TP3: 2.5R (1/3 close, full exit)
+        tp1_price = round(entry + risk * 0.8 * dir_int, 8)
+        tp2_price = round(entry + risk * 1.8 * dir_int, 8)
+        tp3_price = tp_list[-1] if tp_list else round(entry + risk * 2.5 * dir_int, 8)
 
-        # Trail-only mode: after TP1 partial, no TP2 target — just trail
-        if self.trail_only and already_partial:
-            target_tp = None
+        tp1_taken = trade.get("tp1_taken", False)
+        tp2_taken = trade.get("tp2_taken", False)
+
+        # Determine current target
+        if not tp1_taken:
+            target_tp = tp1_price
+        elif not tp2_taken:
+            target_tp = tp2_price
         else:
-            target_tp = tp2 if (already_partial and tp2) else tp1
+            target_tp = tp3_price
 
+        # Trail-only mode
+        if self.trail_only and tp1_taken:
+            target_tp = None
+
+        # Check hits
         if direction == "long":
             sl_hit = bar_low <= sl
             tp_hit = target_tp is not None and bar_high >= target_tp
@@ -529,63 +544,100 @@ class Backtester:
             sl_hit = bar_high >= sl
             tp_hit = target_tp is not None and bar_low <= target_tp
 
+        # Pessimistic fill: same bar SL+TP → SL wins
         if sl_hit and tp_hit:
-            dist_to_sl = abs(bar_open - sl)
-            dist_to_tp = abs(bar_open - target_tp)
-            if dist_to_tp < dist_to_sl:
-                sl_hit = False
-            else:
-                tp_hit = False
+            tp_hit = False
 
         if tp_hit:
-            if not already_partial and tp2:
-                trade["partial_taken"] = True
+            base_sl = float(trade.get("initial_stop_loss", sl))
+            _risk = abs(entry - base_sl)
+
+            if not tp1_taken:
+                # ── TP1 HIT (0.8R) — 1/3 close, SL→entry+0.2R ──
                 trade["tp1_taken"] = True
-                # Move SL to entry + 0.2R (not exact entry — exact BE is MM magnet)
-                base_sl = float(trade.get("initial_stop_loss", sl))
-                _risk = abs(entry - base_sl)
-                if direction == "long":
-                    new_sl = entry + _risk * 0.2
-                else:
-                    new_sl = entry - _risk * 0.2
+                trade["partial_taken"] = True
+                _be_off = self.be_offset_r
+                new_sl = entry + _risk * _be_off * dir_int
                 trade["stop_loss"] = new_sl
                 trade["be_moved"] = True
                 trade["breakeven_moved"] = True
-                trade["tp1_bar_idx"] = trade.get("_current_bar_idx", 0)  # Track bars after TP1
-                print(f"BT_DBG: PARTIAL_CLOSE {direction} TP1={tp1:.2f} | SL->entry+0.2R={new_sl:.2f} (was entry={entry:.2f})")
+                trade["tp1_bar_idx"] = trade.get("_current_bar_idx", 0)
 
+                # Pessimistic: TP1 bar'da orijinal SL'e de değildiyse → SL say
                 if direction == "long":
-                    same_bar_tp2_hit = bar_high >= tp2
+                    orig_sl_hit = bar_low <= base_sl
                 else:
-                    same_bar_tp2_hit = bar_low <= tp2
+                    orig_sl_hit = bar_high >= base_sl
+                if orig_sl_hit:
+                    trade["tp1_taken"] = False
+                    trade["partial_taken"] = False
+                    trade["stop_loss"] = base_sl
+                    trade["be_moved"] = False
+                    return base_sl, "stop_loss"
 
-                if same_bar_tp2_hit:
-                    return tp2, "take_profit_2"
-
-                # Same-bar BE check: price hit TP1 then returned to entry+0.2R
+                # Same bar TP2 check
                 if direction == "long":
-                    same_bar_be_hit = bar_low <= new_sl
+                    if bar_high >= tp2_price:
+                        trade["tp2_taken"] = True
+                        trade["stop_loss"] = entry + _risk * 1.0 * dir_int
+                        if bar_high >= tp3_price:
+                            return tp3_price, "take_profit_2"
+                        return 0.0, ""
                 else:
-                    same_bar_be_hit = bar_high >= new_sl
+                    if bar_low <= tp2_price:
+                        trade["tp2_taken"] = True
+                        trade["stop_loss"] = entry + _risk * 1.0 * dir_int
+                        if bar_low <= tp3_price:
+                            return tp3_price, "take_profit_2"
+                        return 0.0, ""
 
-                if same_bar_be_hit:
-                    print(f"BT_DBG: SAME_BAR_BE {direction} TP1→BE @ {new_sl:.2f}")
+                # Same-bar BE check
+                if direction == "long":
+                    same_bar_be = bar_low <= new_sl
+                else:
+                    same_bar_be = bar_high >= new_sl
+                if same_bar_be:
                     return new_sl, "breakeven"
 
                 return 0.0, ""
 
-            tp_label = "take_profit_1" if not already_partial else "take_profit_2"
-            return target_tp, tp_label
+            elif not tp2_taken:
+                # ── TP2 HIT (1.8R) — 1/3 close, SL→1.0R ──
+                trade["tp2_taken"] = True
+                new_sl = entry + _risk * 1.0 * dir_int
+                trade["stop_loss"] = new_sl
+                trade["trail_updates"] = trade.get("trail_updates", 0) + 1
 
-        # BE already moved to entry at TP1 — no deferred activation needed
+                # Same bar TP3 check
+                if direction == "long":
+                    if bar_high >= tp3_price:
+                        return tp3_price, "take_profit_2"
+                else:
+                    if bar_low <= tp3_price:
+                        return tp3_price, "take_profit_2"
+
+                # Same bar new SL check
+                if direction == "long":
+                    if bar_low <= new_sl:
+                        return new_sl, "trailing_stop"
+                else:
+                    if bar_high >= new_sl:
+                        return new_sl, "trailing_stop"
+
+                return 0.0, ""
+
+            else:
+                # ── TP3 HIT (2.5R) — full close ──
+                return target_tp, "take_profit_2"
 
         if sl_hit:
-            if already_partial:
-                # After TP1, SL is at entry+0.2R — classify as "breakeven" (net positive)
-                if abs(sl - entry) < risk * 0.3:
-                    print(f"BT_DBG: BREAKEVEN_HIT {direction} @ {sl:.2f} (entry+0.2R)")
+            if tp1_taken:
+                if tp2_taken:
+                    # After TP2: SL at 1.0R — this is a profitable exit
+                    return sl, "trailing_stop"
+                # After TP1: SL at entry+0.2R — breakeven
+                if abs(sl - entry) < risk * 0.5:
                     return sl, "breakeven"
-                print(f"BT_DBG: TRAILING_HIT {direction} @ {sl:.2f} (entry={entry:.2f})")
                 return sl, "trailing_stop"
             return sl, "stop_loss"
 
