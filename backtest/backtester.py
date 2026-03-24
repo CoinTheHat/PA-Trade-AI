@@ -644,7 +644,7 @@ class Backtester:
         # No trailing — after TP1, wait for TP2 or BE exit
 
         if bars_in_trade >= max_holding:
-            return bar_close, "max_holding"
+            return float(bar["close"]), "max_holding"
 
         return 0.0, ""
 
