@@ -553,7 +553,7 @@ class PAEngine:
         is_long = m.direction == "long"
 
         # Configurable TP caps (CLI override for A/B testing)
-        tp1_max_r = self.config.get("tp1_cap_r", 1.2)
+        tp1_max_r = self.config.get("tp1_cap_r", 0.8)
 
         # TP1: nearest DOL, capped at MAX tp1_max_r (partial close + BE protection)
         if m.take_profit:

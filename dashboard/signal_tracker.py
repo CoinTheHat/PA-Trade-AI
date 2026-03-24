@@ -202,7 +202,7 @@ class SignalTracker:
                     logger.warning("OUTCOME_LOOP: no exchange for %s (crypto=%s)", pair, is_crypto)
                     continue
 
-                df = await ex.get_ohlcv(pair, "1m", limit=1500)
+                df = await ex.get_ohlcv(pair, "1m", limit=4320)  # 72h window (was 25h)
                 if df is None or df.empty:
                     logger.warning("OUTCOME_LOOP: no 1m data for %s — trying ticker fallback", pair)
                     await self._ticker_fallback(pair, signals, ex)
@@ -368,10 +368,12 @@ class SignalTracker:
                                and (tp1_hit_time is not None and candle_time > tp1_hit_time))
 
                 # ── SL / Breakeven checks AFTER ──
+                # BE level = entry + 0.2R (matches backtester, not exact entry)
+                be_level = entry + risk * 0.2
                 if be_eligible:
-                    if low <= entry:
-                        logger.info("BE_TRIGGER #%s %s LONG: candle=%s low=%.8f <= entry=%.8f",
-                                    sig["id"], sig["pair"], candle_time, low, entry)
+                    if low <= be_level:
+                        logger.info("BE_TRIGGER #%s %s LONG: candle=%s low=%.8f <= be_level=%.8f (entry+0.2R)",
+                                    sig["id"], sig["pair"], candle_time, low, be_level)
                         await self._mark_breakeven(sig, candle_time)
                         return
                 elif not any_tp_hit and not is_entry_candle and low <= sl:
@@ -410,10 +412,12 @@ class SignalTracker:
                                and (tp1_hit_time is not None and candle_time > tp1_hit_time))
 
                 # ── SL / Breakeven checks AFTER ──
+                # BE level = entry - 0.2R (matches backtester, not exact entry)
+                be_level = entry - risk * 0.2
                 if be_eligible:
-                    if high >= entry:
-                        logger.info("BE_TRIGGER #%s %s SHORT: candle=%s high=%.8f >= entry=%.8f",
-                                    sig["id"], sig["pair"], candle_time, high, entry)
+                    if high >= be_level:
+                        logger.info("BE_TRIGGER #%s %s SHORT: candle=%s high=%.8f >= be_level=%.8f (entry-0.2R)",
+                                    sig["id"], sig["pair"], candle_time, high, be_level)
                         await self._mark_breakeven(sig, candle_time)
                         return
                 elif not any_tp_hit and not is_entry_candle and high >= sl:

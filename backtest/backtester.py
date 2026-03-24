@@ -513,24 +513,19 @@ class Backtester:
         bar_high = float(bar["high"])
         bar_low = float(bar["low"])
 
-        # ── 3-Tier TP System ──
-        # TP1: 0.8R (1/3 close, SL→entry+0.2R)
-        # TP2: 1.8R (1/3 close, SL→1.0R)
-        # TP3: 2.5R (1/3 close, full exit)
+        # ── 2-Tier TP System (matches live signal_tracker) ──
+        # TP1: 0.8R (1/2 close, SL→entry+0.2R)
+        # TP2: 2.5R (full close)
         tp1_price = round(entry + risk * 0.8 * dir_int, 8)
-        tp2_price = round(entry + risk * 1.8 * dir_int, 8)
-        tp3_price = tp_list[-1] if tp_list else round(entry + risk * 2.5 * dir_int, 8)
+        tp2_price = tp_list[-1] if tp_list else round(entry + risk * 2.5 * dir_int, 8)
 
         tp1_taken = trade.get("tp1_taken", False)
-        tp2_taken = trade.get("tp2_taken", False)
 
         # Determine current target
         if not tp1_taken:
             target_tp = tp1_price
-        elif not tp2_taken:
-            target_tp = tp2_price
         else:
-            target_tp = tp3_price
+            target_tp = tp2_price
 
         # Trail-only mode
         if self.trail_only and tp1_taken:
@@ -553,7 +548,7 @@ class Backtester:
             _risk = abs(entry - base_sl)
 
             if not tp1_taken:
-                # ── TP1 HIT (0.8R) — 1/3 close, SL→entry+0.2R ──
+                # ── TP1 HIT (0.8R) — 1/2 close, SL→entry+0.2R ──
                 trade["tp1_taken"] = True
                 trade["partial_taken"] = True
                 _be_off = self.be_offset_r
@@ -575,21 +570,13 @@ class Backtester:
                     trade["be_moved"] = False
                     return base_sl, "stop_loss"
 
-                # Same bar TP2 check
+                # Same bar TP2 check (2.5R — full close)
                 if direction == "long":
                     if bar_high >= tp2_price:
-                        trade["tp2_taken"] = True
-                        trade["stop_loss"] = entry + _risk * 1.0 * dir_int
-                        if bar_high >= tp3_price:
-                            return tp3_price, "take_profit_2"
-                        return 0.0, ""
+                        return tp2_price, "take_profit_2"
                 else:
                     if bar_low <= tp2_price:
-                        trade["tp2_taken"] = True
-                        trade["stop_loss"] = entry + _risk * 1.0 * dir_int
-                        if bar_low <= tp3_price:
-                            return tp3_price, "take_profit_2"
-                        return 0.0, ""
+                        return tp2_price, "take_profit_2"
 
                 # Same-bar BE check
                 if direction == "long":
@@ -601,40 +588,12 @@ class Backtester:
 
                 return 0.0, ""
 
-            elif not tp2_taken:
-                # ── TP2 HIT (1.8R) — 1/3 close, SL→1.0R ──
-                trade["tp2_taken"] = True
-                new_sl = entry + _risk * 1.0 * dir_int
-                trade["stop_loss"] = new_sl
-                trade["trail_updates"] = trade.get("trail_updates", 0) + 1
-
-                # Same bar TP3 check
-                if direction == "long":
-                    if bar_high >= tp3_price:
-                        return tp3_price, "take_profit_2"
-                else:
-                    if bar_low <= tp3_price:
-                        return tp3_price, "take_profit_2"
-
-                # Same bar new SL check
-                if direction == "long":
-                    if bar_low <= new_sl:
-                        return new_sl, "trailing_stop"
-                else:
-                    if bar_high >= new_sl:
-                        return new_sl, "trailing_stop"
-
-                return 0.0, ""
-
             else:
-                # ── TP3 HIT (2.5R) — full close ──
+                # ── TP2 HIT (2.5R) — full close ──
                 return target_tp, "take_profit_2"
 
         if sl_hit:
             if tp1_taken:
-                if tp2_taken:
-                    # After TP2: SL at 1.0R — this is a profitable exit
-                    return sl, "trailing_stop"
                 # After TP1: SL at entry+0.2R — breakeven
                 if abs(sl - entry) < risk * 0.5:
                     return sl, "breakeven"
