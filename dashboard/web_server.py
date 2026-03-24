@@ -31,7 +31,8 @@ async def _auth_middleware(request: web.Request, handler):
         return await handler(request)
 
     # API routes: check Bearer token header
-    if request.path.startswith("/api/"):
+    # Chart endpoint exempt — <img src> can't send Bearer header
+    if request.path.startswith("/api/") and not request.path.startswith("/api/chart/"):
         auth = request.headers.get("Authorization", "")
         if auth != f"Bearer {_API_KEY}":
             return web.json_response({"error": "unauthorized"}, status=401)
