@@ -97,15 +97,18 @@ class SignalTracker:
                     signal.pair, signal.direction, old_tp2, tps[1], tp2_r,
                 )
 
-    async def record_signal(self, signal, shadow=False) -> None:
+    async def record_signal(self, signal, shadow=False) -> bool:
         """Record a scan signal for tracking. Deduplicates within 30min window.
 
         Args:
             shadow: If truthy, record with status='shadow' for outcome tracking
                     without affecting dashboard stats or Telegram notifications.
+
+        Returns:
+            True if signal was recorded, False if skipped (dedup/error).
         """
         if not self.db or not self.db.is_connected:
-            return
+            return False
 
         # ── Safety net: enforce TP1 cap + SL min before DB write ──
         self._enforce_tp_sl_caps(signal)
@@ -127,7 +130,7 @@ class SignalTracker:
             if active_dup:
                 logger.info("Dedup: %s %s already %s (signal #%s) — skipping",
                             signal.pair, signal.direction, initial_status, active_dup["id"])
-                return
+                return False
 
             tp_json = json.dumps(signal.take_profit or [])
             bd_json = json.dumps(signal.confidence_breakdown) if signal.confidence_breakdown else None
@@ -155,8 +158,10 @@ class SignalTracker:
             )
             label = "SHADOW signal" if shadow else "Tracked signal"
             logger.info("%s: %s %s (conf=%d)", label, signal.pair, signal.direction, signal.confidence_score)
+            return True
         except Exception as e:
             logger.error("Failed to record tracked signal: %s", e)
+            return False
 
     async def check_outcomes(self) -> None:
         """Check all active signals against candle data for TP/SL hits."""

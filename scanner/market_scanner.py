@@ -2185,9 +2185,10 @@ class MarketScanner:
                     self._remove_superseded_setups(setup)
                     self._active_setups[setup.setup_id] = setup
 
-                # Mark zone as used (aligned with backtest zone dedup)
-                if zone_fp:
-                    self._used_zones[zone_fp] = now
+                # Zone dedup: mark as used only when SIGNAL IS SENT (not just stored)
+                # Setup stored = pending limit order, zone not "consumed" yet
+                # Zone will be marked used when signal is actually dispatched to Telegram
+                setup._zone_fp = zone_fp  # save for later marking
 
                 logger.info(
                     "SETUP STORED: %s %s zone=[%.4f - %.4f] conf=%d strategy=%s tf=%s/%s/%s",
@@ -2497,6 +2498,11 @@ class MarketScanner:
                 
             try:
                 await self._handle_signal(signal)
+                # Mark zone as used NOW (signal actually sent, not just stored)
+                _zfp = getattr(setup, '_zone_fp', None)
+                if _zfp:
+                    self._used_zones[_zfp] = time.time()
+                    logger.info("Zone dedup: marked %s as used (signal sent)", _zfp)
             except Exception as e:
                 logger.error("Signal delivery failed for %s — resurrecting setup: %s", setup.pair, e)
                 async with self._setup_lock:
@@ -2635,10 +2641,13 @@ class MarketScanner:
         """Handle a generated signal based on operating mode."""
         is_shadow = signal.metadata.get("shadow") if signal.metadata else None
 
-        # Record for dashboard tracking
+        # Record for dashboard tracking — returns False if dedup skipped
         if self.signal_tracker:
             try:
-                await self.signal_tracker.record_signal(signal, shadow=is_shadow)
+                recorded = await self.signal_tracker.record_signal(signal, shadow=is_shadow)
+                if not recorded:
+                    logger.info("_handle_signal: %s %s skipped (dedup) — no Telegram", signal.pair, signal.direction)
+                    return
             except Exception as e:
                 logger.error("Signal tracking failed: %s", e)
 
