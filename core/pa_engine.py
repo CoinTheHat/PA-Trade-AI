@@ -157,7 +157,7 @@ CONCEPT_SCORES = {
     "liq_sweep_cisd":     82,   # Liq Sweep → CISD → Inversed FVG entry (DISABLED)
     "breaker_block":      70,   # Breaker Block — mitigated OB retest (NEW)
     "sweep_mss":          72,   # Sweep + MSS + FVG — core ICT model (NEW)
-    "ifvg_entry":         80,   # Inversion FVG — base 80 (75-79 had 31% SL, 0 TP2 live)
+    "ifvg_entry":         75,   # Inversion FVG — base 75
     "po3_amd":            72,   # Power of 3 / AMD — Accumulation-Manipulation-Distribution (NEW)
 }
 
