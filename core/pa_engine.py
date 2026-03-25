@@ -157,7 +157,7 @@ CONCEPT_SCORES = {
     "liq_sweep_cisd":     82,   # Liq Sweep → CISD → Inversed FVG entry (DISABLED)
     "breaker_block":      70,   # Breaker Block — mitigated OB retest (NEW)
     "sweep_mss":          72,   # Sweep + MSS + FVG — core ICT model (NEW)
-    "ifvg_entry":         75,   # Inversion FVG — base raised (70-74 was +0.58R/263t, near zero)
+    "ifvg_entry":         80,   # Inversion FVG — base 80 (75-79 had 31% SL, 0 TP2 live)
     "po3_amd":            72,   # Power of 3 / AMD — Accumulation-Manipulation-Distribution (NEW)
 }
 
@@ -230,7 +230,7 @@ _CONCEPT_WEIGHTS = {
         "premium_discount": 3,
         "counter_trend": -3,
         "btc_conflict": "REJECT",  # BTC'ye ters IFVG zararlı (backtest: -12.31R / 110t)
-        "mtf_against": -2,
+        "mtf_against": -4,  # was -2, 240d: mtf_against trades half avg (0.11 vs 0.21)
     },
     "po3_amd": {
         # PO3 has its own internal scoring — minimal PA Engine scoring
@@ -1641,8 +1641,9 @@ class PAEngine:
                 score += 4
                 breakdown["engulfing_bonus"] = 4
             elif match.confirmation_type == "pinbar":
-                score -= 1
-                breakdown["pinbar_penalty"] = -1
+                _pin_pen = -3 if concept in ("ifvg_entry", "breaker_block", "sweep_mss") else -1
+                score += _pin_pen
+                breakdown["pinbar_penalty"] = _pin_pen
 
         # ── Zone quality scoring & hard filter ──
         zq = match.primary_zone.zone_score
