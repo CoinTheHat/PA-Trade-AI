@@ -131,6 +131,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--cooldown-hours", type=float, default=4.0, help="Post-SL cooldown in hours (default: 4, 0 = disabled)")
     p.add_argument("--tp1-cap", type=float, default=None, help="TP1 cap in R (default: 0.8R from config)")
     p.add_argument("--tp2-cap", type=float, default=None, help="TP2 cap in R (default: 2.5R from config)")
+    p.add_argument("--btc-15m-path", default=None, help="Custom path to BTC 15m CSV (overrides auto-detection)")
     p.add_argument("--be-offset", type=float, default=0.0, help="BE offset in R after TP1 (default: 0.0 = exact entry, aligned with live)")
     p.add_argument("--tag", default=None, help="Custom tag for output filenames (e.g. v3_tp25)")
     p.add_argument("--btc-conflict-penalty", type=int, default=None,
@@ -458,7 +459,7 @@ def main() -> None:
     pair_norm = args.pair.replace("/", "").upper()
     if pair_norm not in ("BTCUSDT", "BTCUSD"):
         from backtest.system_backtester import resample_ohlcv, load_ohlcv_file as _load_ohlcv
-        btc_15m_csv = f"data/BTC_USDT_15m_{args.days}d.csv"
+        btc_15m_csv = args.btc_15m_path or f"data/BTC_USDT_15m_{args.days}d.csv"
 
         # --save-data: fetch fresh BTC 15m alongside altcoin (same time window)
         if args.save_data:
