@@ -7,7 +7,7 @@ without any exchange, Telegram, or DB dependencies.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from core.signal_engine import run_core_analysis, Signal
@@ -15,26 +15,26 @@ from core.pa_engine import PAEngine
 from core.risk_manager import validate_trade
 
 
-def _zone_fingerprint(zone) -> str:
-    """Create a unique key for a zone so we can track used ones."""
-    return f"{zone.zone_type}|{zone.direction}|{float(zone.top):.6g}|{float(zone.bottom):.6g}|{zone.timeframe}"
+# Zone dedup window — aligned with live ZONE_DEDUP_HOURS
+_ZONE_DEDUP_HOURS = 6
 
 
-# Max age (in signal generator calls) before a used zone expires from tracking.
-# With signal_check_every_n=4 on 15m bars, 150 calls ≈ 600 bars ≈ 6.25 days.
-# After expiry a zone at the same level can be traded again (if it re-forms).
-_ZONE_EXPIRY_CALLS = 150
+def _zone_fingerprint(zone, concept: str = "") -> str:
+    """Create a unique key for a zone — aligned with live zone dedup format.
+
+    Live format: {concept}|{direction}|{zone_top:.6g}|{zone_bottom:.6g}
+    """
+    c = concept or zone.zone_type
+    return f"{c}|{zone.direction}|{float(zone.top):.6g}|{float(zone.bottom):.6g}"
 
 
 def make_concept_generator(concept: str | list[str] | None = None):
     """Return a pa_signal_generator locked to concept(s) (or all if None).
 
     Tracks used zones so the same OB/zone is only traded once within the
-    expiry window. After _ZONE_EXPIRY_CALLS, stale entries are purged so
-    re-formed zones at the same level can be traded again.
+    dedup window (6h, aligned with live ZONE_DEDUP_HOURS).
     """
-    used_zones: dict[str, int] = {}  # fingerprint → call_count at insertion
-    call_counter: list[int] = [0]    # mutable counter via list
+    used_zones: dict[str, datetime] = {}  # fingerprint → bar timestamp
     async def _generator(
         df_dict: dict,
         strategy=None,
@@ -44,20 +44,25 @@ def make_concept_generator(concept: str | list[str] | None = None):
         force_entry: bool = False,
         ai_config: dict | None = None,
     ) -> Optional[Signal]:
-        call_counter[0] += 1
-        # Purge expired zones periodically (every 50 calls)
-        if call_counter[0] % 50 == 0:
-            cutoff = call_counter[0] - _ZONE_EXPIRY_CALLS
-            expired = [fp for fp, ts in used_zones.items() if ts < cutoff]
-            for fp in expired:
-                del used_zones[fp]
+        # Get current bar time for zone expiry
+        config = config or {}
+        tf_cfg = config.get("timeframes", {})
+        ltf = tf_cfg.get("ltf", "15m")
+        ltf_df = df_dict.get(ltf)
+        bar_time = ltf_df.index[-1] if ltf_df is not None and len(ltf_df) > 0 else datetime.now(timezone.utc)
+
+        # Purge expired zones (older than dedup window)
+        cutoff = bar_time - timedelta(hours=_ZONE_DEDUP_HOURS)
+        expired = [fp for fp, ts in used_zones.items() if ts < cutoff]
+        for fp in expired:
+            del used_zones[fp]
 
         return await pa_signal_generator(
             df_dict, strategy, config, risk_config,
             account_state, force_entry, ai_config,
             concept_filter=concept,
             used_zones=used_zones,
-            call_counter=call_counter[0],
+            bar_time=bar_time,
         )
 
     return _generator
@@ -73,7 +78,7 @@ async def pa_signal_generator(
     ai_config: dict | None = None,
     concept_filter: str | None = None,
     used_zones: dict | None = None,
-    call_counter: int = 0,
+    bar_time: datetime | None = None,
 ) -> Optional[Signal]:
     """Generate a signal using PA Engine — same logic as scan_pair().
 
@@ -121,12 +126,12 @@ async def pa_signal_generator(
     # ── One-trade-per-zone: skip if this zone was recently traded ──
     match = pa_result.best_match
     if used_zones is not None:
-        fp = _zone_fingerprint(match.primary_zone)
+        fp = _zone_fingerprint(match.primary_zone, match.concept_name)
         if fp in used_zones:
             # Try next best match that hasn't been used
             match = None
             for m in pa_result.matches:
-                mfp = _zone_fingerprint(m.primary_zone)
+                mfp = _zone_fingerprint(m.primary_zone, m.concept_name)
                 if mfp not in used_zones:
                     match = m
                     break
@@ -191,6 +196,7 @@ async def pa_signal_generator(
 
     # Mark zone as used with timestamp (after all filters pass)
     if used_zones is not None:
-        used_zones[_zone_fingerprint(match.primary_zone)] = call_counter
+        _bt = bar_time or datetime.now(timezone.utc)
+        used_zones[_zone_fingerprint(match.primary_zone, match.concept_name)] = _bt
 
     return signal

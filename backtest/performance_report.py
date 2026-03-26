@@ -249,6 +249,8 @@ def export_trades_json(result: BacktestResult, output_path: str) -> str:
             "fees": round(t.fees, 4),
             "funding_cost": round(getattr(t, "funding_cost", 0), 4),
             "score_breakdown": getattr(t, "score_breakdown", {}),
+            "confirm_bars_waited": getattr(t, "confirm_bars_waited", 0),
+            "original_entry_price": round(getattr(t, "original_entry_price", 0), 6),
             "result": "WIN" if t.pnl > 0 else "LOSS" if t.pnl < 0 else "BE",
         })
 

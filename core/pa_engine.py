@@ -180,15 +180,14 @@ _MAX_BONUS = 25  # Maximum total bonus on top of base score (was 20, raised for 
 _CONCEPT_WEIGHTS = {
     "displacement_ob": {
         # Plan A (2026-03-20): data-driven from 83 live+NM trades
-        # htf_trend: was +3 → -3 (8% WR when present, INVERSE)
-        # mtf_trend: was +3 → -1 (13% WR, noise)
-        # engulfing: was +6 → handled in confirmation section (-2)
-        # no_sweep/wrong_pd: +3 each (33% WR, edge)
-        "htf_trend": -3, "mtf_trend": -1, "ltf_trend": 0,
+        # htf_trend: -3 (INVERSE correlation, live data confirms: aligned=46% WR vs neutral=68% WR)
+        # 2026-03-26: htf_trend 0 (live: aligned 46% WR, neutral 68% — bonus removed, penalty removed)
+        # counter_trend: REJECT → -5 penalty (live NM: 7 TP2 missed, backtest: 85.6% WR)
+        "htf_trend": 0, "mtf_trend": -1, "ltf_trend": 0,
         "recent_sweep": 3, "premium_discount": -2,
-        "counter_trend": "REJECT",
-        "btc_conflict": 0, "mtf_against": -2,  # btc_conflict: was -3, 240d shows 90.5% WR with conflict
-        "no_sweep": 3, "ranging": -3, "wrong_pd": -3,  # wrong_pd: was +3, 240d shows 84% of SLs have wrong_pd
+        "counter_trend": -5,
+        "btc_conflict": 0, "mtf_against": -2,
+        "no_sweep": 3, "ranging": -3, "wrong_pd": -3,
     },
     "fvg_retrace": {
         # 240d backtest: 93.7% WR, +622R. btc_conflict 93.5% WR, counter_trend 93.5% WR
@@ -1392,16 +1391,12 @@ class PAEngine:
         weights = _CONCEPT_WEIGHTS.get(concept, _DEFAULT_WEIGHTS)
 
         # ── BTC-specific adjustments ──
-        # NOTE: Temporarily disabled for 240d full backtest evaluation.
-        # Re-enable after analyzing results per-concept per-token.
+        # 2026-03-26: BTC disp_ob penalty re-enabled (backtest: -5.11R, but 2 NM TP2)
+        # Changed from full disable to -5 penalty (high score BTC disp_ob can still enter)
         pair = ctx.get("pair", "") or ""
-        # if concept == "displacement_ob" and "BTC" in pair.upper():
-        #     score -= 5
-        #     breakdown["btc_disp_penalty"] = -5
-        # if concept == "breaker_block" and "BTC" in pair.upper():
-        #     match.total_score = 0
-        #     match.metadata["score_breakdown"] = {**breakdown, "rejected": "btc_breaker_disabled"}
-        #     return
+        if concept == "displacement_ob" and "BTC" in pair.upper():
+            score -= 5
+            breakdown["btc_disp_penalty"] = -5
 
         # ── Trend alignment ──
         htf_trend = ctx.get("htf_trend", 0)
@@ -1511,8 +1506,9 @@ class PAEngine:
             if self._zones_overlap(match.primary_zone, z):
                 conf_count += 1
                 match.confluence_zones.append(z)
+        # 2026-03-26: confluence max +6 → +8 (backtest: strongest TP2 predictor, 92.9% WR)
         if conf_count > 0 and "zone_confluence" not in skip:
-            conf_bonus = min(conf_count * 3, 6)
+            conf_bonus = min(conf_count * 4, 8)
             score += conf_bonus
             breakdown["zone_confluence"] = conf_bonus
 
@@ -1621,42 +1617,49 @@ class PAEngine:
             # pinbar: 0 (neutral for disp_ob)
         elif concept == "sweep_mss":
             # sweep_mss: engulfing 91.3% WR vs pinbar 74.1% — big gap
+            # 2026-03-26: +4 → +6 (engulfing is strongest confirmation across all concepts)
             if match.confirmation_type == "engulfing":
-                score += 4
-                breakdown["engulfing_bonus"] = 4
+                score += 6
+                breakdown["engulfing_bonus"] = 6
             elif match.confirmation_type == "pinbar":
                 score -= 3
                 breakdown["pinbar_penalty"] = -3
         elif concept == "breaker_block":
             # breaker: engulfing 93.6% WR vs pinbar 85.1% — penalty for pinbar
+            # 2026-03-26: +4 → +6
             if match.confirmation_type == "engulfing":
-                score += 4
-                breakdown["engulfing_bonus"] = 4
+                score += 6
+                breakdown["engulfing_bonus"] = 6
             elif match.confirmation_type == "pinbar":
                 score -= 3
                 breakdown["pinbar_penalty"] = -3
         else:
-            # fvg_retrace / ifvg: engulfing +4, pinbar -1
+            # fvg_retrace / ifvg: engulfing +6 (was +4), pinbar penalty
+            # 2026-03-26: engulfing +4→+6 (live: 74% WR vs pinbar 51%, backtest: strongest TP2 signal)
             if match.confirmation_type == "engulfing":
-                score += 4
-                breakdown["engulfing_bonus"] = 4
+                score += 6
+                breakdown["engulfing_bonus"] = 6
             elif match.confirmation_type == "pinbar":
-                _pin_pen = -3 if concept in ("ifvg_entry", "breaker_block", "sweep_mss") else -1
+                # 2026-03-26: fvg_retrace pinbar -1→-3 (live: 27 trades 48% WR, backtest: 54% of MFE=0)
+                _pin_pen = -3
                 score += _pin_pen
                 breakdown["pinbar_penalty"] = _pin_pen
 
         # ── Zone quality scoring & hard filter ──
         zq = match.primary_zone.zone_score
         breakdown["zone_quality"] = round(zq, 2)
+        # 2026-03-26: low_zone_quality changed from hard reject to -5 penalty
+        # Live NM data: 19 rejected, 6 TP2 (31.6%!) — filter was killing good trades
         if zq < 3.0 and concept != "liq_sweep_cisd":
-            if match.confirmation_type != "pinbar":
-                _hard_reject = f"low_zone_quality (ZQ={zq:.1f})"
+            score -= 5
+            breakdown["low_zq_penalty"] = -5
         # sweep_mss ZQ<4: %27 SL vs %5-7 SL (240d data)
         if concept == "sweep_mss" and zq < 4.0:
             score -= 8
             breakdown["zq_low_penalty"] = -8
+        # 2026-03-26: zq_high_bonus +5/+4 → +3 (backtest: ZQ 7+ actually BELOW avg 0.38 vs 0.42)
         if zq >= 7:
-            zq_bonus = 5 if concept == "displacement_ob" else 4
+            zq_bonus = 3
             score += zq_bonus
             breakdown["zq_high_bonus"] = zq_bonus
         elif zq >= 5:
@@ -1664,6 +1667,28 @@ class PAEngine:
             if zq_mid != 0:
                 score += zq_mid
                 breakdown["zq_mid_penalty"] = zq_mid
+
+        # ── fvg_retrace concept-specific penalties (2026-03-26) ──
+        if concept == "fvg_retrace":
+            # 1h zone: live 7 trades, 28.6% WR, 0 TP2 — very bad
+            if match.primary_zone.timeframe == "1h":
+                score -= 5
+                breakdown["fvg_1h_zone_penalty"] = -5
+            # No confluence: live 7 trades, 28.6% WR — needs confluence
+            if not any(k == "zone_confluence" for k in breakdown):
+                score -= 5
+                breakdown["fvg_no_confluence_penalty"] = -5
+
+        # ── ifvg_entry concept-specific penalties (2026-03-26) ──
+        if concept == "ifvg_entry":
+            # 4h zone: live 2/2 SL — disable
+            if match.primary_zone.timeframe == "4h":
+                _hard_reject = "ifvg_4h_zone_disabled"
+            # SL >= 1.0%: live 6 trades, 16.7% WR
+            _ifvg_sl_pct = abs(match.entry_price - match.stop_loss) / match.entry_price * 100 if match.entry_price > 0 else 0
+            if _ifvg_sl_pct >= 1.0:
+                score -= 3
+                breakdown["ifvg_big_sl_penalty"] = -3
 
         # ── IFVG-specific bonuses ──
         if concept == "ifvg_entry":

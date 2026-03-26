@@ -331,8 +331,8 @@ class MarketScanner:
 
                 # 2. Re-cap TP1 and TP2 based on new entry!
                 is_long = setup.direction == "long"
-                tp1_max_r = self.config.get("tp1_cap_r", 1.2)
-                tp2_max_r = self.config.get("tp2_cap_r", 4.0)
+                tp1_max_r = self.config.get("tp1_cap_r", 0.8)
+                tp2_max_r = self.config.get("tp2_cap_r", 2.5)
                 raw_tp1 = tps[0]
 
                 if is_long:

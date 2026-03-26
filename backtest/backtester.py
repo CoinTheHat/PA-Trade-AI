@@ -53,6 +53,8 @@ class BacktestTrade:
     funding_cost: float = 0.0
     bars_after_tp1: int = 0
     score_breakdown: dict = field(default_factory=dict)
+    confirm_bars_waited: int = 0
+    original_entry_price: float = 0.0
 
 
 @dataclass
@@ -96,7 +98,7 @@ class Backtester:
         leverage: int = 1,
         trail_only: bool = False,
         funding_rate_8h: float = 0.01,
-        be_offset_r: float = 0.2,
+        be_offset_r: float = 0.0,
     ):
         self.slippage_pct = slippage_pct
         self.fee_pct = fee_pct
@@ -514,7 +516,7 @@ class Backtester:
         bar_low = float(bar["low"])
 
         # ── 2-Tier TP System (matches live signal_tracker) ──
-        # TP1: 0.8R (1/2 close, SL→entry+0.2R)
+        # TP1: 0.8R (1/3 close, SL→entry)
         # TP2: 2.5R (full close)
         tp1_price = round(entry + risk * 0.8 * dir_int, 8)
         tp2_price = tp_list[-1] if tp_list else round(entry + risk * 2.5 * dir_int, 8)
@@ -548,7 +550,7 @@ class Backtester:
             _risk = abs(entry - base_sl)
 
             if not tp1_taken:
-                # ── TP1 HIT (0.8R) — 1/2 close, SL→entry+0.2R ──
+                # ── TP1 HIT (0.8R) — 1/3 close, SL→entry ──
                 trade["tp1_taken"] = True
                 trade["partial_taken"] = True
                 _be_off = self.be_offset_r

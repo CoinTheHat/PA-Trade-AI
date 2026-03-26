@@ -1,0 +1,8 @@
+@echo off
+chcp 65001 >nul
+set PYTHONIOENCODING=utf-8
+cd /d %~dp0
+echo === 1Y V2 - BTC/USDT (scoring optimization) ===
+python scripts/run_pa_backtest.py --pair BTC/USDT --days 365 --load-data data/BTC_USDT_1m_365d.csv --concepts fvg_retrace,displacement_ob,breaker_block,sweep_mss,ifvg_entry --exit-tf 1m --tp1-cap 0.8 --tp2-cap 2.5 --zone-dedup-hours 6 --tag 1y_v2_BTC --debug-log
+echo === DONE ===
+pause

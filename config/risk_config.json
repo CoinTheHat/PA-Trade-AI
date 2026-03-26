@@ -9,7 +9,7 @@
   "default_leverage": 3,
   "amount_options_pct": [5, 10, 15, 25, 50, 100],
   "trailing_stop": {
-    "enabled": true,
+    "enabled": false,
     "breakeven_at_rr": 1.0,
     "trail_start_rr": 1.5,
     "trail_offset_pct": 0.5

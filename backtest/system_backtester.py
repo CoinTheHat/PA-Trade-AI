@@ -45,7 +45,10 @@ class SystemBacktestConfig:
     funding_rate_8h: float = 0.01  # % per 8h funding period (Bitget avg)
     zone_dedup_hours: float = 6.0  # 6h window — 0-6h repeats 64% WR (bad), 6h+ 87-91% (good). Aligned with live.
     cooldown_hours: float = 4.0  # post-SL cooldown (0 = disabled)
-    be_offset_r: float = 0.2  # BE = entry ± offset*R (0 = exact entry, 0.2 = entry+0.2R)
+    be_offset_r: float = 0.0  # BE = exact entry (aligned with live position_manager)
+    pair_cooldown_s: float = 900  # 15 min signal cooldown per pair (aligned with live SIGNAL_PAIR_COOLDOWN)
+    duplicate_memory_hours: float = 4.0  # same pair+dir dedup window (aligned with live DUPLICATE_MEMORY_HOURS)
+    confirm_bars: int = 0  # 0=disabled (immediate entry), N=wait up to N 15m bars for directional close confirmation
 
 
 def validate_ohlcv_df(df: pd.DataFrame) -> None:
@@ -207,6 +210,13 @@ class SystemBacktester(Backtester):
         realized_daily_pnl: dict[str, float] = {}
         last_sl_time = None  # 4h cooldown after stop loss
         used_zones: dict[str, datetime] = {}  # zone fingerprint dedup (aligned with live)
+        last_signal_time: datetime | None = None  # pair cooldown (aligned with live SIGNAL_PAIR_COOLDOWN)
+        last_signal_levels: dict | None = None  # {direction, entry, sl, time} for duplicate memory
+        # Confirmation candle state
+        pending_confirmation: dict | None = None
+        confirm_accepted = 0
+        confirm_skipped = 0
+        confirm_sl_before = 0
 
         replay_total = total_bars - cfg.window_size
         import sys as _sys
@@ -305,6 +315,8 @@ class SystemBacktester(Backtester):
                         trail_updates=current_trade.get("trail_updates", 0),
                         funding_cost=round(funding_cost, 4),
                         score_breakdown=current_trade.get("score_breakdown", {}),
+                        confirm_bars_waited=current_trade.get("confirm_bars_waited", 0),
+                        original_entry_price=current_trade.get("original_entry_price", 0.0),
                     )
                     trades.append(trade)
                     self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
@@ -354,6 +366,183 @@ class SystemBacktester(Backtester):
             # Entry logic (1 position at a time in MVP)
             if current_trade is not None and cfg.one_position_only:
                 continue
+
+            # ── Confirmation candle check (runs every bar, before signal generation) ──
+            if pending_confirmation is not None and cfg.confirm_bars > 0:
+                pc = pending_confirmation
+                pc["bars_waited"] = pc.get("bars_waited", 0) + 1
+                pc_bars = pc["bars_waited"]
+                sl_val = pc["stop_loss"]
+                pc_dir = pc["direction"]
+
+                # 1. SL check: did price hit original SL before confirmation?
+                sl_hit_before = False
+                if pc_dir == "long" and float(bar["low"]) <= sl_val:
+                    sl_hit_before = True
+                elif pc_dir == "short" and float(bar["high"]) >= sl_val:
+                    sl_hit_before = True
+                if sl_hit_before:
+                    print(f"BT_DBG: CONFIRM_SL_BEFORE {pc_dir} SL={sl_val:.2f} hit on bar {pc_bars}")
+                    confirm_sl_before += 1
+                    pending_confirmation = None
+                    continue
+
+                # 2. Directional close check (doji = not confirmed)
+                bar_open_c = float(bar["open"])
+                bar_close_c = float(bar["close"])
+                confirmed = False
+                if pc_dir == "long" and bar_close_c > bar_open_c:
+                    confirmed = True
+                elif pc_dir == "short" and bar_close_c < bar_open_c:
+                    confirmed = True
+
+                if confirmed:
+                    # Entry at confirmation bar's close
+                    confirm_entry = bar_close_c
+                    orig_entry = pc["original_entry"]
+                    slip_from_orig = abs(confirm_entry - orig_entry) / orig_entry * 100
+
+                    # Max distance filter: skip if > 1.5% from original entry
+                    if slip_from_orig > 1.5:
+                        print(f"BT_DBG: CONFIRM_TOO_FAR {pc_dir} orig={orig_entry:.2f} "
+                              f"confirm={confirm_entry:.2f} ({slip_from_orig:.2f}%)")
+                        confirm_skipped += 1
+                        pending_confirmation = None
+                        continue
+
+                    # Validate SL is on correct side
+                    if pc_dir == "long" and sl_val >= confirm_entry:
+                        confirm_skipped += 1
+                        pending_confirmation = None
+                        continue
+                    if pc_dir == "short" and sl_val <= confirm_entry:
+                        confirm_skipped += 1
+                        pending_confirmation = None
+                        continue
+
+                    # Validate minimum risk (at least 0.1% of entry)
+                    fill_risk = abs(confirm_entry - sl_val)
+                    min_fill_risk = confirm_entry * 0.001
+                    if fill_risk < min_fill_risk:
+                        confirm_skipped += 1
+                        pending_confirmation = None
+                        continue
+
+                    # Recalculate TPs from new entry with R-based caps
+                    risk = abs(confirm_entry - sl_val)
+                    tp1_cap_r = config.get("tp1_cap_r", 0.8)
+                    tp2_cap_r = config.get("tp2_cap_r", 2.5)
+                    if pc_dir == "long":
+                        new_tp1 = round(confirm_entry + risk * tp1_cap_r, 8)
+                        new_tp2 = round(confirm_entry + risk * tp2_cap_r, 8)
+                    else:
+                        new_tp1 = round(confirm_entry - risk * tp1_cap_r, 8)
+                        new_tp2 = round(confirm_entry - risk * tp2_cap_r, 8)
+
+                    # Apply slippage
+                    entry_price = self._apply_spread_and_slippage(
+                        confirm_entry, pc_dir, closing=False,
+                        atr=abs(float(bar["high"]) - float(bar["low"])),
+                        spread_bps=cfg.spread_bps,
+                    ) if hasattr(self, '_apply_spread_and_slippage') else self._apply_slippage(
+                        confirm_entry, pc_dir, closing=False,
+                        atr=abs(float(bar["high"]) - float(bar["low"])),
+                    )
+
+                    sig = pc["signal"]
+                    fill_time = bar_time
+
+                    # Override signal TPs
+                    sig_tp_list = [new_tp1, new_tp2]
+                    rr = calculate_rr(entry_price, sl_val, new_tp2)
+
+                    amount = self._calc_position_size(balance, entry_price, sl_val)
+                    if amount <= 0:
+                        confirm_skipped += 1
+                        pending_confirmation = None
+                        continue
+
+                    fee = entry_price * amount * (self.fee_pct / 100)
+                    balance -= fee
+                    equity_curve.append(balance)
+
+                    risk_abs = abs(entry_price - sl_val)
+                    sl_pct = (risk_abs / entry_price * 100) if entry_price > 0 else 0
+                    concept = (sig.metadata or {}).get("concept", "?")
+                    print(f"  >>> CONFIRMED TRADE #{len(trades)+1} @ {fill_time} | {pc_dir} "
+                          f"| entry={entry_price:.2f} (orig={orig_entry:.2f}, waited {pc_bars} bars) "
+                          f"SL={sl_val:.2f} (SL%={sl_pct:.2f}%) "
+                          f"TP1={new_tp1:.2f} TP2={new_tp2:.2f} "
+                          f"| risk=${risk_abs:.0f} RR={rr:.1f} "
+                          f"| score={sig.confidence_score} "
+                          f"| {sig.trigger_reason}")
+                    breakdown = sig.confidence_breakdown or {}
+                    if breakdown:
+                        bd_str = " | ".join(f"{k}={v}" for k, v in breakdown.items())
+                        print(f"  >>> SCORE: {bd_str}")
+                    confirm_type = (sig.metadata or {}).get("confirmation", "?")
+                    print(f"  >>> META: concept={concept} confirm={confirm_type}")
+
+                    # Determine regime
+                    regime = "unknown"
+                    htf_data = None
+                    try:
+                        windowed_c = self._build_windowed_df_dict(
+                            df_dict=df_dict, bar_time=bar_time,
+                            min_bars_per_tf=cfg.min_bars_per_tf,
+                            max_bars_per_tf=cfg.max_bars_per_tf,
+                        )
+                        if windowed_c:
+                            htf_data = windowed_c.get(htf_key)
+                    except Exception:
+                        pass
+                    if htf_data is not None and "trend" in htf_data.columns:
+                        last_trend = int(htf_data["trend"].iloc[-1])
+                        regime = "bull" if last_trend == 1 else ("bear" if last_trend == -1 else "range")
+
+                    current_trade = {
+                        "direction": pc_dir,
+                        "entry_price": round(entry_price, 8),
+                        "stop_loss": sl_val,
+                        "initial_stop_loss": sl_val,
+                        "take_profit": [float(tp) for tp in sig_tp_list],
+                        "amount": amount,
+                        "original_amount": amount,
+                        "entry_time": fill_time,
+                        "rr": round(rr, 2),
+                        "confidence": int(sig.confidence_score),
+                        "breakeven_moved": False,
+                        "strategy_name": sig.strategy_name,
+                        "max_favorable_abs": 0.0,
+                        "max_adverse_abs": 0.0,
+                        "trail_updates": 0,
+                        "concept": concept,
+                        "atr": abs(float(bar["high"]) - float(bar["low"])),
+                        "regime": regime,
+                        "score_breakdown": breakdown,
+                        "confirm_bars_waited": pc_bars,
+                        "original_entry_price": orig_entry,
+                    }
+
+                    # Mark zone as used for dedup
+                    sig_meta = sig.metadata or {}
+                    zt = sig_meta.get("zone_top")
+                    zb = sig_meta.get("zone_bottom")
+                    if zt and zb and cfg.zone_dedup_hours > 0:
+                        sig_concept_c = sig_meta.get("concept", sig.strategy_name or "")
+                        zone_fp_c = f"{sig_concept_c}|{pc_dir}|{float(zt):.6g}|{float(zb):.6g}"
+                        used_zones[zone_fp_c] = bar_time
+                    bars_in_trade = 0
+                    confirm_accepted += 1
+                    pending_confirmation = None
+                    continue
+                else:
+                    # Not confirmed yet — check timeout
+                    if pc_bars >= cfg.confirm_bars:
+                        print(f"BT_DBG: CONFIRM_TIMEOUT {pc_dir} no confirm in {cfg.confirm_bars} bars")
+                        confirm_skipped += 1
+                        pending_confirmation = None
+                    continue  # block new signal generation while waiting
 
             # Post-SL cooldown — skip signal generation
             if last_sl_time is not None and cfg.cooldown_hours > 0:
@@ -412,6 +601,25 @@ class SystemBacktester(Backtester):
             if signal is None:
                 continue
 
+            # ── Pair signal cooldown — aligned with live SIGNAL_PAIR_COOLDOWN ──
+            if last_signal_time is not None and cfg.pair_cooldown_s > 0:
+                elapsed = (bar_time - last_signal_time).total_seconds()
+                if elapsed < cfg.pair_cooldown_s:
+                    continue
+
+            # ── Duplicate memory — aligned with live DUPLICATE_MEMORY_HOURS ──
+            # Same pair + same direction within window + SL not shifted > 3x risk → skip
+            if last_signal_levels is not None and cfg.duplicate_memory_hours > 0:
+                age_h = (bar_time - last_signal_levels["time"]).total_seconds() / 3600
+                if age_h < cfg.duplicate_memory_hours:
+                    if last_signal_levels.get("direction") == signal.direction:
+                        old_risk = abs(last_signal_levels["entry"] - last_signal_levels["sl"])
+                        sl_shift = abs(float(signal.stop_loss) - last_signal_levels["sl"])
+                        if old_risk == 0 or sl_shift < old_risk * 3:
+                            print(f"BT_DBG: DUPLICATE_MEM {pair} {signal.direction} skipped "
+                                  f"(same dir as {age_h:.1f}h ago, SL shift={sl_shift:.4f} < 3x risk={old_risk*3:.4f})")
+                            continue
+
             # ── Zone fingerprint dedup — aligned with live ──
             sig_meta = signal.metadata or {}
             zt = sig_meta.get("zone_top")
@@ -426,6 +634,30 @@ class SystemBacktester(Backtester):
                         continue
                     else:
                         del used_zones[zone_fp]
+
+            # Record signal for cooldown + duplicate memory tracking
+            last_signal_time = bar_time
+            last_signal_levels = {
+                "direction": signal.direction,
+                "entry": float(signal.entry_price),
+                "sl": float(signal.stop_loss),
+                "time": bar_time,
+            }
+
+            # ── Confirmation candle: stash signal and wait ──
+            if cfg.confirm_bars > 0:
+                pending_confirmation = {
+                    "signal": signal,
+                    "direction": signal.direction,
+                    "stop_loss": float(signal.stop_loss),
+                    "signal_bar_idx": i,
+                    "signal_bar_time": bar_time,
+                    "bars_waited": 0,
+                    "original_entry": float(signal.entry_price),
+                }
+                print(f"BT_DBG: CONFIRM_PENDING {signal.direction} entry={signal.entry_price:.2f} "
+                      f"SL={signal.stop_loss:.2f} waiting up to {cfg.confirm_bars} bars")
+                continue  # don't enter yet, wait for confirmation
 
             # ── Fill window: check next N bars for limit entry fill ──
             first_fill_idx = i + cfg.entry_latency_bars
@@ -589,6 +821,8 @@ class SystemBacktester(Backtester):
                 "atr": float(ltf_df.iloc[i]["high"]) - float(ltf_df.iloc[i]["low"]),
                 "regime": regime,
                 "score_breakdown": breakdown,
+                "confirm_bars_waited": 0,
+                "original_entry_price": 0.0,
             }
 
             # Mark zone as used for dedup (aligned with live)
@@ -650,6 +884,8 @@ class SystemBacktester(Backtester):
                             trail_updates=current_trade.get("trail_updates", 0),
                             funding_cost=round(fast_funding, 4),
                             score_breakdown=current_trade.get("score_breakdown", {}),
+                            confirm_bars_waited=current_trade.get("confirm_bars_waited", 0),
+                            original_entry_price=current_trade.get("original_entry_price", 0.0),
                         )
                         trades.append(trade)
                         self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
@@ -705,6 +941,8 @@ class SystemBacktester(Backtester):
                 trail_updates=current_trade.get("trail_updates", 0),
                 funding_cost=round(eod_funding, 4),
                 score_breakdown=current_trade.get("score_breakdown", {}),
+                confirm_bars_waited=current_trade.get("confirm_bars_waited", 0),
+                original_entry_price=current_trade.get("original_entry_price", 0.0),
             )
             trades.append(trade)
             self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
@@ -713,6 +951,15 @@ class SystemBacktester(Backtester):
 
         _sys.stderr.write(f"\r  {pair} [DONE] 100% -- {len(trades)} trades, balance: {balance:.0f}          \n")
         _sys.stderr.flush()
+
+        # Confirmation candle summary
+        if cfg.confirm_bars > 0:
+            total_signals = confirm_accepted + confirm_skipped + confirm_sl_before
+            print(f"\n  CONFIRMATION STATS: {cfg.confirm_bars}-bar window")
+            print(f"    Signals: {total_signals} | Confirmed: {confirm_accepted} "
+                  f"| Skipped: {confirm_skipped} | SL-before: {confirm_sl_before}")
+            if total_signals > 0:
+                print(f"    Confirm rate: {confirm_accepted/total_signals*100:.1f}%")
 
         strategy_stub = SimpleNamespace(name=result_name)
         return self._build_result(strategy_stub, pair, ltf_key, ltf_df, trades, equity_curve, balance)

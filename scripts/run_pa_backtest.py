@@ -131,7 +131,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--cooldown-hours", type=float, default=4.0, help="Post-SL cooldown in hours (default: 4, 0 = disabled)")
     p.add_argument("--tp1-cap", type=float, default=None, help="TP1 cap in R (default: 0.8R from config)")
     p.add_argument("--tp2-cap", type=float, default=None, help="TP2 cap in R (default: 2.5R from config)")
-    p.add_argument("--be-offset", type=float, default=0.2, help="BE offset in R after TP1 (default: 0.2, 0 = exact entry)")
+    p.add_argument("--be-offset", type=float, default=0.0, help="BE offset in R after TP1 (default: 0.0 = exact entry, aligned with live)")
     p.add_argument("--tag", default=None, help="Custom tag for output filenames (e.g. v3_tp25)")
     p.add_argument("--btc-conflict-penalty", type=int, default=None,
                     help="BTC conflict penalty override (default: -3 from weights, use -999 for hard block)")
@@ -141,6 +141,8 @@ def parse_args() -> argparse.Namespace:
                     help="Displacement entry depth into body (0=open, 0.15=15%% deeper). Default: 0")
     p.add_argument("--ifvg-entry-depth", type=float, default=None,
                     help="IFVG entry depth (0=edge, 0.25=shallow, 0.5=CE, 0.75=deep). Default: 0.5")
+    p.add_argument("--confirm-bars", type=int, default=0,
+                    help="Confirmation bars before entry (0=disabled, N=wait up to N 15m bars for directional close)")
     return p.parse_args()
 
 
@@ -173,7 +175,8 @@ def run_single_backtest(
     funding_rate = getattr(args, "funding_rate", 0.01)
     zone_dedup_h = getattr(args, "zone_dedup_hours", 6.0)
     cooldown_h = getattr(args, "cooldown_hours", 4.0)
-    be_off = getattr(args, "be_offset", 0.2)
+    be_off = getattr(args, "be_offset", 0.0)
+    confirm_bars = getattr(args, "confirm_bars", 0)
     replay_cfg = SystemBacktestConfig(
         window_size=960,
         max_holding_candles=100,
@@ -184,6 +187,7 @@ def run_single_backtest(
         zone_dedup_hours=zone_dedup_h,
         cooldown_hours=cooldown_h,
         be_offset_r=be_off,
+        confirm_bars=confirm_bars,
     )
     backtester = SystemBacktester(
         slippage_pct=0.05,
@@ -488,7 +492,8 @@ def main() -> None:
     trail_label = " | trail-only" if args.trail_only else ""
     exit_label = f" | exit-tf: {args.exit_tf}" if args.exit_tf else ""
     print(f"\n  Pair: {args.pair} | Days: {args.days} | TFs: {args.htf}/{args.mtf}/{args.ltf}{trail_label}{exit_label}")
-    print(f"  Balance: {args.balance} | Risk: {args.risk_pct}% | Fee: {args.fee_pct}%")
+    confirm_label = f" | confirm: {args.confirm_bars}bar" if args.confirm_bars > 0 else ""
+    print(f"  Balance: {args.balance} | Risk: {args.risk_pct}% | Fee: {args.fee_pct}%{confirm_label}")
 
     # Fetch finer-grained data for exit simulation if requested
     exit_df = None
@@ -561,8 +566,9 @@ def main() -> None:
             funding_rate = getattr(args, "funding_rate", 0.01)
             zone_dedup_h = getattr(args, "zone_dedup_hours", 6.0)
             cooldown_h = getattr(args, "cooldown_hours", 4.0)
-            be_off = getattr(args, "be_offset", 0.2)
-            replay_cfg = SystemBacktestConfig(window_size=960, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1, funding_rate_8h=funding_rate, zone_dedup_hours=zone_dedup_h, cooldown_hours=cooldown_h, be_offset_r=be_off)
+            be_off = getattr(args, "be_offset", 0.0)
+            confirm_bars = getattr(args, "confirm_bars", 0)
+            replay_cfg = SystemBacktestConfig(window_size=960, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1, funding_rate_8h=funding_rate, zone_dedup_hours=zone_dedup_h, cooldown_hours=cooldown_h, be_offset_r=be_off, confirm_bars=confirm_bars)
             bt = SystemBacktester(slippage_pct=0.05, fee_pct=args.fee_pct, initial_balance=args.balance,
                                   risk_per_trade_pct=args.risk_pct, replay_config=replay_cfg, signal_generator=sig_gen)
             df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf, base_tf=_base_tf)
