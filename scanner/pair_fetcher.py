@@ -133,9 +133,9 @@ class PairFetcher:
             if whitelist and clean_symbol not in whitelist:
                 continue
 
-            # Volume filter
+            # Volume filter — skip if pair is whitelisted (already curated)
             quote_vol = ticker.get("quoteVolume") or 0
-            if quote_vol < min_volume:
+            if not whitelist and quote_vol < min_volume:
                 continue
 
             pairs_with_volume.append((clean_symbol, quote_vol, base))
