@@ -386,33 +386,6 @@
         <!-- ═══ TAB: Tokenler ═══ -->
         <div id="tab-tokens" class="hidden space-y-6">
             <div id="pair-row" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3"></div>
-
-            <!-- Token filtered signals table -->
-            <div id="token-signals-wrap" class="hidden">
-                <div class="flex items-center gap-3 mb-3">
-                    <h2 id="token-signals-title" class="text-sm font-bold text-gray-300 tracking-widest"></h2>
-                    <button id="token-clear-filter" class="px-2 py-0.5 text-[10px] font-medium rounded bg-gray-800 text-gray-400 hover:text-white transition-colors">Hepsini Goster</button>
-                </div>
-                <div class="glass rounded-xl border border-gray-800/50 overflow-x-auto">
-                    <table class="w-full text-sm">
-                        <thead>
-                            <tr class="text-[11px] uppercase tracking-widest text-gray-400 border-b-2 border-surface-border bg-surface-card/50">
-                                <th class="px-3 py-3.5 text-left font-bold">#</th>
-                                <th class="px-3 py-3.5 text-left font-bold">Yon</th>
-                                <th class="px-3 py-3.5 text-left font-bold hidden sm:table-cell">Konsept</th>
-                                <th class="px-3 py-3.5 text-left font-bold">Giris</th>
-                                <th class="px-3 py-3.5 text-left font-bold hidden md:table-cell">Stop</th>
-                                <th class="px-3 py-3.5 text-left font-bold hidden md:table-cell">TP1</th>
-                                <th class="px-3 py-3.5 text-left font-bold hidden lg:table-cell">R:R</th>
-                                <th class="px-3 py-3.5 text-left font-bold">Durum</th>
-                                <th class="px-3 py-3.5 text-left font-bold">PnL</th>
-                                <th class="px-3 py-3.5 text-left font-bold hidden sm:table-cell">Zaman</th>
-                            </tr>
-                        </thead>
-                        <tbody id="token-signals-body"></tbody>
-                    </table>
-                </div>
-            </div>
         </div><!-- /tab-tokens -->
 
     </main>
@@ -429,6 +402,43 @@
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
             </button>
             <div id="modal-body"></div>
+        </div>
+    </div>
+
+    <!-- ═══════════ TOKEN MODAL ═══════════ -->
+    <div class="modal-overlay fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4" id="token-modal">
+        <div class="modal-inner glass bg-gray-900/95 border border-gray-700/50 rounded-2xl max-w-4xl w-full max-h-[85vh] overflow-y-auto relative">
+            <div class="sticky top-0 z-10 flex items-center justify-between px-6 py-4 border-b border-gray-700/50 bg-gray-900/98 rounded-t-2xl">
+                <div class="flex items-center gap-3">
+                    <div id="token-modal-icon"></div>
+                    <div>
+                        <h2 id="token-modal-title" class="text-lg font-bold text-white"></h2>
+                        <div id="token-modal-stats" class="flex gap-3 text-xs text-gray-400 mt-0.5"></div>
+                    </div>
+                </div>
+                <button id="token-modal-close" class="p-2 rounded-lg hover:bg-gray-800/50 text-gray-400 hover:text-gray-200 transition-colors">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <div class="p-4">
+                <table class="w-full text-sm">
+                    <thead>
+                        <tr class="text-[11px] uppercase tracking-widest text-gray-400 border-b border-gray-700/50">
+                            <th class="px-3 py-2.5 text-left font-bold">#</th>
+                            <th class="px-3 py-2.5 text-left font-bold">Yon</th>
+                            <th class="px-3 py-2.5 text-left font-bold">Konsept</th>
+                            <th class="px-3 py-2.5 text-left font-bold">Giris</th>
+                            <th class="px-3 py-2.5 text-left font-bold hidden sm:table-cell">Stop</th>
+                            <th class="px-3 py-2.5 text-left font-bold hidden sm:table-cell">TP1</th>
+                            <th class="px-3 py-2.5 text-left font-bold">R:R</th>
+                            <th class="px-3 py-2.5 text-left font-bold">Durum</th>
+                            <th class="px-3 py-2.5 text-left font-bold">PnL</th>
+                            <th class="px-3 py-2.5 text-left font-bold hidden sm:table-cell">Zaman</th>
+                        </tr>
+                    </thead>
+                    <tbody id="token-modal-body"></tbody>
+                </table>
+            </div>
         </div>
     </div>
 
@@ -1077,18 +1087,21 @@
         container.querySelectorAll('.pair-card').forEach(card => {
             card.addEventListener('click', () => {
                 const pair = card.dataset.pair;
-                if (currentPairFilter === pair) {
-                    currentPairFilter = null;
-                    document.getElementById('token-signals-wrap')?.classList.add('hidden');
-                } else {
+                const pairData = pairs.find(p => p.pair === pair);
+                if (currentTab === 'tokens') {
                     currentPairFilter = pair;
-                    if (currentTab === 'tokens') {
-                        loadTokenSignals(pair);
+                    renderPairs(pairs);
+                    openTokenModal(pair, pairData);
+                } else {
+                    if (currentPairFilter === pair) {
+                        currentPairFilter = null;
+                    } else {
+                        currentPairFilter = pair;
                     }
+                    currentPage = 1;
+                    renderPairs(pairs);
+                    loadSignals();
                 }
-                currentPage = 1;
-                renderPairs(pairs);
-                if (currentTab === 'signals') loadSignals();
             });
         });
     }
@@ -1565,28 +1578,51 @@
         btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
-    // ── Token tab: click card → show filtered signals ──
-    document.getElementById('token-clear-filter').addEventListener('click', () => {
-        currentPairFilter = null;
-        document.getElementById('token-signals-wrap').classList.add('hidden');
-        loadPairs(); // re-render cards without highlight
-    });
+    // ── Token Modal ──
+    const tokenModal = document.getElementById('token-modal');
+    document.getElementById('token-modal-close').addEventListener('click', closeTokenModal);
+    tokenModal.addEventListener('click', e => { if (e.target === tokenModal) closeTokenModal(); });
 
-    async function loadTokenSignals(pair) {
+    function closeTokenModal() {
+        tokenModal.classList.remove('open');
+        currentPairFilter = null;
+        loadPairs();
+    }
+
+    async function openTokenModal(pair, pairData) {
+        const modal = document.getElementById('token-modal');
+        const iconEl = document.getElementById('token-modal-icon');
+        const titleEl = document.getElementById('token-modal-title');
+        const statsEl = document.getElementById('token-modal-stats');
+        const tbody = document.getElementById('token-modal-body');
+
+        // Header
+        iconEl.innerHTML = tokenIconHtml(pair);
+        titleEl.textContent = pair;
+
+        if (pairData) {
+            const pnlCls = pairData.total_pnl_r >= 0 ? 'text-brand-green' : 'text-brand-red';
+            const pnlSign = pairData.total_pnl_r >= 0 ? '+' : '';
+            statsEl.innerHTML = `
+                <span>${pairData.total} sinyal</span>
+                <span class="${pnlCls} font-bold">${pnlSign}${pairData.total_pnl_r.toFixed(1)}R</span>
+                <span>WR: ${pairData.win_rate}%</span>
+                <span class="text-brand-green">TP:${pairData.wins}</span>
+                <span class="text-brand-yellow">BE:${pairData.be}</span>
+                <span class="text-brand-red">SL:${pairData.losses}</span>
+            `;
+        }
+
+        tbody.innerHTML = '<tr><td colspan="10" class="px-4 py-8 text-center text-gray-500">Yukleniyor...</td></tr>';
+        modal.classList.add('open');
+
         try {
             const res = await apiFetch(`/api/signals?limit=50&pair=${encodeURIComponent(pair)}`);
             const data = await res.json();
             const signals = data.signals || [];
-            const wrap = document.getElementById('token-signals-wrap');
-            const title = document.getElementById('token-signals-title');
-            const tbody = document.getElementById('token-signals-body');
-            const isDark = document.documentElement.classList.contains('dark');
-
-            title.textContent = `${pair} SINYALLERI (${signals.length})`;
-            wrap.classList.remove('hidden');
 
             if (!signals.length) {
-                tbody.innerHTML = '<tr><td colspan="10" class="px-4 py-6 text-center text-gray-500">Sinyal yok</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="10" class="px-4 py-8 text-center text-gray-500">Sinyal yok</td></tr>';
                 return;
             }
 
@@ -1598,23 +1634,24 @@
                 const [stLabel, stCls] = statusMap[s.status] || [s.status, 'bg-gray-500/15 text-gray-400'];
                 const pnl = s.pnl_pct != null ? (s.pnl_pct >= 0 ? `<span class="text-brand-green font-mono text-xs">+${s.pnl_pct.toFixed(2)}%</span>` : `<span class="text-brand-red font-mono text-xs">${s.pnl_pct.toFixed(2)}%</span>`) : '<span class="text-gray-500 text-xs">-</span>';
                 const concept = (s.strategy_name || '').replace('PA (', '').replace(')', '');
-                const borderCls = isDark ? 'border-gray-800/30' : 'border-gray-200/50';
 
-                html += `<tr class="border-t ${borderCls}">
+                html += `<tr class="border-t border-gray-800/30 hover:bg-gray-800/30 transition-colors">
                     <td class="px-3 py-2.5 text-gray-500 text-xs">${i + 1}</td>
                     <td class="px-3 py-2.5 ${dirCls} font-bold text-xs">${dirIcon} ${s.direction?.toUpperCase()}</td>
-                    <td class="px-3 py-2.5 text-xs hidden sm:table-cell">${concept}</td>
+                    <td class="px-3 py-2.5 text-xs">${concept}</td>
                     <td class="px-3 py-2.5 font-mono text-xs">${fmtPrice(s.entry_price)}</td>
-                    <td class="px-3 py-2.5 font-mono text-xs text-brand-red hidden md:table-cell">${fmtPrice(s.stop_loss)}</td>
-                    <td class="px-3 py-2.5 font-mono text-xs text-brand-green hidden md:table-cell">${s.take_profit ? fmtPrice(s.take_profit[0]) : '-'}</td>
-                    <td class="px-3 py-2.5 font-mono text-xs hidden lg:table-cell">${s.risk_reward}R</td>
+                    <td class="px-3 py-2.5 font-mono text-xs text-brand-red hidden sm:table-cell">${fmtPrice(s.stop_loss)}</td>
+                    <td class="px-3 py-2.5 font-mono text-xs text-brand-green hidden sm:table-cell">${s.take_profit ? fmtPrice(s.take_profit[0]) : '-'}</td>
+                    <td class="px-3 py-2.5 font-mono text-xs">${s.risk_reward}R</td>
                     <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${stCls}">${stLabel}</span></td>
                     <td class="px-3 py-2.5">${pnl}</td>
                     <td class="px-3 py-2.5 text-xs text-gray-500 hidden sm:table-cell">${timeAgo(s.created_at)}</td>
                 </tr>`;
             });
             tbody.innerHTML = html;
-        } catch (e) { }
+        } catch (e) {
+            tbody.innerHTML = '<tr><td colspan="10" class="px-4 py-8 text-center text-brand-red">Hata olustu</td></tr>';
+        }
     }
 
     // ── Init ──
