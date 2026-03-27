@@ -256,6 +256,8 @@
                     </tbody>
                 </table>
             </div>
+            <!-- Pagination -->
+            <div id="pagination" class="flex items-center justify-center gap-2 mt-4 mb-2"></div>
         </section>
 
         <!-- ── Shadow Positions (Collapsible) ── -->
@@ -643,6 +645,7 @@
             btn.classList.add('active');
             styleFilterBtn(btn, true);
             currentFilter = btn.dataset.status;
+            currentPage = 1;
             loadSignals();
         });
     });
@@ -657,6 +660,7 @@
             btn.classList.add('active');
             styleTimeBtn(btn, true);
             currentTimeHours = parseInt(btn.dataset.hours) || 0;
+            currentPage = 1;
             loadSignals();
             loadStats();
             loadConcepts();
@@ -927,22 +931,64 @@
         container.innerHTML = html;
     }
 
+    // ── Pagination state ──
+    const PAGE_SIZE = 50;
+    let currentPage = 1;
+    let totalSignals = 0;
+
     // ── Load Signals ──
     async function loadSignals() {
         try {
+            const offset = (currentPage - 1) * PAGE_SIZE;
             let url = currentFilter === 'all'
-                ? '/api/signals?limit=100'
-                : `/api/signals?status=${currentFilter}&limit=100`;
+                ? `/api/signals?limit=${PAGE_SIZE}&offset=${offset}`
+                : `/api/signals?status=${currentFilter}&limit=${PAGE_SIZE}&offset=${offset}`;
             if (currentTimeHours > 0) url += `&hours=${currentTimeHours}`;
             const res = await apiFetch(url);
             const data = await res.json();
             signalCache = data.signals || [];
+            totalSignals = data.total || signalCache.length;
             renderSignals(signalCache);
+            renderPagination();
         } catch (e) {
             document.getElementById('signals-body').innerHTML =
                 '<tr><td colspan="16" class="px-4 py-10 text-center text-gray-500">API bağlantısı kurulamadı</td></tr>';
         }
     }
+
+    function renderPagination() {
+        const container = document.getElementById('pagination');
+        const totalPages = Math.ceil(totalSignals / PAGE_SIZE);
+        if (totalPages <= 1) { container.innerHTML = ''; return; }
+
+        let html = '';
+        const btnCls = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-200 cursor-pointer';
+        const activeCls = 'bg-brand-blue text-white';
+        const inactiveCls = 'bg-gray-800/50 text-gray-400 hover:bg-gray-700/50 hover:text-white';
+
+        // Prev
+        if (currentPage > 1) {
+            html += `<button onclick="goPage(${currentPage - 1})" class="${btnCls} ${inactiveCls}">←</button>`;
+        }
+
+        for (let i = 1; i <= totalPages; i++) {
+            html += `<button onclick="goPage(${i})" class="${btnCls} ${i === currentPage ? activeCls : inactiveCls}">${i}</button>`;
+        }
+
+        // Next
+        if (currentPage < totalPages) {
+            html += `<button onclick="goPage(${currentPage + 1})" class="${btnCls} ${inactiveCls}">→</button>`;
+        }
+
+        html += `<span class="text-gray-500 text-xs ml-2">${totalSignals} sinyal</span>`;
+        container.innerHTML = html;
+    }
+
+    window.goPage = function(page) {
+        currentPage = page;
+        loadSignals();
+        document.getElementById('signals-body').scrollIntoView({ behavior: 'smooth' });
+    };
 
     function renderSignals(signals) {
         const tbody = document.getElementById('signals-body');
@@ -966,7 +1012,7 @@
             const borderCls = isDark ? 'border-gray-800/30' : 'border-gray-100';
 
             html += `<tr class="signal-row cursor-pointer transition-colors duration-150 ${hoverCls} border-t ${borderCls}" data-idx="${idx}">
-                <td class="px-3 py-2.5 text-gray-500 font-mono text-xs">${signals.length - idx}</td>
+                <td class="px-3 py-2.5 text-gray-500 font-mono text-xs">${totalSignals - ((currentPage - 1) * PAGE_SIZE) - idx}</td>
                 <td class="px-2 py-2.5">${chartIcon}</td>
                 <td class="px-3 py-2.5 font-semibold">${(s.pair || '').replace('/USDT', '')}</td>
                 <td class="px-3 py-2.5 text-gray-500 text-xs hidden md:table-cell">${s.timeframe || '-'}</td>
