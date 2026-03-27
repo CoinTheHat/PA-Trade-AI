@@ -865,6 +865,55 @@ class SignalTracker:
             logger.error("Failed to get concept stats: %s", e)
             return []
 
+    async def get_pair_stats(self, hours: Optional[int] = None) -> list[dict]:
+        """Get per-pair (token) performance statistics."""
+        if not self.db or not self.db.is_connected:
+            return []
+        try:
+            tf, tp, _ = self._build_time_filter(hours, 1)
+            rows = await self.db.fetch(
+                f"""SELECT
+                    pair,
+                    COUNT(*) as total,
+                    COUNT(*) FILTER (WHERE status LIKE 'tp%') as wins,
+                    COUNT(*) FILTER (WHERE status = 'sl_hit') as losses,
+                    COUNT(*) FILTER (WHERE status = 'breakeven') as be,
+                    COALESCE(SUM(pnl_pct) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl,
+                    COALESCE(AVG(risk_reward) FILTER (WHERE risk_reward IS NOT NULL), 0) as avg_rr,
+                    COALESCE(SUM(
+                        CASE WHEN ABS(entry_price - stop_loss) > 0
+                        THEN pnl_pct / 100.0 * entry_price / ABS(entry_price - stop_loss)
+                        ELSE 0 END
+                    ) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl_r
+                FROM tracked_signals
+                WHERE status NOT IN ('active') AND status NOT LIKE 'shadow%'{tf}
+                GROUP BY pair
+                ORDER BY total DESC""",
+                *tp,
+            )
+            result = []
+            for r in rows:
+                pair = r["pair"] or "unknown"
+                total = r["total"]
+                wins = r["wins"]
+                resolved = wins + r["losses"] + r["be"]
+                wr = round((wins + r["be"]) / resolved * 100, 1) if resolved > 0 else 0
+                result.append({
+                    "pair": pair,
+                    "total": total,
+                    "wins": wins,
+                    "losses": r["losses"],
+                    "be": r["be"],
+                    "win_rate": wr,
+                    "avg_rr": round(float(r["avg_rr"]), 2),
+                    "total_pnl": round(float(r["total_pnl"]), 2),
+                    "total_pnl_r": round(float(r["total_pnl_r"]), 1),
+                })
+            return result
+        except Exception as e:
+            logger.error("Failed to get pair stats: %s", e)
+            return []
+
     def _row_to_dict(self, row) -> dict:
         """Convert asyncpg Record to JSON-serializable dict."""
         d = dict(row)

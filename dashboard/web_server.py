@@ -56,6 +56,7 @@ class DashboardServer:
         self.app.router.add_get("/api/signals", self._api_signals)
         self.app.router.add_get("/api/stats", self._api_stats)
         self.app.router.add_get("/api/stats/concepts", self._api_concept_stats)
+        self.app.router.add_get("/api/stats/pairs", self._api_pair_stats)
         self.app.router.add_get("/api/chart/{signal_id}", self._api_chart)
         self.app.router.add_get("/api/status", self._api_status)
         self.app.router.add_get("/api/near-misses", self._api_near_misses)
@@ -149,6 +150,13 @@ class DashboardServer:
         hours = int(hours_raw) if hours_raw is not None else None
         concepts = await self.signal_tracker.get_concept_stats(hours=hours)
         return web.json_response({"concepts": concepts})
+
+    async def _api_pair_stats(self, request: web.Request) -> web.Response:
+        """GET /api/stats/pairs?hours=24 — per-pair (token) performance breakdown."""
+        hours_raw = request.query.get("hours")
+        hours = int(hours_raw) if hours_raw is not None else None
+        pairs = await self.signal_tracker.get_pair_stats(hours=hours)
+        return web.json_response({"pairs": pairs})
 
     async def _api_chart(self, request: web.Request) -> web.Response:
         """GET /api/chart/{signal_id} — serve chart PNG from DB."""

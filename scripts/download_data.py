@@ -19,6 +19,7 @@ def main():
     p.add_argument("--pairs", required=True, help="Comma-separated pairs (e.g. BTC/USDT,ETH/USDT)")
     p.add_argument("--days", type=int, default=365, help="Days of history")
     p.add_argument("--btc-15m", action="store_true", help="Also create BTC 15m CSV (for altcoin btc_trend)")
+    p.add_argument("--force", action="store_true", help="Re-download even if file exists")
     args = p.parse_args()
 
     pairs = [p.strip() for p in args.pairs.split(",")]
@@ -29,9 +30,12 @@ def main():
         tag = pair.replace("/", "_")
         out_path = data_dir / f"{tag}_1m_{args.days}d.csv"
 
-        if out_path.exists():
+        if out_path.exists() and not args.force:
             print(f"\n[SKIP] {out_path} already exists ({out_path.stat().st_size / 1e6:.1f} MB)")
             continue
+        if out_path.exists() and args.force:
+            out_path.unlink()
+            print(f"[FORCE] Deleted old {out_path.name}")
 
         print(f"\n{'='*50}")
         print(f"Downloading {pair} 1m {args.days}d...")

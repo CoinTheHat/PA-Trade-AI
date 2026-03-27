@@ -61,6 +61,12 @@
             box-shadow: 0 1px 3px rgba(0,0,0,0.2), 0 0 0 1px rgba(255,255,255,0.03);
         }
 
+        /* Token icon */
+        .token-icon { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 10px; overflow: hidden; flex-shrink: 0; }
+        .token-icon img { width: 100%; height: 100%; object-fit: cover; }
+        .wr-bar-bg { background: rgba(255,255,255,0.06); border-radius: 4px; height: 6px; overflow: hidden; }
+        .wr-bar-fill { height: 100%; border-radius: 4px; }
+
         /* Concept badge colors */
         .cbadge-displacement_ob { background: rgba(139,92,246,0.15); color: #a78bfa; }
         .cbadge-fvg_retrace { background: rgba(14,165,233,0.15); color: #38bdf8; }
@@ -212,6 +218,12 @@
         <section>
             <h2 class="text-sm font-bold text-gray-300 dark:text-gray-300 tracking-widest mb-3">STRATEJI PERFORMANSI</h2>
             <div id="concept-row" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+        </section>
+
+        <!-- ── Token Performance ── -->
+        <section>
+            <h2 class="text-sm font-bold text-gray-300 dark:text-gray-300 tracking-widest mb-3">TOKEN PERFORMANSI</h2>
+            <div id="pair-row" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3"></div>
         </section>
 
         <!-- ── Signals Section ── -->
@@ -664,6 +676,7 @@
             loadSignals();
             loadStats();
             loadConcepts();
+            loadPairs();
         });
     });
 
@@ -925,6 +938,85 @@
                     <span class="text-brand-green">W:${c.wins}</span>
                     <span class="text-brand-red">L:${c.losses}</span>
                     <span class="text-brand-yellow">BE:${c.be}</span>
+                </div>
+            </div>`;
+        });
+        container.innerHTML = html;
+    }
+
+    // ── Token/Pair Stats ──
+    const TOKEN_LOGOS = {
+        'BTC': 'https://assets.coingecko.com/coins/images/1/small/bitcoin.png',
+        'ETH': 'https://assets.coingecko.com/coins/images/279/small/ethereum.png',
+        'SOL': 'https://assets.coingecko.com/coins/images/4128/small/solana.png',
+        'ADA': 'https://assets.coingecko.com/coins/images/975/small/cardano.png',
+        'DOT': 'https://assets.coingecko.com/coins/images/12171/small/polkadot.png',
+        'NEAR': 'https://assets.coingecko.com/coins/images/10365/small/near.jpg',
+        'TAO': 'https://assets.coingecko.com/coins/images/28452/small/ARUsPeNQ_400x400.jpeg',
+        'PENGU': 'https://assets.coingecko.com/coins/images/42124/small/pengu.jpg',
+        'HYPE': 'https://assets.coingecko.com/coins/images/40845/small/hyperliquid.jpeg',
+        'XAU': 'https://assets.coingecko.com/coins/images/2090/small/tether-gold.png',
+        'DOGE': 'https://assets.coingecko.com/coins/images/5/small/dogecoin.png',
+        'AVAX': 'https://assets.coingecko.com/coins/images/12559/small/Avalanche_Circle_RedWhite_Trans.png',
+        'LINK': 'https://assets.coingecko.com/coins/images/877/small/chainlink-new-logo.png',
+        'XRP': 'https://assets.coingecko.com/coins/images/44/small/xrp-symbol-white-128.png',
+    };
+
+    function tokenSymbol(pair) { return (pair || '').split('/')[0].toUpperCase(); }
+
+    function tokenIconHtml(pair) {
+        const sym = tokenSymbol(pair);
+        const url = TOKEN_LOGOS[sym];
+        if (url) {
+            return `<div class="token-icon"><img src="${url}" alt="${sym}" onerror="this.parentElement.innerHTML='${sym}';this.parentElement.style.background='rgba(148,163,184,0.15)';this.parentElement.style.color='#94a3b8'"></div>`;
+        }
+        return `<div class="token-icon" style="background:rgba(148,163,184,0.15);color:#94a3b8">${sym}</div>`;
+    }
+
+    async function loadPairs() {
+        try {
+            let url = '/api/stats/pairs';
+            if (currentTimeHours > 0) url += `?hours=${currentTimeHours}`;
+            const res = await apiFetch(url);
+            const data = await res.json();
+            renderPairs(data.pairs || []);
+        } catch (e) { }
+    }
+
+    function renderPairs(pairs) {
+        const container = document.getElementById('pair-row');
+        if (!pairs.length) { container.innerHTML = ''; return; }
+        const isDark = document.documentElement.classList.contains('dark');
+
+        let html = '';
+        pairs.forEach(p => {
+            const pnlCls = p.total_pnl_r >= 0 ? 'text-brand-green' : 'text-brand-red';
+            const pnlSign = p.total_pnl_r >= 0 ? '+' : '';
+            const wrColor = p.win_rate >= 55 ? '#22c55e' : p.win_rate >= 45 ? '#eab308' : '#ef4444';
+            const wrTextCls = p.win_rate >= 55 ? 'text-brand-green' : p.win_rate >= 45 ? 'text-brand-yellow' : 'text-brand-red';
+            html += `<div class="glass rounded-xl border ${isDark ? 'border-gray-800/50 bg-gray-900/30' : 'border-gray-200 bg-white/60'} p-4 transition-all duration-200 hover:scale-[1.01]">
+                <div class="flex justify-between items-center mb-3">
+                    <div class="flex items-center gap-2.5">
+                        ${tokenIconHtml(p.pair)}
+                        <div>
+                            <div class="text-sm font-bold ${isDark ? 'text-white' : 'text-gray-900'}">${p.pair}</div>
+                            <div class="text-[10px] ${isDark ? 'text-gray-500' : 'text-gray-400'}">${p.total} sinyal</div>
+                        </div>
+                    </div>
+                    <span class="${pnlCls} text-lg font-bold font-mono">${pnlSign}${p.total_pnl_r.toFixed(1)}R</span>
+                </div>
+                <div class="mb-2">
+                    <div class="flex justify-between text-[10px] ${isDark ? 'text-gray-400' : 'text-gray-500'} mb-1">
+                        <span>Win Rate</span>
+                        <span class="font-mono font-semibold ${wrTextCls}">${p.win_rate}%</span>
+                    </div>
+                    <div class="wr-bar-bg"><div class="wr-bar-fill" style="width:${Math.min(p.win_rate,100)}%;background:linear-gradient(90deg,${wrColor},${wrColor}cc)"></div></div>
+                </div>
+                <div class="flex gap-3 text-[11px] ${isDark ? 'text-gray-400' : 'text-gray-500'} mt-2">
+                    <span>TP1 <b class="text-brand-green">${p.wins}</b></span>
+                    <span>BE <b class="${isDark ? 'text-gray-300' : 'text-gray-600'}">${p.be}</b></span>
+                    <span>SL <b class="text-brand-red">${p.losses}</b></span>
+                    <span>R:R <b class="${isDark ? 'text-white' : 'text-gray-900'}">${p.avg_rr.toFixed(2)}</b></span>
                 </div>
             </div>`;
         });
@@ -1373,7 +1465,7 @@
 
     // ── Refresh Loop ──
     async function refresh() {
-        await Promise.all([loadSignals(), loadStats(), loadStatus(), loadConcepts(), loadShadow(), loadNearMisses()]);
+        await Promise.all([loadSignals(), loadStats(), loadStatus(), loadConcepts(), loadPairs(), loadShadow(), loadNearMisses()]);
         // PnL chart refreshes every 5 minutes (10 cycles of 30s)
         pnlRefreshCounter++;
         if (pnlRefreshCounter >= 10 || pnlRefreshCounter === 1) {
