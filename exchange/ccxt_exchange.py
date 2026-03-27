@@ -74,6 +74,7 @@ class CCXTExchange(BaseExchange):
         self._ohlcv_cache: dict[str, tuple[float, pd.DataFrame]] = {}
         self._balance_cache: tuple[float, dict] = (0.0, {})
         self._positions_cache: tuple[float, list] = (0.0, [])
+        self._resolved_log: set[str] = set()  # Log each symbol resolve once
         self._funding_cache: dict[str, tuple[float, dict]] = {}
         self._oi_cache: dict[str, tuple[float, pd.DataFrame]] = {}
         self._cache_lock = asyncio.Lock()
@@ -214,6 +215,12 @@ class CCXTExchange(BaseExchange):
 
         tf = TIMEFRAME_MAP.get(timeframe, timeframe)
         resolved = self._resolve_symbol(symbol)
+
+        # Log resolved symbol once per symbol to verify futures vs spot
+        if symbol not in self._resolved_log:
+            self._resolved_log.add(symbol)
+            mkt = self.exchange.markets.get(resolved, {})
+            logger.info("RESOLVE: %s → %s (type=%s)", symbol, resolved, mkt.get("type", "?"))
 
         # Retry with exponential backoff for transient errors (502, network, timeout)
         max_retries = 3
