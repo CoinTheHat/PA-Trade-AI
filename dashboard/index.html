@@ -123,6 +123,11 @@
             transform: scale(1) translateY(0);
         }
 
+        /* Nav tabs */
+        .nav-tab { color: #6b7280; }
+        .nav-tab.active { background: rgba(14,165,233,0.12); color: #38bdf8; }
+        .nav-tab:not(.active):hover { background: rgba(255,255,255,0.05); color: #d1d5db; }
+
         /* Light mode overrides for chart */
         html:not(.dark) .chart-grid { color: rgba(0,0,0,0.1); }
     </style>
@@ -134,11 +139,17 @@
     <!-- ═══════════ HEADER ═══════════ -->
     <header class="sticky top-0 z-50 glass bg-surface-base/90 dark:bg-surface-base/90 border-b border-surface-border dark:border-surface-border px-4 sm:px-6">
         <div class="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 py-3">
-            <div class="flex items-center gap-3">
-                <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-brand-blue to-brand-purple flex items-center justify-center text-white font-bold text-sm">T</div>
-                <h1 class="text-lg sm:text-xl font-bold bg-gradient-to-r from-brand-blue to-brand-purple bg-clip-text text-transparent">
-                    TradeAI Dashboard
-                </h1>
+            <div class="flex items-center gap-4">
+                <div class="flex items-center gap-3">
+                    <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-brand-blue to-brand-purple flex items-center justify-center text-white font-bold text-sm">T</div>
+                    <h1 class="text-lg sm:text-xl font-bold bg-gradient-to-r from-brand-blue to-brand-purple bg-clip-text text-transparent">
+                        TradeAI
+                    </h1>
+                </div>
+                <nav class="flex gap-1">
+                    <button class="nav-tab active px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200" data-tab="signals">Sinyaller</button>
+                    <button class="nav-tab px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200" data-tab="tokens">Tokenler</button>
+                </nav>
             </div>
             <div class="flex items-center gap-3">
                 <div id="status-badge" class="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-red-500/10 text-red-400 border border-red-500/20">
@@ -157,6 +168,9 @@
 
     <!-- ═══════════ MAIN ═══════════ -->
     <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+        <!-- ═══ TAB: Sinyaller ═══ -->
+        <div id="tab-signals" class="space-y-6">
 
         <!-- ── Stats Row ── -->
         <section id="stats-section" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
@@ -218,12 +232,6 @@
         <section>
             <h2 class="text-sm font-bold text-gray-300 dark:text-gray-300 tracking-widest mb-3">STRATEJI PERFORMANSI</h2>
             <div id="concept-row" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
-        </section>
-
-        <!-- ── Token Performance ── -->
-        <section>
-            <h2 class="text-sm font-bold text-gray-300 dark:text-gray-300 tracking-widest mb-3">TOKEN PERFORMANSI</h2>
-            <div id="pair-row" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3"></div>
         </section>
 
         <!-- ── Signals Section ── -->
@@ -372,6 +380,40 @@
                 </div>
             </div>
         </section>
+
+        </div><!-- /tab-signals -->
+
+        <!-- ═══ TAB: Tokenler ═══ -->
+        <div id="tab-tokens" class="hidden space-y-6">
+            <div id="pair-row" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3"></div>
+
+            <!-- Token filtered signals table -->
+            <div id="token-signals-wrap" class="hidden">
+                <div class="flex items-center gap-3 mb-3">
+                    <h2 id="token-signals-title" class="text-sm font-bold text-gray-300 tracking-widest"></h2>
+                    <button id="token-clear-filter" class="px-2 py-0.5 text-[10px] font-medium rounded bg-gray-800 text-gray-400 hover:text-white transition-colors">Hepsini Goster</button>
+                </div>
+                <div class="glass rounded-xl border border-gray-800/50 overflow-x-auto">
+                    <table class="w-full text-sm">
+                        <thead>
+                            <tr class="text-[11px] uppercase tracking-widest text-gray-400 border-b-2 border-surface-border bg-surface-card/50">
+                                <th class="px-3 py-3.5 text-left font-bold">#</th>
+                                <th class="px-3 py-3.5 text-left font-bold">Yon</th>
+                                <th class="px-3 py-3.5 text-left font-bold hidden sm:table-cell">Konsept</th>
+                                <th class="px-3 py-3.5 text-left font-bold">Giris</th>
+                                <th class="px-3 py-3.5 text-left font-bold hidden md:table-cell">Stop</th>
+                                <th class="px-3 py-3.5 text-left font-bold hidden md:table-cell">TP1</th>
+                                <th class="px-3 py-3.5 text-left font-bold hidden lg:table-cell">R:R</th>
+                                <th class="px-3 py-3.5 text-left font-bold">Durum</th>
+                                <th class="px-3 py-3.5 text-left font-bold">PnL</th>
+                                <th class="px-3 py-3.5 text-left font-bold hidden sm:table-cell">Zaman</th>
+                            </tr>
+                        </thead>
+                        <tbody id="token-signals-body"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div><!-- /tab-tokens -->
 
     </main>
 
@@ -1036,13 +1078,17 @@
             card.addEventListener('click', () => {
                 const pair = card.dataset.pair;
                 if (currentPairFilter === pair) {
-                    currentPairFilter = null; // deselect
+                    currentPairFilter = null;
+                    document.getElementById('token-signals-wrap')?.classList.add('hidden');
                 } else {
                     currentPairFilter = pair;
+                    if (currentTab === 'tokens') {
+                        loadTokenSignals(pair);
+                    }
                 }
                 currentPage = 1;
-                renderPairs(pairs); // re-render cards for highlight
-                loadSignals();
+                renderPairs(pairs);
+                if (currentTab === 'signals') loadSignals();
             });
         });
     }
@@ -1499,6 +1545,76 @@
         }
         document.getElementById('footer').textContent =
             'Son güncelleme: ' + new Date().toLocaleTimeString('tr-TR');
+    }
+
+    // ── Tab Navigation ──
+    let currentTab = 'signals';
+
+    function switchTab(tab) {
+        currentTab = tab;
+        document.getElementById('tab-signals').classList.toggle('hidden', tab !== 'signals');
+        document.getElementById('tab-tokens').classList.toggle('hidden', tab !== 'tokens');
+        document.querySelectorAll('.nav-tab').forEach(btn => {
+            const isActive = btn.dataset.tab === tab;
+            btn.classList.toggle('active', isActive);
+        });
+        if (tab === 'tokens') loadPairs();
+    }
+
+    document.querySelectorAll('.nav-tab').forEach(btn => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    // ── Token tab: click card → show filtered signals ──
+    document.getElementById('token-clear-filter').addEventListener('click', () => {
+        currentPairFilter = null;
+        document.getElementById('token-signals-wrap').classList.add('hidden');
+        loadPairs(); // re-render cards without highlight
+    });
+
+    async function loadTokenSignals(pair) {
+        try {
+            const res = await apiFetch(`/api/signals?limit=50&pair=${encodeURIComponent(pair)}`);
+            const data = await res.json();
+            const signals = data.signals || [];
+            const wrap = document.getElementById('token-signals-wrap');
+            const title = document.getElementById('token-signals-title');
+            const tbody = document.getElementById('token-signals-body');
+            const isDark = document.documentElement.classList.contains('dark');
+
+            title.textContent = `${pair} SINYALLERI (${signals.length})`;
+            wrap.classList.remove('hidden');
+
+            if (!signals.length) {
+                tbody.innerHTML = '<tr><td colspan="10" class="px-4 py-6 text-center text-gray-500">Sinyal yok</td></tr>';
+                return;
+            }
+
+            let html = '';
+            signals.forEach((s, i) => {
+                const dirCls = s.direction === 'long' ? 'text-brand-green' : 'text-brand-red';
+                const dirIcon = s.direction === 'long' ? '&#9650;' : '&#9660;';
+                const statusMap = { 'tp1_hit': ['TP1','bg-green-500/15 text-green-400'], 'tp2_hit': ['TP2','bg-green-500/15 text-green-400'], 'sl_hit': ['SL','bg-red-500/15 text-red-400'], 'breakeven': ['BE','bg-yellow-500/15 text-yellow-400'], 'active': ['Aktif','bg-blue-500/15 text-blue-400'], 'expired': ['Exp','bg-gray-500/15 text-gray-400'] };
+                const [stLabel, stCls] = statusMap[s.status] || [s.status, 'bg-gray-500/15 text-gray-400'];
+                const pnl = s.pnl_pct != null ? (s.pnl_pct >= 0 ? `<span class="text-brand-green font-mono text-xs">+${s.pnl_pct.toFixed(2)}%</span>` : `<span class="text-brand-red font-mono text-xs">${s.pnl_pct.toFixed(2)}%</span>`) : '<span class="text-gray-500 text-xs">-</span>';
+                const concept = (s.strategy_name || '').replace('PA (', '').replace(')', '');
+                const borderCls = isDark ? 'border-gray-800/30' : 'border-gray-200/50';
+
+                html += `<tr class="border-t ${borderCls}">
+                    <td class="px-3 py-2.5 text-gray-500 text-xs">${i + 1}</td>
+                    <td class="px-3 py-2.5 ${dirCls} font-bold text-xs">${dirIcon} ${s.direction?.toUpperCase()}</td>
+                    <td class="px-3 py-2.5 text-xs hidden sm:table-cell">${concept}</td>
+                    <td class="px-3 py-2.5 font-mono text-xs">${fmtPrice(s.entry_price)}</td>
+                    <td class="px-3 py-2.5 font-mono text-xs text-brand-red hidden md:table-cell">${fmtPrice(s.stop_loss)}</td>
+                    <td class="px-3 py-2.5 font-mono text-xs text-brand-green hidden md:table-cell">${s.take_profit ? fmtPrice(s.take_profit[0]) : '-'}</td>
+                    <td class="px-3 py-2.5 font-mono text-xs hidden lg:table-cell">${s.risk_reward}R</td>
+                    <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${stCls}">${stLabel}</span></td>
+                    <td class="px-3 py-2.5">${pnl}</td>
+                    <td class="px-3 py-2.5 text-xs text-gray-500 hidden sm:table-cell">${timeAgo(s.created_at)}</td>
+                </tr>`;
+            });
+            tbody.innerHTML = html;
+        } catch (e) { }
     }
 
     // ── Init ──
