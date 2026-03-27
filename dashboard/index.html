@@ -395,6 +395,7 @@
     // ── Constants ──
     let currentFilter = 'all';
     let currentTimeHours = 0;
+    let currentPairFilter = null; // null = all pairs
     let signalCache = [];
     let pnlChart = null;
     let pnlRefreshCounter = 0;
@@ -988,13 +989,21 @@
         if (!pairs.length) { container.innerHTML = ''; return; }
         const isDark = document.documentElement.classList.contains('dark');
 
+        // Sort by total PnL descending
+        pairs.sort((a, b) => b.total_pnl_r - a.total_pnl_r);
+
         let html = '';
         pairs.forEach(p => {
+            const isSelected = currentPairFilter === p.pair;
             const pnlCls = p.total_pnl_r >= 0 ? 'text-brand-green' : 'text-brand-red';
             const pnlSign = p.total_pnl_r >= 0 ? '+' : '';
             const wrColor = p.win_rate >= 55 ? '#22c55e' : p.win_rate >= 45 ? '#eab308' : '#ef4444';
             const wrTextCls = p.win_rate >= 55 ? 'text-brand-green' : p.win_rate >= 45 ? 'text-brand-yellow' : 'text-brand-red';
-            html += `<div class="glass rounded-xl border ${isDark ? 'border-gray-800/50 bg-gray-900/30' : 'border-gray-200 bg-white/60'} p-4 transition-all duration-200 hover:scale-[1.01]">
+            const borderCls = isSelected
+                ? 'border-brand-blue ring-1 ring-brand-blue/30'
+                : (isDark ? 'border-gray-800/50' : 'border-gray-200');
+            const opacityCls = currentPairFilter && !isSelected ? 'opacity-50' : '';
+            html += `<div class="pair-card glass rounded-xl border ${borderCls} ${isDark ? 'bg-gray-900/30' : 'bg-white/60'} p-4 transition-all duration-200 hover:scale-[1.01] cursor-pointer ${opacityCls}" data-pair="${p.pair}">
                 <div class="flex justify-between items-center mb-3">
                     <div class="flex items-center gap-2.5">
                         ${tokenIconHtml(p.pair)}
@@ -1021,6 +1030,21 @@
             </div>`;
         });
         container.innerHTML = html;
+
+        // Click handlers
+        container.querySelectorAll('.pair-card').forEach(card => {
+            card.addEventListener('click', () => {
+                const pair = card.dataset.pair;
+                if (currentPairFilter === pair) {
+                    currentPairFilter = null; // deselect
+                } else {
+                    currentPairFilter = pair;
+                }
+                currentPage = 1;
+                renderPairs(pairs); // re-render cards for highlight
+                loadSignals();
+            });
+        });
     }
 
     // ── Pagination state ──
@@ -1036,6 +1060,7 @@
                 ? `/api/signals?limit=${PAGE_SIZE}&offset=${offset}`
                 : `/api/signals?status=${currentFilter}&limit=${PAGE_SIZE}&offset=${offset}`;
             if (currentTimeHours > 0) url += `&hours=${currentTimeHours}`;
+            if (currentPairFilter) url += `&pair=${encodeURIComponent(currentPairFilter)}`;
             const res = await apiFetch(url);
             const data = await res.json();
             signalCache = data.signals || [];

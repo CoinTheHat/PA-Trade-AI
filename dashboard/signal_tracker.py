@@ -650,7 +650,14 @@ class SignalTracker:
         cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         return f" AND signal_time >= ${param_idx}", [cutoff], param_idx + 1
 
-    async def get_signals(self, status: Optional[str] = None, limit: int = 50, offset: int = 0, hours: Optional[int] = None) -> list[dict]:
+    @staticmethod
+    def _build_pair_filter(pair: Optional[str], param_idx: int) -> tuple[str, list, int]:
+        """Build an AND clause for pair filtering."""
+        if not pair:
+            return "", [], param_idx
+        return f" AND pair = ${param_idx}", [pair], param_idx + 1
+
+    async def get_signals(self, status: Optional[str] = None, limit: int = 50, offset: int = 0, hours: Optional[int] = None, pair: Optional[str] = None) -> list[dict]:
         """Get tracked signals for dashboard API."""
         if not self.db or not self.db.is_connected:
             logger.warning("get_signals: DB not connected, returning empty")
@@ -660,37 +667,41 @@ class SignalTracker:
             if status and status != "all":
                 if status == "tp_hit":
                     tf, tp, ni = self._build_time_filter(hours, 1)
-                    params = tp + [limit, offset]
+                    pf, pp, ni = self._build_pair_filter(pair, ni)
+                    params = tp + pp + [limit, offset]
                     rows = await self.db.fetch(
                         f"""SELECT {self._SIGNAL_COLS} FROM tracked_signals
-                           WHERE status LIKE 'tp%' AND status NOT LIKE 'shadow%'{tf}
+                           WHERE status LIKE 'tp%' AND status NOT LIKE 'shadow%'{tf}{pf}
                            ORDER BY signal_time DESC LIMIT ${ni} OFFSET ${ni + 1}""",
                         *params,
                     )
                 elif status == "breakeven":
                     tf, tp, ni = self._build_time_filter(hours, 1)
-                    params = tp + [limit, offset]
+                    pf, pp, ni = self._build_pair_filter(pair, ni)
+                    params = tp + pp + [limit, offset]
                     rows = await self.db.fetch(
                         f"""SELECT {self._SIGNAL_COLS} FROM tracked_signals
-                           WHERE status = 'breakeven'{tf}
+                           WHERE status = 'breakeven'{tf}{pf}
                            ORDER BY signal_time DESC LIMIT ${ni} OFFSET ${ni + 1}""",
                         *params,
                     )
                 else:
                     tf, tp, ni = self._build_time_filter(hours, 2)
-                    params = [status] + tp + [limit, offset]
+                    pf, pp, ni = self._build_pair_filter(pair, ni)
+                    params = [status] + tp + pp + [limit, offset]
                     rows = await self.db.fetch(
                         f"""SELECT {self._SIGNAL_COLS} FROM tracked_signals
-                           WHERE status = $1{tf}
+                           WHERE status = $1{tf}{pf}
                            ORDER BY signal_time DESC LIMIT ${ni} OFFSET ${ni + 1}""",
                         *params,
                     )
             else:
                 tf, tp, ni = self._build_time_filter(hours, 1)
-                params = tp + [limit, offset]
+                pf, pp, ni = self._build_pair_filter(pair, ni)
+                params = tp + pp + [limit, offset]
                 rows = await self.db.fetch(
                     f"""SELECT {self._SIGNAL_COLS} FROM tracked_signals
-                       WHERE status NOT LIKE 'shadow%'{tf}
+                       WHERE status NOT LIKE 'shadow%'{tf}{pf}
                        ORDER BY signal_time DESC LIMIT ${ni} OFFSET ${ni + 1}""",
                     *params,
                 )
@@ -700,27 +711,30 @@ class SignalTracker:
             logger.error("Failed to get signals: %s", e)
             return []
 
-    async def get_signal_count(self, status: Optional[str] = None, hours: Optional[int] = None) -> int:
+    async def get_signal_count(self, status: Optional[str] = None, hours: Optional[int] = None, pair: Optional[str] = None) -> int:
         """Get total signal count."""
         if not self.db or not self.db.is_connected:
             return 0
         try:
             if status and status != "all":
                 if status == "tp_hit":
-                    tf, tp, _ = self._build_time_filter(hours, 1)
+                    tf, tp, ni = self._build_time_filter(hours, 1)
+                    pf, pp, _ = self._build_pair_filter(pair, ni)
                     return await self.db.fetch_val(
-                        f"SELECT COUNT(*) FROM tracked_signals WHERE status LIKE 'tp%' AND status NOT LIKE 'shadow%'{tf}",
-                        *tp,
+                        f"SELECT COUNT(*) FROM tracked_signals WHERE status LIKE 'tp%' AND status NOT LIKE 'shadow%'{tf}{pf}",
+                        *tp, *pp,
                     )
-                tf, tp, _ = self._build_time_filter(hours, 2)
+                tf, tp, ni = self._build_time_filter(hours, 2)
+                pf, pp, _ = self._build_pair_filter(pair, ni)
                 return await self.db.fetch_val(
-                    f"SELECT COUNT(*) FROM tracked_signals WHERE status = $1{tf}",
-                    status, *tp,
+                    f"SELECT COUNT(*) FROM tracked_signals WHERE status = $1{tf}{pf}",
+                    status, *tp, *pp,
                 )
-            tf, tp, _ = self._build_time_filter(hours, 1)
+            tf, tp, ni = self._build_time_filter(hours, 1)
+            pf, pp, _ = self._build_pair_filter(pair, ni)
             return await self.db.fetch_val(
-                f"SELECT COUNT(*) FROM tracked_signals WHERE status NOT LIKE 'shadow%'{tf}",
-                *tp,
+                f"SELECT COUNT(*) FROM tracked_signals WHERE status NOT LIKE 'shadow%'{tf}{pf}",
+                *tp, *pp,
             )
         except Exception:
             return 0

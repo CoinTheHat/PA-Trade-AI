@@ -108,8 +108,9 @@ class DashboardServer:
         hours_raw = request.query.get("hours")
         hours = int(hours_raw) if hours_raw is not None else None
 
-        signals = await self.signal_tracker.get_signals(status=status, limit=limit, offset=offset, hours=hours)
-        total = await self.signal_tracker.get_signal_count(status=status, hours=hours)
+        pair = request.query.get("pair")
+        signals = await self.signal_tracker.get_signals(status=status, limit=limit, offset=offset, hours=hours, pair=pair)
+        total = await self.signal_tracker.get_signal_count(status=status, hours=hours, pair=pair)
 
         # Attach real-time current market price for active trades
         if signals:
