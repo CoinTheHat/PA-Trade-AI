@@ -169,16 +169,17 @@ class CCXTExchange(BaseExchange):
         """Resolve a clean symbol to exchange market symbol.
 
         Handles swap market suffix (e.g., BTC/USDT → BTC/USDT:USDT on Bitget).
+        Swap/futures is preferred over spot when defaultType is swap.
         """
-        if symbol in self.exchange.markets:
-            return symbol
-
-        # Try swap format: SYMBOL:QUOTE
+        # Try swap format FIRST: SYMBOL:QUOTE (futures/perpetual)
         if "/" in symbol and ":" not in symbol:
             quote = symbol.split("/")[1]
             swap_symbol = f"{symbol}:{quote}"
             if swap_symbol in self.exchange.markets:
                 return swap_symbol
+
+        if symbol in self.exchange.markets:
+            return symbol
 
         return symbol
 
