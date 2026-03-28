@@ -55,6 +55,8 @@ class BacktestTrade:
     score_breakdown: dict = field(default_factory=dict)
     confirm_bars_waited: int = 0
     original_entry_price: float = 0.0
+    zone_timeframe: str = ""
+    scan_hierarchy: str = ""
 
 
 @dataclass

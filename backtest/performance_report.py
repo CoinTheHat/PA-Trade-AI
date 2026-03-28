@@ -251,6 +251,8 @@ def export_trades_json(result: BacktestResult, output_path: str) -> str:
             "score_breakdown": getattr(t, "score_breakdown", {}),
             "confirm_bars_waited": getattr(t, "confirm_bars_waited", 0),
             "original_entry_price": round(getattr(t, "original_entry_price", 0), 6),
+            "zone_timeframe": getattr(t, "zone_timeframe", ""),
+            "scan_hierarchy": getattr(t, "scan_hierarchy", ""),
             "result": "WIN" if t.pnl > 0 else "LOSS" if t.pnl < 0 else "BE",
         })
 

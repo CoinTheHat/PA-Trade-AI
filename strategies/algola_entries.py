@@ -279,8 +279,8 @@ def match_fvg_retrace(
         if not has_msb:
             continue
 
-        # Entry: configurable depth into FVG (0.75 = deep, backtest-optimized)
-        fvg_entry_depth = pa_engine.config.get("_fvg_entry_depth", 0.75)
+        # Entry: configurable depth into FVG (0.85 = deeper, backtest-optimized)
+        fvg_entry_depth = pa_engine.config.get("_fvg_entry_depth", 0.85)
         fvg_height = abs(fvg.top - fvg.bottom)
         if fvg.direction == 1:  # long: enter lower (closer to bottom)
             entry = fvg.top - fvg_height * fvg_entry_depth
@@ -1504,7 +1504,7 @@ def match_ifvg_entry(
             continue
 
         # ── Entry calculation ──
-        ifvg_entry_depth = pa_engine.config.get("_ifvg_entry_depth", 0.75)
+        ifvg_entry_depth = pa_engine.config.get("_ifvg_entry_depth", 0.85)
         ifvg_height = abs(ifvg.top - ifvg.bottom)
         if dir_int == 1:
             entry = ifvg.top - ifvg_height * ifvg_entry_depth

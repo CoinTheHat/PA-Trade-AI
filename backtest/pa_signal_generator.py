@@ -158,6 +158,7 @@ async def pa_signal_generator(
             "confluence_count": len(match.confluence_zones),
             "zone_top": match.primary_zone.top,
             "zone_bottom": match.primary_zone.bottom,
+            "zone_timeframe": getattr(match.primary_zone, "timeframe", ltf),
             "market_entry": match.metadata.get("market_entry", False),
         },
     )

@@ -317,6 +317,8 @@ class SystemBacktester(Backtester):
                         score_breakdown=current_trade.get("score_breakdown", {}),
                         confirm_bars_waited=current_trade.get("confirm_bars_waited", 0),
                         original_entry_price=current_trade.get("original_entry_price", 0.0),
+                        zone_timeframe=current_trade.get("zone_timeframe", ""),
+                        scan_hierarchy=current_trade.get("scan_hierarchy", ""),
                     )
                     trades.append(trade)
                     self._log_trade_outcome(trade, strategy_name=current_trade.get("strategy_name", result_name), pair=pair)
@@ -823,6 +825,8 @@ class SystemBacktester(Backtester):
                 "score_breakdown": breakdown,
                 "confirm_bars_waited": 0,
                 "original_entry_price": 0.0,
+                "zone_timeframe": (signal.metadata or {}).get("zone_timeframe", ""),
+                "scan_hierarchy": signal.timeframe or "",
             }
 
             # Mark zone as used for dedup (aligned with live)
