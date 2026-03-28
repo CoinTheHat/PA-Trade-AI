@@ -57,6 +57,7 @@ class BacktestTrade:
     original_entry_price: float = 0.0
     zone_timeframe: str = ""
     scan_hierarchy: str = ""
+    sl_pct: float = 0.0
 
 
 @dataclass

@@ -209,6 +209,20 @@ def generate_text_report(result: BacktestResult) -> str:
     return "\n".join(lines)
 
 
+def _exit_category(exit_reason: str) -> str:
+    """Map raw exit_reason to clean category: SL / TP2 / BE / TRAIL / TIMEOUT / EOD."""
+    mapping = {
+        "stop_loss": "SL",
+        "take_profit_2": "TP2",
+        "breakeven": "BE",
+        "be_exit": "BE",
+        "trailing_stop": "TRAIL",
+        "max_holding": "TIMEOUT",
+        "end_of_data": "EOD",
+    }
+    return mapping.get(exit_reason, exit_reason.upper() if exit_reason else "UNKNOWN")
+
+
 def export_trades_json(result: BacktestResult, output_path: str) -> str:
     """Export all trades as detailed JSON for AI review.
 
@@ -253,6 +267,8 @@ def export_trades_json(result: BacktestResult, output_path: str) -> str:
             "original_entry_price": round(getattr(t, "original_entry_price", 0), 6),
             "zone_timeframe": getattr(t, "zone_timeframe", ""),
             "scan_hierarchy": getattr(t, "scan_hierarchy", ""),
+            "sl_pct": round(getattr(t, "sl_pct", 0.0), 4),
+            "exit_category": _exit_category(t.exit_reason),
             "result": "WIN" if t.pnl > 0 else "LOSS" if t.pnl < 0 else "BE",
         })
 
