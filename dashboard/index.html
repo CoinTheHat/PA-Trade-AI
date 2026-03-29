@@ -1021,7 +1021,7 @@
         const sym = tokenSymbol(pair);
         const url = TOKEN_LOGOS[sym];
         if (url) {
-            return `<div class="token-icon"><img src="${url}" alt="${sym}" onerror="this.parentElement.innerHTML='${sym}';this.parentElement.style.background='rgba(148,163,184,0.15)';this.parentElement.style.color='#94a3b8'"></div>`;
+            return `<div class="token-icon"><img src="${url}" alt="${sym}" onerror="var p=this.parentElement;p.style.background='rgba(148,163,184,0.15)';p.style.color='#94a3b8';p.textContent='${sym}'"></div>`;
         }
         return `<div class="token-icon" style="background:rgba(148,163,184,0.15);color:#94a3b8">${sym}</div>`;
     }
@@ -1409,6 +1409,7 @@
             const data = await res.json();
             renderNearMisses(data);
         } catch (e) {
+            console.error('[NM] loadNearMisses error:', e);
             document.getElementById('nm-stats').innerHTML = '';
             document.getElementById('nm-summary').innerHTML = '';
             document.getElementById('nm-table-wrap').classList.add('hidden');
