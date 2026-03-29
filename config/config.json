@@ -7,7 +7,7 @@
         "breaker_block",
         "sweep_mss"
     ],
-    "_fvg_entry_depth": 0.75,
+    "_fvg_entry_depth": 0.85,
     "strategy_mode": "pa",
     "strategy_allowlist": [],
     "active_strategy": "",
@@ -74,7 +74,11 @@
         "auto_fetch": true,
         "min_daily_volume_usdt": 10000000,
         "max_pairs": 40,
-        "blacklist": ["XAUT/USDT", "XAG/USDT", "PAXG/USDT"],
+        "blacklist": [
+            "XAUT/USDT",
+            "XAG/USDT",
+            "PAXG/USDT"
+        ],
         "always_include": [
             "BTC/USDT",
             "ETH/USDT",
@@ -83,5 +87,6 @@
     },
     "tp1_cap_r": 0.8,
     "tp2_cap_r": 2.5,
-    "pa_engine_min_score": 70
+    "pa_engine_min_score": 70,
+    "_ifvg_entry_depth": 0.85
 }
