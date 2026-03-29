@@ -361,6 +361,7 @@
                             <tr class="text-xs uppercase tracking-wider text-gray-500 border-b border-gray-800/50">
                                 <th class="px-3 py-3 text-left font-semibold">Zaman</th>
                                 <th class="px-3 py-3 text-left font-semibold">Parite</th>
+                                <th class="px-3 py-3 text-left font-semibold">TF</th>
                                 <th class="px-3 py-3 text-left font-semibold hidden sm:table-cell">Konsept</th>
                                 <th class="px-3 py-3 text-left font-semibold">Yön</th>
                                 <th class="px-3 py-3 text-left font-semibold hidden md:table-cell">Skor</th>
@@ -1534,6 +1535,7 @@
             html += `<tr class="border-t ${borderCls} transition-colors ${hoverCls}">
                 <td class="px-3 py-2.5 text-gray-500 text-xs" title="${fmtTime(item.created_at)}">${timeAgo(item.created_at)}</td>
                 <td class="px-3 py-2.5 font-semibold">${(item.pair || '').replace('/USDT', '')}</td>
+                <td class="px-3 py-2.5 text-xs font-mono ${item.timeframe === '15m' ? 'text-brand-blue' : item.timeframe === '1h' ? 'text-brand-yellow' : 'text-purple-400'}">${item.timeframe || '-'}</td>
                 <td class="px-3 py-2.5 hidden sm:table-cell"><span class="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold ${cClass}">${cLabel}</span></td>
                 <td class="px-3 py-2.5">${dirBadge(item.direction)}</td>
                 <td class="px-3 py-2.5 text-brand-yellow font-semibold text-xs hidden md:table-cell">${item.score}</td>
