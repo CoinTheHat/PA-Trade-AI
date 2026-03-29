@@ -1492,7 +1492,7 @@
         summaryEl.innerHTML = summaryHtml;
 
         // Table
-        const items = data.items.filter(i => i.outcome !== 'pending').slice(0, 50);
+        const items = data.items.filter(i => i.outcome && i.outcome !== 'pending').slice(0, 50);
         if (!items.length) { tableWrap.classList.add('hidden'); return; }
         tableWrap.classList.remove('hidden');
 
