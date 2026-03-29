@@ -993,6 +993,22 @@ class MarketScanner:
 
             if pa_result.best_match:
                 match = pa_result.best_match
+
+                # Route 1h LTF signals to near-misses (observation only)
+                if ltf == "1h":
+                    await self._save_filtered_signal(
+                        match.pair, match.concept_name, match.direction, match.total_score,
+                        match.risk_reward, match.entry_price, match.stop_loss,
+                        match.take_profit, f"1h_observation|{match.trigger_reason}",
+                        match.confirmation_type, "1h", match.metadata,
+                    )
+                    logger.info(
+                        "1H_OBSERVATION: %s %s %s score=%d rr=%.2f (routed to near-miss)",
+                        pair, match.concept_name, match.direction,
+                        match.total_score, match.risk_reward,
+                    )
+                    return None
+
                 signal = Signal(
                     pair=pair,
                     direction=match.direction,
