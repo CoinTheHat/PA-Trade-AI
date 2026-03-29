@@ -1447,7 +1447,7 @@
             const totalResolved = totalWins + totalLosses;
             const nmWr = totalResolved > 0 ? Math.round(totalWins / totalResolved * 100) : 0;
             const nmWrColor = nmWr >= 60 ? 'text-brand-green' : nmWr >= 40 ? 'text-brand-yellow' : 'text-brand-red';
-            const nmVerdict = nmWr >= 60 ? 'Filtreleri gevşet!' : nmWr < 40 ? 'Filtreler doğru' : 'Sınırda';
+            const nmVerdict = (nmWr >= 60 && totalR > 0) ? 'Filtreleri gevşet!' : (nmWr < 40 || totalR < -5) ? 'Filtreler doğru' : 'Sınırda';
             const totalRColor = totalR >= 0 ? 'text-brand-green' : 'text-brand-red';
             statsEl.innerHTML = `
                 <div class="${cardCls}"><div class="text-[10px] font-semibold tracking-wider text-gray-500 mb-1">NM WIN RATE</div><div class="text-xl font-bold ${nmWrColor} font-mono">${nmWr}%</div></div>
