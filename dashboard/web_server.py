@@ -178,6 +178,7 @@ class DashboardServer:
 
     async def _api_near_misses(self, request: web.Request) -> web.Response:
         """GET /api/near-misses?hours=24 — filtered setups that didn't pass quality filters."""
+        logger.info("[NM_API] near-misses endpoint called, hours=%s", request.query.get("hours", "24"))
         from decimal import Decimal
 
         def _clean(d: dict) -> dict:
@@ -312,6 +313,7 @@ class DashboardServer:
                 "total_pnl_pct": nm_total_pnl,
             }
 
+            logger.info("[NM_API] returning %d items, %d summary groups", len(items), len(summary))
             return web.json_response({
                 "items": items,
                 "summary": summary,
@@ -322,7 +324,7 @@ class DashboardServer:
                 "hours": hours,
             })
         except Exception as e:
-            logger.error("near-misses API error: %s", e)
+            logger.error("[NM_API] near-misses API error: %s", e, exc_info=True)
             return web.json_response({"items": [], "summary": [], "error": str(e)})
 
     async def _api_shadow_positions(self, request: web.Request) -> web.Response:
