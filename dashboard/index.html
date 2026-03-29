@@ -642,12 +642,13 @@
     function fmtPrice(p) {
         if (!p && p !== 0) return '-';
         p = Number(p);
-        if (isNaN(p)) return '-';
+        if (isNaN(p) || !isFinite(p)) return '-';
+        if (p <= 0) return '$0';
         if (p >= 10000) return '$' + p.toLocaleString('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
         if (p >= 100) return '$' + p.toFixed(2);
         if (p >= 1) return '$' + p.toFixed(4);
         if (p >= 0.01) return '$' + p.toFixed(5);
-        const sig = -Math.floor(Math.log10(p)) + 2;
+        const sig = Math.min(Math.max(-Math.floor(Math.log10(p)) + 2, 0), 20);
         return '$' + p.toFixed(sig);
     }
 
