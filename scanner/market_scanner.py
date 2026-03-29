@@ -997,7 +997,7 @@ class MarketScanner:
                 # Route 1h LTF signals to near-misses (observation only)
                 if ltf == "1h":
                     await self._save_filtered_signal(
-                        match.pair, match.concept_name, match.direction, match.total_score,
+                        pair, match.concept_name, match.direction, match.total_score,
                         match.risk_reward, match.entry_price, match.stop_loss,
                         match.take_profit, f"1h_observation|{match.trigger_reason}",
                         match.confirmation_type, "1h", match.metadata,
