@@ -159,8 +159,8 @@ async def generate_daily_summary(
 # ── Daily Market Overview ────────────────────────────────────────────────
 
 MARKET_OVERVIEW_SYSTEM = """Sen profesyonel bir kripto piyasa analistisin.
-Sana verilen piyasa verisini analiz edip günlük piyasa özeti hazırla.
-Türkçe yaz. Kısa ve okunaklı ol. Emoji kullanma."""
+Günlük piyasa özeti hazırla. Türkçe yaz. Kısa ve öz ol. Emoji kullanma.
+Önce globalden 1-2 önemli gelişme, sonra kripto piyasa durumu."""
 
 MARKET_OVERVIEW_TEMPLATE = """Aşağıdaki piyasa verisini analiz et ve günlük piyasa özeti hazırla.
 
@@ -185,27 +185,31 @@ Toplam parite sayısı: {total_pairs}
 Yükselen: {rising_count} | Düşen: {falling_count}
 Ortalama değişim: %{avg_change:+.2f}
 
+== SON HABERLER ==
+{news_summary}
+
 ---
 
-Kısa ve net bir piyasa özeti yaz (maks 200 kelime). Şu konulara değin:
-1. BTC durumu ve yönü
-2. Genel piyasa havası (risk-on / risk-off / yatay)
-3. Öne çıkan pariler ve neden
-4. Bugün dikkat edilmesi gereken seviyeler
-5. Kısa vadeli beklenti
+Kısa özet yaz (maks 150 kelime):
+1. Globalden 1-2 önemli gelişme (haberlerden seç)
+2. BTC durumu ve kripto piyasa havası
+3. Öne çıkan coinler
+4. Kısa vadeli beklenti
 
-Sadece düz metin yaz, başlık veya madde işareti kullanma."""
+Düz metin yaz, başlık veya madde işareti kullanma."""
 
 
 async def generate_market_overview(
     llm: LLMProvider,
     tickers: list[dict],
+    news: list[dict] | None = None,
 ) -> str:
-    """Generate daily market overview from ticker data.
+    """Generate daily market overview from ticker data and news.
 
     Args:
         llm: LLM provider instance
         tickers: List of dicts with keys: symbol, last, high, low, volume, change_pct
+        news: Optional list of news items from fetch_all_news()
 
     Returns:
         Market overview text (Turkish).
@@ -248,6 +252,10 @@ async def generate_market_overview(
             lines.append(line)
         return "\n".join(lines) if lines else "  -"
 
+    # Format news
+    from ai.news_fetcher import format_news_for_prompt
+    news_summary = format_news_for_prompt(news) if news else "Haber bulunamadi."
+
     prompt = MARKET_OVERVIEW_TEMPLATE.format(
         btc_price=btc_price,
         btc_change=btc_change,
@@ -261,10 +269,11 @@ async def generate_market_overview(
         rising_count=rising,
         falling_count=falling,
         avg_change=avg_change,
+        news_summary=news_summary,
     )
 
     try:
-        return await llm.generate(prompt, system=MARKET_OVERVIEW_SYSTEM, max_tokens=800)
+        return await llm.generate(prompt, system=MARKET_OVERVIEW_SYSTEM, max_tokens=1000)
     except Exception as e:
         logger.error("Market overview generation failed: %s", e)
         return ""

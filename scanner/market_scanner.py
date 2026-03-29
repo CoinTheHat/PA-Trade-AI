@@ -2924,13 +2924,13 @@ class MarketScanner:
 
         while self._running:
             now = datetime.now(tz_istanbul)
-            # Calculate next 09:00
-            target = now.replace(hour=9, minute=0, second=0, microsecond=0)
+            # Calculate next 14:00
+            target = now.replace(hour=14, minute=0, second=0, microsecond=0)
             if now >= target:
                 target += timedelta(days=1)
 
             wait_seconds = (target - now).total_seconds()
-            logger.info("Daily summary scheduled at 09:00 Istanbul (in %.0f min)", wait_seconds / 60)
+            logger.info("Daily summary scheduled at 14:00 Istanbul (in %.0f min)", wait_seconds / 60)
 
             # Sleep until target time (check every 60s so we can stop)
             while wait_seconds > 0 and self._running:
@@ -3000,9 +3000,14 @@ class MarketScanner:
         try:
             from ai.llm_provider import get_provider
             from ai.market_commentator import generate_market_overview
+            from ai.news_fetcher import fetch_all_news
+
+            # Fetch news in parallel
+            news = await fetch_all_news(self.config)
+            logger.info("Daily summary: %d news items fetched", len(news))
 
             llm = get_provider(ai_cfg)
-            overview_text = await generate_market_overview(llm, tickers)
+            overview_text = await generate_market_overview(llm, tickers, news=news)
 
             if not overview_text:
                 return
@@ -3025,11 +3030,11 @@ class MarketScanner:
                 f"{btc_line}"
                 f"\U0001f4c8 Yukselen: {rising} | \U0001f4c9 Dusen: {falling}\n\n"
                 f"<i>{overview_text}</i>\n\n"
-                f"\u23f0 <i>Sonraki ozet: yarin 09:00</i>"
+                f"\u23f0 <i>Sonraki ozet: yarin 14:00</i>"
             )
 
             await self.telegram.send_message(message)
-            logger.info("Daily market summary sent (%d pairs analyzed)", len(tickers))
+            logger.info("Daily market summary sent (%d pairs, %d news)", len(tickers), len(news))
 
         except Exception as e:
             logger.error("Daily market overview generation failed: %s", e)
