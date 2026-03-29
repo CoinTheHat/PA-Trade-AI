@@ -640,7 +640,9 @@
     }
 
     function fmtPrice(p) {
-        if (!p) return '-';
+        if (!p && p !== 0) return '-';
+        p = Number(p);
+        if (isNaN(p)) return '-';
         if (p >= 10000) return '$' + p.toLocaleString('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
         if (p >= 100) return '$' + p.toFixed(2);
         if (p >= 1) return '$' + p.toFixed(4);
