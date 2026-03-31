@@ -269,6 +269,26 @@ class TelegramBot:
                 signal, message_id=msg.message_id, chat_id=self.chat_id
             )
 
+            # Forward signal to channel (without buttons)
+            channel_id = self.config.get("telegram", {}).get("signal_channel_id")
+            if channel_id:
+                try:
+                    if chart_path:
+                        import os
+                        if os.path.exists(chart_path):
+                            with open(chart_path, "rb") as photo:
+                                await self.app.bot.send_photo(
+                                    chat_id=channel_id, photo=photo,
+                                    caption=chart_caption,
+                                )
+                    await self.app.bot.send_message(
+                        chat_id=channel_id,
+                        text=message_text,
+                        parse_mode="HTML",
+                    )
+                except Exception as e:
+                    logger.warning("Failed to forward signal to channel: %s", e)
+
         except Exception as e:
             logger.error("Failed to send signal via Telegram: %s", e)
 

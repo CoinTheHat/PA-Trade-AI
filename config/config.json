@@ -56,6 +56,7 @@
     "telegram": {
         "bot_token": "",
         "chat_id": 0,
+        "signal_channel_id": -1003605933586,
         "approval_timeout_minutes": 30
     },
     "ai": {
