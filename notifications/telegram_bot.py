@@ -7,6 +7,7 @@ Commands: /start, /status, /positions, /history, /stats, /pairs,
 
 import asyncio
 import logging
+import os
 from typing import Optional
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -270,7 +271,7 @@ class TelegramBot:
             )
 
             # Forward signal to channel (without buttons)
-            channel_id = self.config.get("telegram", {}).get("signal_channel_id")
+            channel_id = int(os.environ.get("TELEGRAM_SIGNAL_CHANNEL_ID", 0)) or self.config.get("telegram", {}).get("signal_channel_id")
             if channel_id:
                 try:
                     if chart_path:
