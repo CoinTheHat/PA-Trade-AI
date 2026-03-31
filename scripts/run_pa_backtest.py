@@ -144,6 +144,8 @@ def parse_args() -> argparse.Namespace:
                     help="IFVG entry depth (0=edge, 0.25=shallow, 0.5=CE, 0.75=deep). Default: 0.5")
     p.add_argument("--confirm-bars", type=int, default=0,
                     help="Confirmation bars before entry (0=disabled, N=wait up to N 15m bars for directional close)")
+    p.add_argument("--pd-reject", action="store_true",
+                    help="Hard reject wrong P/D trades (short in discount, long in premium)")
     return p.parse_args()
 
 
@@ -453,6 +455,9 @@ def main() -> None:
     if args.ifvg_entry_depth is not None:
         config["_ifvg_entry_depth"] = args.ifvg_entry_depth
         print(f"  IFVG entry depth: {args.ifvg_entry_depth} (0=edge, 0.25=shallow, 0.5=CE, 0.75=deep)")
+    if getattr(args, "pd_reject", False):
+        config["_pd_reject"] = True
+        print("  P/D Hard Reject: ON (short in discount, long in premium = REJECT)")
 
     # BTC 4H for altcoin correlation filter (parity with live scan_pair)
     # Live builds BTC 4H from 15m via resample_ohlcv — do the same here.

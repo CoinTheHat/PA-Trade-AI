@@ -1538,17 +1538,21 @@ class PAEngine:
         # ── Premium / Discount ──
         pd_val = ctx.get("premium_discount", 0)
 
-        # Wrong-side penalty
+        # Wrong-side penalty (or hard reject if _pd_reject enabled)
         _pd_penalty_concepts = {"range_bounce", "po3_amd", "displacement_ob", "ob_retest"}
-        if concept in _pd_penalty_concepts:
-            if (match.direction == "long" and pd_val == -1) or \
-               (match.direction == "short" and pd_val == 1):
-                penalty = weights.get("wrong_pd", -1)
-                if penalty != 0:
-                    score += penalty
-                    breakdown["wrong_pd"] = penalty
-                else:
-                    breakdown["wrong_pd"] = "yes"
+        _is_wrong_pd = (match.direction == "long" and pd_val == -1) or \
+                       (match.direction == "short" and pd_val == 1)
+        if _is_wrong_pd and self.config.get("_pd_reject"):
+            match.total_score = 0
+            breakdown["wrong_pd"] = "REJECT"
+            return
+        if concept in _pd_penalty_concepts and _is_wrong_pd:
+            penalty = weights.get("wrong_pd", -1)
+            if penalty != 0:
+                score += penalty
+                breakdown["wrong_pd"] = penalty
+            else:
+                breakdown["wrong_pd"] = "yes"
 
         # Correct side bonus
         if match.direction == "long" and pd_val == 1:
