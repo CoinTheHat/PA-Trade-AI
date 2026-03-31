@@ -597,7 +597,7 @@ def main() -> None:
             run_single_backtest(ltf_df, args, config, risk_config, concept=args.concept, exit_df=exit_df, base_tf=_base_tf)
 
         else:
-            run_single_backtest(ltf_df, args, config, risk_config, concept=None, exit_df=exit_df)
+            run_single_backtest(ltf_df, args, config, risk_config, concept=None, exit_df=exit_df, base_tf=_base_tf)
 
     finally:
         # Close debug log file
