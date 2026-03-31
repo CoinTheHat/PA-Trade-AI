@@ -239,11 +239,6 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
         [
             [
                 InlineKeyboardButton(
-                    "\u2705 Pozisyon A\u00e7", callback_data=f"approve_{signal.pair}_{signal.direction}"
-                ),
-            ],
-            [
-                InlineKeyboardButton(
                     "\U0001f50d Detayl\u0131 Analiz", callback_data=f"detail_{signal.pair}_{signal.direction}_{signal.timeframe}"
                 ),
             ],
