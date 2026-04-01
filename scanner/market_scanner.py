@@ -984,11 +984,25 @@ class MarketScanner:
             # Save filtered (near-miss) setups to DB for analysis (with dedup)
             if pa_result.filtered_matches:
                 for fm in pa_result.filtered_matches:
+                    # Enrich metadata with scan-level context
+                    _fm_meta = dict(fm.metadata) if fm.metadata else {}
+                    _fm_meta.setdefault("scan_htf", htf)
+                    _fm_meta.setdefault("scan_mtf", mtf)
+                    _fm_meta.setdefault("scan_ltf", ltf)
+                    _fm_meta.setdefault("scan_hierarchy", f"{htf}/{mtf}/{ltf}")
+                    if btc_df is not None and "trend" in btc_df.columns and len(btc_df) > 0:
+                        _fm_meta.setdefault("btc_trend", int(btc_df["trend"].iloc[-1]))
+                    # Zone info from primary_zone if available
+                    if hasattr(fm, "primary_zone") and fm.primary_zone:
+                        _fm_meta.setdefault("zone_top", float(fm.primary_zone.top))
+                        _fm_meta.setdefault("zone_bottom", float(fm.primary_zone.bottom))
+                        _fm_meta.setdefault("zone_age", fm.primary_zone.age)
+                        _fm_meta.setdefault("zone_tf", fm.primary_zone.timeframe)
                     await self._save_filtered_signal(
                         fm.pair, fm.concept, fm.direction, fm.score,
                         fm.risk_reward, fm.entry_price, fm.stop_loss,
                         fm.take_profit, fm.reason, fm.confirmation,
-                        fm.timeframe, fm.metadata,
+                        fm.timeframe, _fm_meta,
                     )
 
             if pa_result.best_match:
@@ -996,11 +1010,23 @@ class MarketScanner:
 
                 # Route 1h LTF signals to near-misses (observation only)
                 if ltf == "1h":
+                    _obs_meta = dict(match.metadata) if match.metadata else {}
+                    _obs_meta.setdefault("scan_htf", htf)
+                    _obs_meta.setdefault("scan_mtf", mtf)
+                    _obs_meta.setdefault("scan_ltf", ltf)
+                    _obs_meta.setdefault("scan_hierarchy", f"{htf}/{mtf}/{ltf}")
+                    if btc_df is not None and "trend" in btc_df.columns and len(btc_df) > 0:
+                        _obs_meta.setdefault("btc_trend", int(btc_df["trend"].iloc[-1]))
+                    if hasattr(match, "primary_zone") and match.primary_zone:
+                        _obs_meta.setdefault("zone_top", float(match.primary_zone.top))
+                        _obs_meta.setdefault("zone_bottom", float(match.primary_zone.bottom))
+                        _obs_meta.setdefault("zone_age", match.primary_zone.age)
+                        _obs_meta.setdefault("zone_tf", match.primary_zone.timeframe)
                     await self._save_filtered_signal(
                         pair, match.concept_name, match.direction, match.total_score,
                         match.risk_reward, match.entry_price, match.stop_loss,
                         match.take_profit, f"1h_observation|{match.trigger_reason}",
-                        match.confirmation_type, "1h", match.metadata,
+                        match.confirmation_type, "1h", _obs_meta,
                     )
                     logger.info(
                         "1H_OBSERVATION: %s %s %s score=%d rr=%.2f (routed to near-miss)",
