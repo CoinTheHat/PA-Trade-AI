@@ -2457,6 +2457,24 @@ class MarketScanner:
                                 "LimitWatcher: %s re-analysis FAILED — conditions no longer valid",
                                 setup.pair,
                             )
+                            # Save to near-misses for outcome tracking
+                            _ra_meta = dict(setup.metadata) if setup.metadata else {}
+                            _ra_meta["reanalysis_failed"] = True
+                            _ra_meta["trigger_price"] = price
+                            await self._save_filtered_signal(
+                                setup.pair,
+                                _ra_meta.get("concept", setup.strategy_name or ""),
+                                setup.direction,
+                                setup.confidence_score,
+                                setup.risk_reward or 0,
+                                setup.entry_price,
+                                setup.stop_loss,
+                                setup.take_profit,
+                                f"reanalysis_fail|{setup.strategy_name}",
+                                _ra_meta.get("confirmation", ""),
+                                setup.scan_ltf or "15m",
+                                _ra_meta,
+                            )
                             setup.notified = True  # mark as done, don't retry
                             continue
                     except Exception as e:
