@@ -185,58 +185,57 @@ _CONCEPT_WEIGHTS = {
         # counter_trend: REJECT → -5 penalty (live NM: 7 TP2 missed, backtest: 85.6% WR)
         "htf_trend": 0, "mtf_trend": -1, "ltf_trend": 0,
         "recent_sweep": 3, "premium_discount": -2,
-        "counter_trend": -5,
+        "counter_trend": "REJECT",  # 2026-04-01: live data 0 TP2 in CT, all concepts REJECT
         "btc_conflict": 0, "mtf_against": -2,
         "no_sweep": 3, "ranging": -3, "wrong_pd": -3,
     },
     "fvg_retrace": {
         # 240d backtest: 93.7% WR, +622R. btc_conflict 93.5% WR, counter_trend 93.5% WR
-        # Both penalties unnecessary — this strategy works in ALL conditions
+        # 2026-04-01: live CT active pairs -1.79%, 0 TP2, 2 SL → REJECT
         "htf_trend": 2, "mtf_trend": 3, "ltf_trend": 3,
         "recent_sweep": 3, "premium_discount": 3,
-        "counter_trend": 0,
-        "btc_conflict": 0, "mtf_against": 0,  # 240d: both still 93.5% WR, penalties were blocking good trades
+        "counter_trend": "REJECT",
+        "btc_conflict": 0, "mtf_against": 0,
         "ranging": 0,
     },
     "ob_retest": {
         "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 3,
         "recent_sweep": 3, "premium_discount": 1,
-        "counter_trend": -4,  # BTC 0% WR, general -10.9% lift (also hard-rejected in matcher)
-        "btc_conflict": -3, "mtf_against": -2,  # btc_conflict: -3
+        "counter_trend": "REJECT",
+        "btc_conflict": -3, "mtf_against": -2,
     },
     "liq_sweep_cisd": {
         "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 2,
         "recent_sweep": 3, "premium_discount": 1,
-        "counter_trend": "REJECT",  # ICT: CISD must be with HTF trend
+        "counter_trend": "REJECT",
         "btc_conflict": -3, "mtf_against": -2,
     },
     "breaker_block": {
         "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 2,
         "recent_sweep": 3, "premium_discount": 2,
-        "counter_trend": -3,  # breakers can work counter-trend but penalty
-        "btc_conflict": "REJECT", "mtf_against": -2,  # btc_conflict: 240d 59.4% WR, -5.67R
+        "counter_trend": "REJECT",
+        "btc_conflict": "REJECT", "mtf_against": -2,
     },
     "sweep_mss": {
         "htf_trend": 2, "mtf_trend": 2, "ltf_trend": 2,
-        "recent_sweep": 0,  # sweep is already part of the setup
-        "premium_discount": 3,  # P/D alignment very important for reversals
-        "counter_trend": 0,  # sweep_mss IS a reversal pattern
-        "btc_conflict": 0, "mtf_against": -2,  # btc_conflict: 240d 93.8% WR WITH conflict (reversal works)
+        "recent_sweep": 0,
+        "premium_discount": 3,
+        "counter_trend": "REJECT",
+        "btc_conflict": 0, "mtf_against": -2,
     },
     "ifvg_entry": {
         "htf_trend": 2, "mtf_trend": 2, "ltf_trend": 3,
-        "recent_sweep": 3,  # sweep before IFVG = PJ Trades A+ model
+        "recent_sweep": 3,
         "premium_discount": 3,
-        "counter_trend": -3,
-        "btc_conflict": "REJECT",  # BTC'ye ters IFVG zararlı (backtest: -12.31R / 110t)
-        "mtf_against": -4,  # was -2, 240d: mtf_against trades half avg (0.11 vs 0.21)
+        "counter_trend": "REJECT",
+        "btc_conflict": "REJECT",
+        "mtf_against": -4,
     },
     "po3_amd": {
-        # PO3 has its own internal scoring — minimal PA Engine scoring
         "htf_trend": 2, "mtf_trend": 0, "ltf_trend": 0,
-        "recent_sweep": 0,  # sweep is built into PO3 pipeline
-        "premium_discount": 0,  # PO3 handles P/D internally
-        "counter_trend": -3,
+        "recent_sweep": 0,
+        "premium_discount": 0,
+        "counter_trend": "REJECT",
         "btc_conflict": -3, "mtf_against": -2,
     },
 }
