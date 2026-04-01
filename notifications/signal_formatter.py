@@ -239,7 +239,7 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
     tv_interval = _TV_INTERVAL.get(signal.timeframe, "15")
     tv_pair = signal.pair.replace("/", "")
     tv_url = f"https://www.tradingview.com/chart/?symbol=BITGET:{tv_pair}.P&interval={tv_interval}"
-    message_text += f"\n<a href='{tv_url}'>\U0001f4ca TradingView Grafik</a>"
+    message += f"\n<a href='{tv_url}'>\U0001f4ca TradingView Grafik</a>"
 
     # Inline keyboard
     keyboard = InlineKeyboardMarkup(
