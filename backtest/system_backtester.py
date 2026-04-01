@@ -37,8 +37,8 @@ class SystemBacktestConfig:
     one_position_only: bool = True
     entry_latency_bars: int = 1  # signal on close -> execute next bar open
     spread_bps: float = 2.0  # 0.02% baseline crypto spread proxy
-    use_limit_entries: bool = False  # MVP defaults to market-only execution
-    market_entry_only: bool = True
+    use_limit_entries: bool = True  # Limit entry: wait for price to reach zone (aligned with live LimitWatcher)
+    market_entry_only: bool = False  # Disable market-only to use limit fill simulation
     signal_check_every_n: int = 1  # check every bar (aligned with live scan frequency)
     fill_window_bars: int = 32  # check next N bars for limit fill (32 x 15m = 8h, matches LimitWatcher)
     trail_only: bool = False  # after TP1, no TP2 — just trail the remaining half
@@ -780,9 +780,10 @@ class SystemBacktester(Backtester):
 
                 # Fill at limit order price (= signal.entry_price from PA engine)
                 entry_price = limit_price
-                # RR already validated by PA engine at signal.entry_price.
-                # Since we now fill at signal.entry_price (not zone edge), no re-check needed.
                 print(f"BT_DBG: FILL_OK {signal.direction} entry={entry_price:.2f} sl={signal.stop_loss:.2f} tp={signal.take_profit}")
+
+            # Re-analysis removed — cannot accurately simulate live LimitWatcher
+            # behavior with historical data. Live re-analysis tracked via near-misses.
 
             amount = self._calc_position_size(balance, entry_price, signal.stop_loss)
             if amount <= 0:
