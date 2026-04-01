@@ -901,6 +901,10 @@ class PAEngine:
         from core.failure_swing_detector import get_active_failure_swings
 
         zones: list[Zone] = []
+        # Minimum zone age: skip zones from the last (potentially unclosed) bar.
+        # In live, the last bar may be incomplete — zones detected on it are unreliable.
+        # This aligns live behavior closer to backtest (which only sees closed bars).
+        _min_zone_age = 1
 
         for tf_key in [htf, mtf, ltf]:
             df = df_dict.get(tf_key)
@@ -917,6 +921,8 @@ class PAEngine:
             try:
                 max_ob_width = tf_atr * 2.0 if tf_atr > 0 else float("inf")
                 for ob in get_active_obs(df, lookback=n)[:8]:
+                    if ob.get("age", 0) < _min_zone_age:
+                        continue  # zone from unclosed bar — skip
                     ob_width = ob["top"] - ob["bottom"]
                     if ob_width > max_ob_width:
                         continue  # OB too wide — skip
@@ -936,6 +942,8 @@ class PAEngine:
             # Breaker Blocks
             try:
                 for bb in get_active_breakers(df, lookback=n)[:6]:
+                    if bb.get("age", 0) < _min_zone_age:
+                        continue
                     zones.append(Zone(
                         zone_type="breaker",
                         direction=bb["direction"],
@@ -952,6 +960,8 @@ class PAEngine:
             # FVGs
             try:
                 for fvg in get_active_fvgs(df, lookback=n)[:8]:
+                    if fvg.get("age", 0) < _min_zone_age:
+                        continue
                     zones.append(Zone(
                         zone_type="fvg",
                         direction=fvg["direction"],
@@ -973,6 +983,8 @@ class PAEngine:
                     ifvg_bot = df["ifvg_bottom"].values
                     ifvg_inv = df["ifvg_inv_bar"].values
                     for j in range(max(0, n - 100), n):
+                        if n - 1 - j < _min_zone_age:
+                            continue  # zone from unclosed bar
                         if ifvg_vals[j] != 0 and not np.isnan(ifvg_top[j]):
                             inv_bar = int(ifvg_inv[j])
                             age_from_inv = n - 1 - inv_bar if inv_bar > 0 else n - 1 - j
@@ -1574,6 +1586,12 @@ class PAEngine:
 
         # HTF zone weight: log
         breakdown["zone_tf"] = match.primary_zone.timeframe
+
+        # Skip 1h zones if configured (aligned with live 1h→near-miss routing)
+        if self.config.get("_no_1h_zones") and match.primary_zone.timeframe == "1h":
+            match.total_score = 0
+            breakdown["rejected"] = "1h_zone_skip"
+            return
 
         # OTE entry: log
         if "ote_entry" not in skip:

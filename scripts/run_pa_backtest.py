@@ -146,6 +146,8 @@ def parse_args() -> argparse.Namespace:
                     help="Confirmation bars before entry (0=disabled, N=wait up to N 15m bars for directional close)")
     p.add_argument("--pd-reject", action="store_true",
                     help="Hard reject wrong P/D trades (short in discount, long in premium)")
+    p.add_argument("--no-1h-zones", action="store_true",
+                    help="Skip signals from 1h zones (aligned with live 1h→near-miss)")
     return p.parse_args()
 
 
@@ -458,6 +460,9 @@ def main() -> None:
     if getattr(args, "pd_reject", False):
         config["_pd_reject"] = True
         print("  P/D Hard Reject: ON (short in discount, long in premium = REJECT)")
+    if getattr(args, "no_1h_zones", False):
+        config["_no_1h_zones"] = True
+        print("  No 1H Zones: ON (skip signals from 1h zones, aligned with live)")
 
     # BTC 4H for altcoin correlation filter (parity with live scan_pair)
     # Live builds BTC 4H from 15m via resample_ohlcv — do the same here.

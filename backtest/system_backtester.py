@@ -39,7 +39,7 @@ class SystemBacktestConfig:
     spread_bps: float = 2.0  # 0.02% baseline crypto spread proxy
     use_limit_entries: bool = False  # MVP defaults to market-only execution
     market_entry_only: bool = True
-    signal_check_every_n: int = 4  # check for signals every N bars (4 = hourly on 15m)
+    signal_check_every_n: int = 1  # check every bar (aligned with live scan frequency)
     fill_window_bars: int = 32  # check next N bars for limit fill (32 x 15m = 8h, matches LimitWatcher)
     trail_only: bool = False  # after TP1, no TP2 — just trail the remaining half
     funding_rate_8h: float = 0.01  # % per 8h funding period (Bitget avg)
@@ -604,10 +604,27 @@ class SystemBacktester(Backtester):
             if signal is None:
                 continue
 
+            # ── Detailed signal log for live comparison ──
+            _sig_meta = signal.metadata or {}
+            _sig_concept = _sig_meta.get("concept", signal.strategy_name or "?")
+            _sig_ztf = _sig_meta.get("zone_tf", "?")
+            _sig_bd = _sig_meta.get("score_breakdown", {})
+            print(f"BT_SIGNAL: {pair} {signal.direction} {_sig_concept} score={signal.confidence_score} "
+                  f"rr={signal.risk_reward:.2f} entry={signal.entry_price:.6f} sl={signal.stop_loss:.6f} "
+                  f"zone_tf={_sig_ztf} confirm={_sig_bd.get('confirm','?')}")
+
+            # ── Min stop distance filter — aligned with live (0.15% crypto) ──
+            stop_dist_pct = abs(signal.entry_price - signal.stop_loss) / signal.entry_price * 100 if signal.entry_price > 0 else 0
+            min_stop_pct = 0.15  # crypto default (live: scanner/market_scanner.py)
+            if stop_dist_pct < min_stop_pct:
+                print(f"BT_FILTER: {pair} {_sig_concept} REJECTED — min_stop_dist {stop_dist_pct:.3f}% < {min_stop_pct}%")
+                continue
+
             # ── Pair signal cooldown — aligned with live SIGNAL_PAIR_COOLDOWN ──
             if last_signal_time is not None and cfg.pair_cooldown_s > 0:
                 elapsed = (bar_time - last_signal_time).total_seconds()
                 if elapsed < cfg.pair_cooldown_s:
+                    print(f"BT_FILTER: {pair} {_sig_concept} REJECTED — pair_cooldown ({elapsed:.0f}s < {cfg.pair_cooldown_s}s)")
                     continue
 
             # ── Duplicate memory — aligned with live DUPLICATE_MEMORY_HOURS ──
@@ -999,7 +1016,7 @@ class SystemBacktester(Backtester):
     # HTFs naturally have fewer bars covering more time.
     TF_MAX_BARS: dict[str, int] = {
         "5m": 900,   # ~3 days
-        "15m": 672,  # ~7 days
+        "15m": 960,  # ~10 days (aligned with live OHLCV_LIMITS)
         "30m": 480,  # ~10 days
         "1h": 336,   # ~14 days
         "4h": 200,   # ~33 days
