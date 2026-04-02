@@ -1623,6 +1623,12 @@ class PAEngine:
         breakdown["confirm"] = match.confirmation_type or "none"
         _hard_reject = None
 
+        # ── Near-miss pairs: produce signal but hard reject → near-miss tracking ──
+        _nearmiss_pairs = self.config.get("_nearmiss_pairs", [])
+        if pair in _nearmiss_pairs:
+            _hard_reject = f"nearmiss_pair_{pair}"
+            breakdown["nearmiss_pair"] = pair
+
         # Hard reject: zone_touch for ob_retest/fvg_retrace has 0% WR
         if match.confirmation_type == "zone_touch":
             if concept not in ("displacement_ob", "liq_sweep_cisd", "fvg_poi_anchored"):
