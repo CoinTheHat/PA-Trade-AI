@@ -203,7 +203,7 @@ class MarketScanner:
         # Per-pair signal cooldown: {pair: last_signal_timestamp}
         self._signal_cooldowns: dict[str, float] = {}
         # Per-pair last signal levels: {pair: {"entry": float, "sl": float, "tp": list, "time": float}}
-        self._last_signal_levels: dict[str, dict] = {}
+        self._last_signal_levels: dict[str, list] = {}
         
         # Active trade setups from analysis loop (monitored for entry zone hits)
         self._active_setups: dict[str, TradeSetup] = {}
@@ -2547,7 +2547,7 @@ class MarketScanner:
                             _monitor_dup = True
                             break
                 if _monitor_dup:
-                            continue
+                    continue
 
                 setup.notified = True
                 setup.notified_timestamp = now
