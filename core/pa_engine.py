@@ -1752,6 +1752,15 @@ class PAEngine:
                     _hard_reject = "ifvg_pinbar_ranging"
                     breakdown["ifvg_pinbar_reject"] = "ranging"
 
+            # ── IFVG inversion quality: weak chop through FVG → near-miss ──
+            # Backtest 18 token 1Y: max_body_atr>=0.7 → 94% WR, <0.7 → 83% WR
+            # SUI/DOGE: fiyat yatay chop ile FVG'den geçmiş, güçlü displacement yok
+            _inv_quality = meta.get("inv_quality_atr", 999)
+            _min_inv_quality = self.config.get("_ifvg_min_inv_quality_atr", 0.7)
+            if _inv_quality < _min_inv_quality:
+                _hard_reject = "ifvg_weak_inversion"
+                breakdown["ifvg_inv_quality_reject"] = round(_inv_quality, 3)
+
         # Zone age: log
         age = match.primary_zone.age
         if age > 50:

@@ -12,6 +12,7 @@
     "_vshape_max_retrace_ratio": 0.3,
     "_vshape_min_zone_visits": 2,
     "_nearmiss_pairs": ["PEPE/USDT"],
+    "_ifvg_min_inv_quality_atr": 0.7,
     "strategy_mode": "pa",
     "strategy_allowlist": [],
     "active_strategy": "",

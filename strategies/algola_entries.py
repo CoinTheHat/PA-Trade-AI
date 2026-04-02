@@ -1657,11 +1657,21 @@ def match_ifvg_entry(
         # DOGE-like weak chop = no V-shape, unreliable IFVG
         inv_vshape = _check_inversion_vshape(retest_df, inv_bar, dir_int, atr)
 
+        # ── Inversion quality: max body size in 3 bars before entry ──
+        # Backtest 18 token: max_body_atr>=0.7 → 94% WR vs <0.7 → 83% WR
+        # SUI/DOGE problem: weak chop through FVG = low max_body_atr
+        inv_quality_atr = 0.0
+        _n = len(retest_df)
+        if _n >= 3:
+            _last3 = retest_df.iloc[-3:]
+            _bodies = [abs(float(row["close"]) - float(row["open"])) for _, row in _last3.iterrows()]
+            inv_quality_atr = max(_bodies) / atr if atr > 0 else 0.0
+
         logger.debug(
             "IFVG_DBG: %s %s PASS entry=%.4f sl=%.4f rr=%.2f age=%d singular=%s "
-            "sweep=%s displacement=%s vshape=%s confirm=%s",
+            "sweep=%s displacement=%s vshape=%s inv_quality=%.2f confirm=%s",
             _pair, direction, entry, sl, rr, ifvg.age, is_singular,
-            has_sweep, inv_displacement, inv_vshape, confirm,
+            has_sweep, inv_displacement, inv_vshape, inv_quality_atr, confirm,
         )
 
         matches.append(ConceptMatch(
@@ -1683,6 +1693,7 @@ def match_ifvg_entry(
                 "singular_fvg": is_singular,
                 "inv_displacement": inv_displacement,
                 "inv_vshape": inv_vshape,
+                "inv_quality_atr": round(inv_quality_atr, 3),
             },
         ))
 
