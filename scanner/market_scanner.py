@@ -2144,24 +2144,34 @@ class MarketScanner:
                         )
                         break
 
-                # Duplicate check
-                last_sig = self._last_signal_levels.get(signal.pair)
-                if last_sig and (now - last_sig["time"]) < DUPLICATE_MEMORY_HOURS * 3600:
-                    same_direction = last_sig.get("direction") == signal.direction
+                # Duplicate check — scan ALL recent signals for this pair (not just last one)
+                # _last_signal_levels[pair] is a list of recent signals (not a single dict)
+                recent_sigs = self._last_signal_levels.get(signal.pair, [])
+                # Clean expired entries
+                recent_sigs = [s for s in recent_sigs if (now - s["time"]) < DUPLICATE_MEMORY_HOURS * 3600]
+                self._last_signal_levels[signal.pair] = recent_sigs
+
+                _dup_blocked = False
+                for prev_sig in recent_sigs:
+                    same_direction = prev_sig.get("direction") == signal.direction
+                    hours_ago = (now - prev_sig["time"]) / 3600
 
                     # Same pair + same direction = skip regardless of strategy
-                    # (prevents RIVER long fvg_retrace + RIVER long displacement_ob spam)
                     if same_direction:
-                        hours_ago = (now - last_sig["time"]) / 3600
-                        old_risk = abs(last_sig["entry"] - last_sig["sl"])
-                        sl_shift = abs(signal.stop_loss - last_sig["sl"])
+                        old_risk = abs(prev_sig["entry"] - prev_sig["sl"])
+                        sl_shift = abs(signal.stop_loss - prev_sig["sl"])
                         if old_risk == 0 or sl_shift < old_risk * 3:
                             logger.info(
                                 "Duplicate signal skipped: %s %s %s (same pair+dir as %.1fh ago [%s], SL shift=%.4f < 3x risk=%.4f)",
                                 signal.pair, signal.strategy_name, signal.direction,
-                                hours_ago, last_sig.get("strategy", "?"), sl_shift, old_risk * 3,
+                                hours_ago, prev_sig.get("strategy", "?"), sl_shift, old_risk * 3,
                             )
+                            _dup_blocked = True
                             break
+
+                    # Note: opposite direction is allowed — different setup/zone
+                if _dup_blocked:
+                    break
 
                 # ── Correlation + open risk gate ──
                 # Skip in signal_only mode — no real trades
@@ -2206,13 +2216,13 @@ class MarketScanner:
                     try:
                         await self._handle_signal(signal)
                         self._signal_cooldowns[signal.pair] = now
-                        self._last_signal_levels[signal.pair] = {
+                        self._last_signal_levels.setdefault(signal.pair, []).append({
                             "strategy": signal.strategy_name,
                             "direction": signal.direction,
                             "entry": signal.entry_price,
                             "sl": signal.stop_loss,
                             "time": now,
-                        }
+                        })
                         # Mark zone as used (aligned with backtest zone dedup)
                         if zone_fp:
                             self._used_zones[zone_fp] = now
@@ -2518,20 +2528,25 @@ class MarketScanner:
                         )
                         continue  # temporary — cooldown will expire
 
-                # Duplicate check — same pair + same direction = skip
-                last_sig = self._last_signal_levels.get(setup.pair)
-                if last_sig and (now - last_sig["time"]) < DUPLICATE_MEMORY_HOURS * 3600:
-                    same_dir = last_sig.get("direction") == setup.direction
+                # Duplicate check — scan all recent signals for same pair+dir
+                recent_sigs = self._last_signal_levels.get(setup.pair, [])
+                recent_sigs = [s for s in recent_sigs if (now - s["time"]) < DUPLICATE_MEMORY_HOURS * 3600]
+                _monitor_dup = False
+                for prev_sig in recent_sigs:
+                    same_dir = prev_sig.get("direction") == setup.direction
                     if same_dir:
-                        old_risk = abs(last_sig["entry"] - last_sig["sl"])
-                        sl_shift = abs(setup.stop_loss - last_sig["sl"])
+                        old_risk = abs(prev_sig["entry"] - prev_sig["sl"])
+                        sl_shift = abs(setup.stop_loss - prev_sig["sl"])
                         if old_risk == 0 or sl_shift < old_risk * 3:
                             setup.notified = True  # permanent — same pair+dir already sent
                             logger.debug(
                                 "Monitor: %s %s duplicate (same pair+dir as %s %.1fh ago)",
-                                setup.pair, setup.direction, last_sig.get("strategy", "?"),
-                                (now - last_sig["time"]) / 3600,
+                                setup.pair, setup.direction, prev_sig.get("strategy", "?"),
+                                (now - prev_sig["time"]) / 3600,
                             )
+                            _monitor_dup = True
+                            break
+                if _monitor_dup:
                             continue
 
                 setup.notified = True
@@ -2572,13 +2587,13 @@ class MarketScanner:
 
             async with self._setup_lock:
                 self._signal_cooldowns[setup.pair] = now
-                self._last_signal_levels[setup.pair] = {
+                self._last_signal_levels.setdefault(setup.pair, []).append({
                     "strategy": setup.strategy_name,
                     "direction": setup.direction,
                     "entry": price,
                     "sl": setup.stop_loss,
                     "time": now,
-                }
+                })
 
     async def _limitwatcher_reanalyze(self, setup: TradeSetup, current_price: float) -> bool:
         """LimitWatcher: re-analyze when price reaches setup zone.
@@ -3371,17 +3386,17 @@ class MarketScanner:
                 pair = row["pair"]
                 epoch = float(row["signal_epoch"])
 
-                # Only set if we don't already have a more recent entry for this pair
+                # Restore all recent signals per pair (list-based dedup)
                 if pair not in self._signal_cooldowns or epoch > self._signal_cooldowns[pair]:
                     self._signal_cooldowns[pair] = epoch
-                    self._last_signal_levels[pair] = {
-                        "strategy": row["strategy_name"],
-                        "direction": row["direction"],
-                        "entry": float(row["entry_price"]),
-                        "sl": float(row["stop_loss"]),
-                        "time": epoch,
-                    }
-                    restored += 1
+                self._last_signal_levels.setdefault(pair, []).append({
+                    "strategy": row["strategy_name"],
+                    "direction": row["direction"],
+                    "entry": float(row["entry_price"]),
+                    "sl": float(row["stop_loss"]),
+                    "time": epoch,
+                })
+                restored += 1
 
             if restored:
                 logger.info(

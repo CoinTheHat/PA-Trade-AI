@@ -1427,6 +1427,76 @@ def _is_singular_fvg(df, ifvg_zone, max_cluster_bars: int = 10) -> bool:
     return same_dir_count < 3  # less than 3 = singular
 
 
+def _check_inversion_vshape(
+    df: pd.DataFrame, inv_bar: int | None, direction: int, atr: float,
+    lookback: int = 5, min_move_ratio: float = 1.5, min_recovery: float = 0.5,
+) -> bool:
+    """Check if a V-shape formed around the inversion point.
+
+    TAO example: strong V — price drops hard into FVG, closes through it
+    (inversion), then bounces back sharply = clear V-shape.
+
+    DOGE example: no V — price chops sideways through FVG, no clear
+    reversal pattern = weak/unreliable IFVG.
+
+    For bullish IFVG (bearish FVG inverted → long zone):
+      Price was falling → hit FVG → closed above top → V = drop + bounce
+    For bearish IFVG (bullish FVG inverted → short zone):
+      Price was rising → hit FVG → closed below bottom → V = rise + drop
+
+    Args:
+        df: DataFrame of the IFVG's timeframe.
+        inv_bar: Bar index where inversion happened.
+        direction: 1 (bullish IFVG) or -1 (bearish IFVG).
+        atr: ATR for size threshold.
+        lookback: Bars before/after inv_bar to measure V arms.
+        min_move_ratio: Minimum arm size as ATR multiple.
+        min_recovery: Right arm must be >= this fraction of left arm.
+    """
+    if inv_bar is None or df is None or len(df) < 10:
+        return False
+    if inv_bar < lookback or inv_bar >= len(df):
+        return False
+    if atr <= 0:
+        return False
+
+    high = df["high"].values
+    low = df["low"].values
+    n = len(df)
+
+    if direction == 1:
+        # Bullish IFVG: bearish FVG was inverted → price was dropping then bounced
+        # Left arm: drop into inversion point
+        left_start = max(0, inv_bar - lookback)
+        left_high = float(np.max(high[left_start:inv_bar]))
+        inv_low = float(low[inv_bar])
+        drop = left_high - inv_low
+
+        # Right arm: bounce after inversion
+        right_end = min(n, inv_bar + lookback + 1)
+        if right_end <= inv_bar + 1:
+            return False
+        right_high = float(np.max(high[inv_bar + 1:right_end]))
+        bounce = right_high - inv_low
+
+        return drop >= min_move_ratio * atr and bounce >= drop * min_recovery
+
+    else:
+        # Bearish IFVG: bullish FVG was inverted → price was rising then dropped
+        left_start = max(0, inv_bar - lookback)
+        left_low = float(np.min(low[left_start:inv_bar]))
+        inv_high = float(high[inv_bar])
+        rise = inv_high - left_low
+
+        right_end = min(n, inv_bar + lookback + 1)
+        if right_end <= inv_bar + 1:
+            return False
+        right_low = float(np.min(low[inv_bar + 1:right_end]))
+        drop_back = inv_high - right_low
+
+        return rise >= min_move_ratio * atr and drop_back >= rise * min_recovery
+
+
 def match_ifvg_entry(
     zones: list, df_dict: dict, ctx: dict,
     price: float, atr: float,
@@ -1571,7 +1641,7 @@ def match_ifvg_entry(
             if has_sweep:
                 break
 
-        # ── Displacement strength of inversion candle ──
+        # ── Displacement strength: single candle body ratio ──
         inv_displacement = False
         src = ifvg.source_data or {}
         inv_bar = src.get("inv_bar")
@@ -1582,11 +1652,16 @@ def match_ifvg_entry(
             if full_range > 0 and body / full_range > 0.6:
                 inv_displacement = True
 
+        # ── V-Shape check around inversion point ──
+        # TAO-like strong V = sert düşüş + sert toparlanma at inversion
+        # DOGE-like weak chop = no V-shape, unreliable IFVG
+        inv_vshape = _check_inversion_vshape(retest_df, inv_bar, dir_int, atr)
+
         logger.debug(
             "IFVG_DBG: %s %s PASS entry=%.4f sl=%.4f rr=%.2f age=%d singular=%s "
-            "sweep=%s displacement=%s confirm=%s",
+            "sweep=%s displacement=%s vshape=%s confirm=%s",
             _pair, direction, entry, sl, rr, ifvg.age, is_singular,
-            has_sweep, inv_displacement, confirm,
+            has_sweep, inv_displacement, inv_vshape, confirm,
         )
 
         matches.append(ConceptMatch(
@@ -1607,6 +1682,7 @@ def match_ifvg_entry(
                 "has_sweep": has_sweep,
                 "singular_fvg": is_singular,
                 "inv_displacement": inv_displacement,
+                "inv_vshape": inv_vshape,
             },
         ))
 
