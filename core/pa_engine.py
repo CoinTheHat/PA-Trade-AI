@@ -40,6 +40,7 @@ from strategies.algola_entries import (
     match_sweep_mss,
     match_ifvg_entry,
     match_po3_amd,
+    match_vshape_entry,
 )
 
 logger = get_logger(__name__)
@@ -159,6 +160,7 @@ CONCEPT_SCORES = {
     "sweep_mss":          72,   # Sweep + MSS + FVG — core ICT model (NEW)
     "ifvg_entry":         75,   # Inversion FVG — base 75
     "po3_amd":            72,   # Power of 3 / AMD — Accumulation-Manipulation-Distribution (NEW)
+    "vshape_entry":       72,   # V-Shape + HTF zone confluence entry (NEW)
 }
 
 # Concepts that already include certain features — skip double-counting bonuses
@@ -170,6 +172,7 @@ _SKIP_BONUS = {
     "sweep_mss": {"zone_confluence", "recent_sweep"},  # Sweep is part of the chain
     "ifvg_entry": {"zone_confluence"},  # IFVG zone IS the concept
     "po3_amd": {"zone_confluence", "displacement", "recent_sweep"},  # PO3 has its own scoring
+    "vshape_entry": {"zone_confluence"},  # HTF zone confluence IS the concept
 }
 
 _MAX_BONUS = 25  # Maximum total bonus on top of base score (was 20, raised for engulfing+ZQ bonuses)
@@ -238,6 +241,14 @@ _CONCEPT_WEIGHTS = {
         "counter_trend": "REJECT",
         "btc_conflict": -3, "mtf_against": -2,
     },
+    "vshape_entry": {
+        "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 1,
+        "recent_sweep": 2,
+        "premium_discount": 1,
+        "counter_trend": "REJECT",
+        "btc_conflict": -3, "mtf_against": -2,
+        "ranging": -2, "wrong_pd": -1, "no_sweep": 0,
+    },
 }
 _DEFAULT_WEIGHTS = {
     "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 2,
@@ -301,6 +312,7 @@ class PAEngine:
             "breaker_block": lambda z, d, c, p, a: match_breaker_block(z, d, c, p, a, _self),
             "sweep_mss": lambda z, d, c, p, a: match_sweep_mss(z, d, c, p, a, _self),
             "ifvg_entry": lambda z, d, c, p, a: match_ifvg_entry(z, d, c, p, a, _self),
+            "vshape_entry": lambda z, d, c, p, a: match_vshape_entry(z, d, c, p, a, _self),
             # "po3_amd": disabled — 240d backtest: -225R, %47 WR
         }
         # Aliases: config-level concept IDs → PA engine IDs
@@ -1722,6 +1734,17 @@ class PAEngine:
                 # but add extra for IFVG (PJ Trades A+ model)
                 score += 2
                 breakdown["ifvg_sweep_bonus"] = 2
+
+            # ── IFVG pinbar quality filters (live data: 5 SL eliminated, 0 TP2 lost) ──
+            if match.confirmation_type == "pinbar":
+                # Pinbar + no inversion displacement → weak setup, near-miss
+                if not meta.get("inv_displacement"):
+                    _hard_reject = "ifvg_pinbar_no_inv_disp"
+                    breakdown["ifvg_pinbar_reject"] = "no_inv_displacement"
+                # Pinbar + ranging market → unreliable, near-miss
+                elif breakdown.get("ranging"):
+                    _hard_reject = "ifvg_pinbar_ranging"
+                    breakdown["ifvg_pinbar_reject"] = "ranging"
 
         # Zone age: log
         age = match.primary_zone.age
