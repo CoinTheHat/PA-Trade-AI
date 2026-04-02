@@ -8,6 +8,9 @@
         "sweep_mss"
     ],
     "_fvg_entry_depth": 0.85,
+    "_vshape_min_atr_ratio": 2.0,
+    "_vshape_max_retrace_ratio": 0.3,
+    "_vshape_min_zone_visits": 2,
     "strategy_mode": "pa",
     "strategy_allowlist": [],
     "active_strategy": "",

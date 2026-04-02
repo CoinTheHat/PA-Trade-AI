@@ -400,3 +400,90 @@ def multi_tf_fvg(dataframes: dict[str, pd.DataFrame]) -> list[dict]:
 
     logger.debug("Multi-TF FVGs: %d total across %d timeframes", len(all_fvgs), len(dataframes))
     return all_fvgs
+
+
+# ── Cascade Failure Detection ────────────────────────────────────
+
+
+def check_cascade_failure(
+    df_dict: dict[str, pd.DataFrame],
+    direction: int,
+    tf_order: list[str] | None = None,
+) -> dict:
+    """Check if FVGs failed in cascade across timeframes.
+
+    Transcript: "1F basarisiz oldu -> 15F basarisiz oldu ->
+     low ve sell side yani ic yapidaki itki basarisiz oldu"
+
+    A FVG "fails" when it is fully filled AND price continues
+    in the opposite direction (no bounce).
+
+    Args:
+        df_dict: {"15m": df, "1h": df, "4h": df}
+        direction: 1 (check bullish FVG failures) or -1 (check bearish)
+        tf_order: TF order from LTF to HTF. Default: ["15m", "1h", "4h"]
+
+    Returns:
+        {
+            'has_cascade': bool,
+            'failed_tfs': list[str],
+            'cascade_direction': int,
+            'confidence': float,  # 0-1
+        }
+    """
+    if tf_order is None:
+        tf_order = ["15m", "1h", "4h"]
+
+    failed_tfs: list[str] = []
+
+    for tf in tf_order:
+        df = df_dict.get(tf)
+        if df is None or "fvg" not in df.columns or "fvg_mitigated" not in df.columns:
+            continue
+
+        fvg_vals = df["fvg"].values
+        fvg_mit = df["fvg_mitigated"].values
+        close_vals = df["close"].values
+        n = len(df)
+
+        # Check recent FVGs (last 50 bars) in the given direction
+        recent_fails = 0
+        recent_total = 0
+        lookback = min(50, n)
+
+        for i in range(n - lookback, n):
+            if int(fvg_vals[i]) != direction:
+                continue
+            recent_total += 1
+            if not fvg_mit[i]:
+                continue
+            # FVG was mitigated — did price bounce or continue through?
+            # Check 5 bars after mitigation for continuation
+            check_end = min(n, i + 10)
+            if check_end <= i + 1:
+                continue
+            if direction == 1:  # Bullish FVG filled — did price keep dropping?
+                post_close = close_vals[i + 1:check_end]
+                if len(post_close) > 0 and float(np.min(post_close)) < float(close_vals[i]) * 0.998:
+                    recent_fails += 1
+            else:  # Bearish FVG filled — did price keep rising?
+                post_close = close_vals[i + 1:check_end]
+                if len(post_close) > 0 and float(np.max(post_close)) > float(close_vals[i]) * 1.002:
+                    recent_fails += 1
+
+        if recent_total > 0 and recent_fails / recent_total >= 0.5:
+            failed_tfs.append(tf)
+
+    has_cascade = len(failed_tfs) >= 2
+    confidence = len(failed_tfs) / len(tf_order) if tf_order else 0.0
+
+    if has_cascade:
+        logger.debug("Cascade failure detected: direction=%d, failed_tfs=%s, confidence=%.2f",
+                     direction, failed_tfs, confidence)
+
+    return {
+        "has_cascade": has_cascade,
+        "failed_tfs": failed_tfs,
+        "cascade_direction": direction,
+        "confidence": confidence,
+    }

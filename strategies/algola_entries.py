@@ -1722,3 +1722,374 @@ def match_po3_amd(
     ))
 
     return matches
+
+
+# ── NEW STRATEGY 10: V-Shape Entry ────────────────────────────────
+
+
+def match_vshape_entry(
+    zones: list, df_dict: dict, ctx: dict,
+    price: float, atr: float,
+    pa_engine,
+) -> list:
+    """VSHAPE_ENTRY: HTF zone + V-Shape confirmation + inner structure.
+
+    Transcript-based entry model:
+      1. HTF zone (4H/1H OB or FVG) — mitigated olmamis, fiyat yakin
+      2. Inner structure complete — zone icindeki LTF FVG'ler dolmus
+      3. First visit check — ilk ziyaretse guc testi bekle
+      4. V-Shape blocking — acik V-shape yonunde islem engeli
+      5. LTF FVG entry — zone icindeki 15m FVG'den giris (0.85 depth)
+      6. Session open bonus — 4H acilis zone icindeyse +confluence
+      7. Cascade failure bonus — karsi yonde FVG cascade fail
+
+    Transcript quotes:
+      - "V-shape = market cok guclu tepki verdi, bu bolgeyi korumak istiyorlar"
+      - "Ilk kez geliyor. Bilmiyoruz gucunu. Olcecegiz iste."
+      - "Marketin icinin bitmesi lazim. Artik burasi calisabilir."
+      - "Old low'a satacagiz. O kadar hicbir sey istemiyoruz marketten."
+    """
+    from core.pa_engine import ConceptMatch, CONCEPT_SCORES
+    from core.vshape_detector import detect_vshapes, update_vshape_states, get_blocking_vshapes
+    from core.fvg_detector import check_cascade_failure
+
+    matches = []
+    ltf_df = df_dict.get(ctx["ltf"])
+    mtf_df = df_dict.get(ctx["mtf"])
+    htf_df = df_dict.get(ctx.get("htf"))
+    if ltf_df is None or len(ltf_df) < 30:
+        return matches
+
+    _pair = ctx.get("pair", "?")
+    bar_high = float(ltf_df["high"].iloc[-1])
+    bar_low = float(ltf_df["low"].iloc[-1])
+
+    # ── Config ──
+    vshape_min_atr = pa_engine.config.get("_vshape_min_atr_ratio", 2.0)
+    vshape_min_visits = pa_engine.config.get("_vshape_min_zone_visits", 2)
+    fvg_entry_depth = pa_engine.config.get("_fvg_entry_depth", 0.85)
+
+    # ── Step 0: Detect V-Shapes on LTF ──
+    ltf_vshapes = detect_vshapes(ltf_df, atr, min_move_ratio=vshape_min_atr)
+    update_vshape_states(ltf_vshapes, ltf_df)
+    blocking = get_blocking_vshapes(ltf_vshapes, price)
+
+    # Also detect on MTF for stronger signals
+    mtf_atr = calc_atr(mtf_df, 14) if mtf_df is not None and len(mtf_df) >= 14 else atr
+    mtf_vshapes = []
+    if mtf_df is not None and len(mtf_df) >= 10:
+        mtf_vshapes = detect_vshapes(mtf_df, mtf_atr, min_move_ratio=vshape_min_atr)
+        update_vshape_states(mtf_vshapes, mtf_df)
+        mtf_blocking = get_blocking_vshapes(mtf_vshapes, price)
+        if mtf_blocking["blocks_long"]:
+            blocking["blocks_long"] = True
+            blocking["blocking_vshapes"].extend(mtf_blocking["blocking_vshapes"])
+        if mtf_blocking["blocks_short"]:
+            blocking["blocks_short"] = True
+            blocking["blocking_vshapes"].extend(mtf_blocking["blocking_vshapes"])
+
+    # ── Step 1: Filter HTF zones (4H/1H OB, FVG, Breaker) ──
+    htf_zone_types = ("ob", "fvg", "breaker", "ifvg")
+    htf_tfs = set()
+    if ctx.get("htf"):
+        htf_tfs.add(ctx["htf"])
+    if ctx.get("mtf"):
+        htf_tfs.add(ctx["mtf"])
+
+    htf_zones = [
+        z for z in zones
+        if z.zone_type in htf_zone_types
+        and z.timeframe in htf_tfs
+        and z.age <= 60
+    ]
+
+    if not htf_zones:
+        logger.debug("VSHAPE_DBG: %s no HTF zones found", _pair)
+        return matches
+
+    for hz in htf_zones:
+        direction = "long" if hz.direction == 1 else "short"
+        dir_int = hz.direction
+
+        # ── Step 1b: V-Shape direction blocking ──
+        if dir_int == 1 and blocking["blocks_long"]:
+            logger.debug("VSHAPE_DBG: %s long BLOCKED by open bearish V above", _pair)
+            continue
+        if dir_int == -1 and blocking["blocks_short"]:
+            logger.debug("VSHAPE_DBG: %s short BLOCKED by open bullish V below", _pair)
+            continue
+
+        # ── Step 1c: Price proximity to HTF zone ──
+        if not pa_engine._price_in_zone(price, hz, atr, 1.5):
+            continue
+
+        # ── Step 2: Inner structure completion ──
+        inner_complete = _check_inner_structure_for_zone(hz, df_dict, ctx)
+        if not inner_complete:
+            logger.debug("VSHAPE_DBG: %s %s SKIP inner structure incomplete (zone %s %s)",
+                         _pair, direction, hz.zone_type, hz.timeframe)
+            continue
+
+        # ── Step 3: First visit check ──
+        visit_count = _count_zone_visits(hz, ltf_df)
+        if visit_count < vshape_min_visits:
+            logger.debug("VSHAPE_DBG: %s %s SKIP first visit (visits=%d < %d)",
+                         _pair, direction, visit_count, vshape_min_visits)
+            continue
+
+        # ── Step 4: Find LTF FVG inside HTF zone ──
+        ltf_fvg = _find_fvg_in_zone(hz, ltf_df, dir_int, atr)
+        if ltf_fvg is None:
+            logger.debug("VSHAPE_DBG: %s %s SKIP no LTF FVG in zone", _pair, direction)
+            continue
+
+        # ── Step 4b: Bar touches zone ──
+        if not pa_engine._bar_touches_zone(bar_high, bar_low, hz, atr, 0.5):
+            continue
+
+        # ── Step 5: Confirmation ──
+        confirm = pa_engine._get_ltf_confirmation(ltf_df, dir_int)
+        has_vshape_confirm = any(
+            v["direction"] == dir_int and v["is_open"] and not v["self_tested"]
+            for v in (ltf_vshapes + mtf_vshapes)
+        )
+        any_self_tested = any(
+            v["direction"] == dir_int and v["self_tested"]
+            for v in (ltf_vshapes + mtf_vshapes)
+        )
+        if any_self_tested:
+            logger.debug("VSHAPE_DBG: %s %s SKIP V-shape self-tested (broken)", _pair, direction)
+            continue
+
+        if confirm is None and not has_vshape_confirm:
+            logger.debug("VSHAPE_DBG: %s %s SKIP no confirm and no V-shape", _pair, direction)
+            continue
+        if confirm is None:
+            confirm = "vshape"
+
+        # ── Step 6: Entry calculation (FVG 0.85 depth) ──
+        fvg_height = abs(ltf_fvg["top"] - ltf_fvg["bottom"])
+        if dir_int == 1:
+            entry = ltf_fvg["top"] - fvg_height * fvg_entry_depth
+        else:
+            entry = ltf_fvg["bottom"] + fvg_height * fvg_entry_depth
+
+        # ── Step 7: SL (structural) ──
+        sl = pa_engine._structural_sl(direction, entry, hz, df_dict, ctx, atr,
+                                       concept_name="vshape_entry")
+        if sl is None:
+            logger.debug("VSHAPE_DBG: %s %s SKIP no valid SL", _pair, direction)
+            continue
+        risk = abs(entry - sl)
+        if risk <= 0 or risk < atr * 0.15:
+            continue
+        risk_pct = risk / entry if entry > 0 else 0
+        if risk_pct > 0.02:
+            logger.debug("VSHAPE_DBG: %s %s SKIP risk=%.2f%% > 2%%", _pair, direction, risk_pct * 100)
+            continue
+        if (dir_int == 1 and sl >= entry) or (dir_int == -1 and sl <= entry):
+            continue
+
+        # ── Step 8: TP ──
+        targets = BaseStrategy.find_dol_targets(
+            direction=dir_int, entry_price=entry, risk=risk,
+            ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
+            htf_df=htf_df,
+        )
+        if not targets:
+            logger.debug("VSHAPE_DBG: %s %s SKIP no DOL targets", _pair, direction)
+            continue
+
+        if len(targets) >= 2:
+            tp1, tp2 = targets[0], targets[1]
+        else:
+            single = targets[0]
+            if abs(single - entry) / risk > 1.5:
+                tp1 = round(entry + risk * 1.5 * dir_int, 8)
+                tp2 = single
+            else:
+                tp1 = single
+                tp2 = round(entry + risk * 2.5 * dir_int, 8)
+        tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk,
+                                     concept_name="vshape_entry")
+        if rr < 2.0:
+            logger.debug("VSHAPE_DBG: %s %s SKIP rr=%.2f < 2.0", _pair, direction, rr)
+            continue
+
+        # ── Step 9: Session open bonus ──
+        session_confirm = _check_session_open(hz, df_dict, ctx)
+
+        # ── Step 10: Cascade failure bonus ──
+        cascade = check_cascade_failure(df_dict, -dir_int)
+
+        logger.debug(
+            "VSHAPE_DBG: %s %s PASS entry=%.4f sl=%.4f rr=%.2f zone=%s(%s) "
+            "visits=%d vshape=%s session=%s cascade=%s confirm=%s",
+            _pair, direction, entry, sl, rr, hz.zone_type, hz.timeframe,
+            visit_count, has_vshape_confirm, session_confirm,
+            cascade["has_cascade"], confirm,
+        )
+
+        matches.append(ConceptMatch(
+            concept_name="vshape_entry",
+            direction=direction,
+            primary_zone=hz,
+            confirmation_type=confirm,
+            entry_price=entry,
+            stop_loss=sl,
+            take_profit=tp_list,
+            risk_reward=rr,
+            base_score=CONCEPT_SCORES.get("vshape_entry", 72),
+            trigger_reason=f"VShape {hz.zone_type.upper()} @ {entry:.2f} ({hz.timeframe}) [{confirm}]",
+            metadata={
+                "entry_method": "VSHAPE_ENTRY",
+                "htf_zone_tf": hz.timeframe,
+                "htf_zone_type": hz.zone_type,
+                "entry_fvg_tf": ctx["ltf"],
+                "fvg_entry_depth": fvg_entry_depth,
+                "vshape_present": has_vshape_confirm,
+                "vshape_count": len([v for v in ltf_vshapes + mtf_vshapes if v["is_open"]]),
+                "session_confirm": session_confirm,
+                "visit_count": visit_count,
+                "inner_complete": inner_complete,
+                "cascade_failure": cascade["has_cascade"],
+                "cascade_confidence": cascade["confidence"],
+            },
+        ))
+
+    return matches
+
+
+# ── V-Shape Entry helpers ─────────────────────────────────────────
+
+
+def _check_inner_structure_for_zone(zone, df_dict: dict, ctx: dict) -> bool:
+    """Check if inner structure is complete for an HTF zone.
+
+    Transcript: "Marketin icinin bitmesi lazim."
+
+    Inner structure complete = LTF FVGs within the zone have been filled.
+    """
+    ltf_df = df_dict.get(ctx["ltf"])
+    if ltf_df is None or "fvg" not in ltf_df.columns or "fvg_mitigated" not in ltf_df.columns:
+        return True  # Can't check — assume complete
+
+    fvg_vals = ltf_df["fvg"].values
+    fvg_top = ltf_df["fvg_top"].values
+    fvg_bot = ltf_df["fvg_bottom"].values
+    fvg_mit = ltf_df["fvg_mitigated"].values
+    n = len(ltf_df)
+
+    open_fvgs_in_zone = 0
+    total_fvgs_in_zone = 0
+
+    lookback = min(100, n)
+    for i in range(n - lookback, n):
+        if fvg_vals[i] == 0 or np.isnan(fvg_top[i]):
+            continue
+        fvg_mid = (fvg_top[i] + fvg_bot[i]) / 2
+        if zone.bottom <= fvg_mid <= zone.top:
+            total_fvgs_in_zone += 1
+            if not fvg_mit[i]:
+                open_fvgs_in_zone += 1
+
+    if total_fvgs_in_zone == 0:
+        return True
+    fill_ratio = 1 - (open_fvgs_in_zone / total_fvgs_in_zone)
+    return fill_ratio >= 0.6
+
+
+def _count_zone_visits(zone, ltf_df: pd.DataFrame) -> int:
+    """Count how many times price visited a zone.
+
+    Transcript: "Ilk kez geliyorum, gucunu bilmiyorum."
+    """
+    if ltf_df is None or len(ltf_df) == 0:
+        return 0
+
+    high = ltf_df["high"].values
+    low = ltf_df["low"].values
+    n = len(ltf_df)
+
+    visits = 0
+    in_zone = False
+    lookback = min(200, n)
+
+    for i in range(n - lookback, n):
+        currently_in = low[i] <= zone.top and high[i] >= zone.bottom
+        if currently_in and not in_zone:
+            visits += 1
+        in_zone = currently_in
+
+    return visits
+
+
+def _find_fvg_in_zone(zone, ltf_df: pd.DataFrame, direction: int, atr: float) -> dict | None:
+    """Find an unmitigated LTF FVG inside the HTF zone, matching direction."""
+    if ltf_df is None or "fvg" not in ltf_df.columns:
+        return None
+
+    fvg_vals = ltf_df["fvg"].values
+    fvg_top = ltf_df["fvg_top"].values
+    fvg_bot = ltf_df["fvg_bottom"].values
+    fvg_mit = ltf_df["fvg_mitigated"].values
+    n = len(ltf_df)
+    close = ltf_df["close"].values
+    current_price = float(close[-1])
+
+    best = None
+    best_dist = float("inf")
+
+    lookback = min(60, n)
+    for i in range(n - lookback, n):
+        if int(fvg_vals[i]) != direction or fvg_mit[i]:
+            continue
+        if np.isnan(fvg_top[i]):
+            continue
+
+        fvg_mid = (fvg_top[i] + fvg_bot[i]) / 2
+        fvg_size = abs(fvg_top[i] - fvg_bot[i])
+
+        if not (zone.bottom <= fvg_mid <= zone.top):
+            continue
+
+        if fvg_size < atr * 0.1 or fvg_size > atr * 3.0:
+            continue
+
+        age = n - 1 - i
+        if age > 40:
+            continue
+
+        dist = abs(fvg_mid - current_price)
+        if dist < best_dist:
+            best_dist = dist
+            best = {
+                "index": i,
+                "direction": int(fvg_vals[i]),
+                "top": float(fvg_top[i]),
+                "bottom": float(fvg_bot[i]),
+                "midpoint": float(fvg_mid),
+                "age": age,
+            }
+
+    return best
+
+
+def _check_session_open(zone, df_dict: dict, ctx: dict) -> bool:
+    """Check if a recent 4H candle opened inside the zone.
+
+    Transcript: "Saat acilislari koruma noktalarinda = yon teyidi"
+    """
+    htf_key = ctx.get("htf")
+    for tf_key in [htf_key, ctx.get("mtf")]:
+        if tf_key is None:
+            continue
+        df = df_dict.get(tf_key)
+        if df is None or len(df) < 2:
+            continue
+        check_n = min(3, len(df))
+        for i in range(len(df) - check_n, len(df)):
+            open_price = float(df["open"].iloc[i])
+            if zone.bottom <= open_price <= zone.top:
+                return True
+    return False
