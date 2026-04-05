@@ -1008,8 +1008,8 @@ class MarketScanner:
             if pa_result.best_match:
                 match = pa_result.best_match
 
-                # Route 1h LTF signals to near-misses (observation only)
-                if ltf == "1h":
+                # Route 1h/4h LTF signals to near-misses (observation only)
+                if ltf in ("1h", "4h"):
                     _obs_meta = dict(match.metadata) if match.metadata else {}
                     _obs_meta.setdefault("scan_htf", htf)
                     _obs_meta.setdefault("scan_mtf", mtf)
@@ -1025,12 +1025,12 @@ class MarketScanner:
                     await self._save_filtered_signal(
                         pair, match.concept_name, match.direction, match.total_score,
                         match.risk_reward, match.entry_price, match.stop_loss,
-                        match.take_profit, f"1h_observation|{match.trigger_reason}",
-                        match.confirmation_type, "1h", _obs_meta,
+                        match.take_profit, f"{ltf}_observation|{match.trigger_reason}",
+                        match.confirmation_type, ltf, _obs_meta,
                     )
                     logger.info(
-                        "1H_OBSERVATION: %s %s %s score=%d rr=%.2f (routed to near-miss)",
-                        pair, match.concept_name, match.direction,
+                        "%s_OBSERVATION: %s %s %s score=%d rr=%.2f (routed to near-miss)",
+                        ltf.upper(), pair, match.concept_name, match.direction,
                         match.total_score, match.risk_reward,
                     )
                     return None
@@ -2462,12 +2462,18 @@ class MarketScanner:
                 if setup.metadata.get("limit_watch", False):
                     try:
                         reanalysis_ok = await self._limitwatcher_reanalyze(setup, price)
-                        if not reanalysis_ok:
-                            logger.info(
-                                "LimitWatcher: %s re-analysis FAILED — conditions no longer valid",
-                                setup.pair,
-                            )
-                            # Save to near-misses for outcome tracking
+                    except Exception as e:
+                        logger.debug("LimitWatcher re-analysis error for %s: %s", setup.pair, e)
+                        reanalysis_ok = True  # error = optimistic pass
+
+                    if not reanalysis_ok:
+                        logger.info(
+                            "LimitWatcher: %s re-analysis FAILED — conditions no longer valid",
+                            setup.pair,
+                        )
+                        setup.notified = True  # mark as done FIRST, before DB save
+                        # Save to near-misses for outcome tracking
+                        try:
                             _ra_meta = dict(setup.metadata) if setup.metadata else {}
                             _ra_meta["reanalysis_failed"] = True
                             _ra_meta["trigger_price"] = price
@@ -2485,10 +2491,9 @@ class MarketScanner:
                                 setup.scan_ltf or "15m",
                                 _ra_meta,
                             )
-                            setup.notified = True  # mark as done, don't retry
-                            continue
-                    except Exception as e:
-                        logger.debug("LimitWatcher re-analysis error for %s: %s", setup.pair, e)
+                        except Exception as e:
+                            logger.warning("Failed to save re-analysis near-miss for %s: %s", setup.pair, e)
+                        continue
 
                 # Re-validate R:R at trigger price (entry drifted from analysis)
                 from core.risk_manager import calculate_rr
