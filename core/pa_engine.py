@@ -1630,8 +1630,9 @@ class PAEngine:
             breakdown["nearmiss_pair"] = pair
 
         # Hard reject: zone_touch for ob_retest/fvg_retrace has 0% WR
+        # sweep_mss whitelisted: 15m zone_touch +10R/3wk, +0.29R/trade (live near-miss data)
         if match.confirmation_type == "zone_touch":
-            if concept not in ("displacement_ob", "liq_sweep_cisd", "fvg_poi_anchored"):
+            if concept not in ("displacement_ob", "liq_sweep_cisd", "fvg_poi_anchored", "sweep_mss"):
                 _hard_reject = "zone_touch_no_confirm"
 
         # ── Counter-trend + pinbar = penalty (not hard reject) ──
