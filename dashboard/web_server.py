@@ -279,6 +279,9 @@ class DashboardServer:
                         WHEN reason LIKE '%validation%' THEN 'validation'
                         WHEN reason LIKE '%disp_ob_migrated%' THEN 'disp_ob'
                         WHEN reason LIKE '%score%' AND reason LIKE '%<70%' THEN 'score_below_70'
+                        WHEN reason LIKE '%1h_migrated%' THEN '1h_obs'
+                        WHEN reason LIKE '%ct_reject_migrated%' THEN 'counter_trend'
+                        WHEN reason LIKE '%reanalysis_fail%' THEN 'reanalysis_fail'
                         ELSE 'other'
                     END as category,
                     COUNT(*) as total,
