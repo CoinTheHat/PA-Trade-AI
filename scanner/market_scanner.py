@@ -1009,7 +1009,9 @@ class MarketScanner:
                 match = pa_result.best_match
 
                 # Route 1h/4h LTF signals to near-misses (observation only)
-                if ltf in ("1h", "4h"):
+                # Exception: 4h fvg_retrace is allowed through (62% TP2 rate, +18.6R)
+                _4h_whitelist = self.config.get("_4h_trade_concepts", [])
+                if ltf in ("1h", "4h") and not (ltf == "4h" and match.concept_name in _4h_whitelist):
                     _obs_meta = dict(match.metadata) if match.metadata else {}
                     _obs_meta.setdefault("scan_htf", htf)
                     _obs_meta.setdefault("scan_mtf", mtf)
