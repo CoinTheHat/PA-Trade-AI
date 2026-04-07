@@ -1652,18 +1652,119 @@
         }
     }
 
-    // Category filter for near-misses
+    // Category filter for near-misses — popup modal
     window._nmLastData = null;
     window.filterNmByCategory = function(cat) {
-        if (window._nmActiveFilter === cat || cat === null) {
-            window._nmActiveFilter = null;  // toggle off
-        } else {
-            window._nmActiveFilter = cat;
-        }
-        // Re-render with cached data (no API call needed)
-        if (window._nmLastData) {
-            renderNearMisses(window._nmLastData);
-        }
+        const data = window._nmLastData;
+        if (!data || !data.items) return;
+
+        const CAT_KW = {
+            'counter_trend': 'counter_trend', 'btc_conflict': 'btc_conflict',
+            'zone_touch': 'zone_touch_no_confirm', '1h_obs': '1h_observation',
+            '4h_obs': '4h_observation', 'nearmiss_pair': 'nearmiss_pair',
+            'nearmiss_concept': 'nearmiss_concept', 'ifvg_pinbar': 'ifvg_pinbar',
+            'zone_dedup': 'zone_dedup', 'validation': 'validation',
+            'disp_ob': 'disp_ob_migrated', 'score_below_70': '<70',
+            'reanalysis_fail': 'reanalysis_fail',
+        };
+        const CAT_LBL = {
+            'counter_trend': 'Counter Trend', 'btc_conflict': 'BTC Conflict',
+            'zone_touch': 'Zone Touch', '1h_obs': '1H Observation',
+            '4h_obs': '4H Observation', 'nearmiss_pair': 'NM Pair',
+            'nearmiss_concept': 'NM Concept', 'ifvg_pinbar': 'IFVG Pinbar',
+            'zone_dedup': 'Zone Dedup', 'validation': 'Validation',
+            'disp_ob': 'Disp OB', 'score_below_70': 'Score < 70',
+            'reanalysis_fail': 'Re-analysis Fail', 'other': 'Diger',
+        };
+
+        const kw = CAT_KW[cat] || cat;
+        const label = CAT_LBL[cat] || cat;
+        const items = data.items.filter(i => (i.reason || '').includes(kw));
+
+        // Stats
+        const tp2 = items.filter(i => i.outcome === 'tp2_hit').length;
+        const sl = items.filter(i => i.outcome === 'sl_hit').length;
+        const be = items.filter(i => i.outcome === 'be_exit').length;
+        const resolved = tp2 + sl + be;
+        const wr = resolved > 0 ? Math.round((resolved - sl) / resolved * 100) : 0;
+        let totalPnl = 0;
+        items.forEach(i => { if (['tp2_hit','sl_hit','be_exit'].includes(i.outcome)) totalPnl += (i.pnl_pct||0); });
+        const pnlCls = totalPnl >= 0 ? 'text-brand-green' : 'text-brand-red';
+        const wrCls = wr >= 70 ? 'text-brand-green' : wr >= 50 ? 'text-brand-yellow' : 'text-brand-red';
+
+        // Build rows
+        let rowsHtml = '';
+        items.slice(0, 100).forEach(item => {
+            const cLabel = (item.concept||'').replace(/_/g,' ');
+            let outcBadge = '';
+            if (item.outcome === 'tp2_hit') outcBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-green-500/20 text-green-400">TP2</span>';
+            else if (item.outcome === 'be_exit') outcBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-500/20 text-blue-400">BE</span>';
+            else if (item.outcome === 'sl_hit') outcBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-500/20 text-red-400">SL</span>';
+            else if (item.outcome === 'entry_reached') outcBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-yellow-500/20 text-yellow-400">AKTIF</span>';
+            else outcBadge = '<span class="text-gray-500 text-[10px]">Bekliyor</span>';
+            const pnl = item.pnl_pct || 0;
+            const pnlH = ['tp2_hit','sl_hit','be_exit'].includes(item.outcome) ? `<span class="${pnl>=0?'text-brand-green':'text-brand-red'} font-mono font-bold">${pnl>=0?'+':''}${pnl.toFixed(2)}R</span>` : '<span class="text-gray-500">-</span>';
+            const dir = item.direction === 'long' ? '<span class="text-brand-green font-bold">LONG</span>' : '<span class="text-brand-red font-bold">SHORT</span>';
+            rowsHtml += `<tr class="border-t border-gray-800/30 hover:bg-gray-800/40 text-xs">
+                <td class="px-2 py-1.5 text-gray-500">${timeAgo(item.created_at)}</td>
+                <td class="px-2 py-1.5 font-semibold">${(item.pair||'').replace('/USDT','')}</td>
+                <td class="px-2 py-1.5">${cLabel}</td>
+                <td class="px-2 py-1.5">${dir}</td>
+                <td class="px-2 py-1.5 text-brand-yellow">${item.score}</td>
+                <td class="px-2 py-1.5 font-mono">${fmtPrice(item.entry_price)}</td>
+                <td class="px-2 py-1.5 font-mono text-brand-red">${fmtPrice(item.stop_loss)}</td>
+                <td class="px-2 py-1.5 font-mono text-brand-blue">${(item.highest_rr||0).toFixed(1)}R</td>
+                <td class="px-2 py-1.5">${outcBadge}</td>
+                <td class="px-2 py-1.5">${pnlH}</td>
+            </tr>`;
+        });
+
+        // Create modal
+        const existing = document.getElementById('nm-cat-modal');
+        if (existing) existing.remove();
+
+        const modal = document.createElement('div');
+        modal.id = 'nm-cat-modal';
+        modal.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm';
+        modal.onclick = function(e) { if (e.target === modal) modal.remove(); };
+        modal.innerHTML = `
+            <div class="bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl w-[95vw] max-w-4xl max-h-[85vh] flex flex-col" onclick="event.stopPropagation()">
+                <div class="flex items-center justify-between px-5 py-4 border-b border-gray-800">
+                    <div>
+                        <h2 class="text-lg font-bold text-white">${label}</h2>
+                        <div class="flex gap-4 mt-1 text-xs">
+                            <span class="text-gray-400">${items.length} sinyal</span>
+                            <span class="${wrCls} font-bold">WR ${wr}%</span>
+                            <span class="text-brand-green">TP2: ${tp2}</span>
+                            <span class="text-brand-red">SL: ${sl}</span>
+                            <span class="text-brand-blue">BE: ${be}</span>
+                            <span class="${pnlCls} font-bold font-mono">${totalPnl>=0?'+':''}${totalPnl.toFixed(1)}R</span>
+                        </div>
+                    </div>
+                    <button onclick="document.getElementById('nm-cat-modal').remove()" class="text-gray-400 hover:text-white text-2xl leading-none">&times;</button>
+                </div>
+                <div class="overflow-auto flex-1">
+                    <table class="w-full text-sm">
+                        <thead class="sticky top-0 bg-gray-900">
+                            <tr class="text-[10px] uppercase tracking-wider text-gray-500 border-b border-gray-800">
+                                <th class="px-2 py-2 text-left">Zaman</th>
+                                <th class="px-2 py-2 text-left">Parite</th>
+                                <th class="px-2 py-2 text-left">Konsept</th>
+                                <th class="px-2 py-2 text-left">Yon</th>
+                                <th class="px-2 py-2 text-left">Skor</th>
+                                <th class="px-2 py-2 text-left">Giris</th>
+                                <th class="px-2 py-2 text-left">Stop</th>
+                                <th class="px-2 py-2 text-left">HRR</th>
+                                <th class="px-2 py-2 text-left">Sonuc</th>
+                                <th class="px-2 py-2 text-left">PnL</th>
+                            </tr>
+                        </thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
     };
 
     // ── Refresh Loop ──
