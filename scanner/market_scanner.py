@@ -2465,7 +2465,7 @@ class MarketScanner:
                     try:
                         reanalysis_ok = await self._limitwatcher_reanalyze(setup, price)
                     except Exception as e:
-                        logger.debug("LimitWatcher re-analysis error for %s: %s", setup.pair, e)
+                        logger.warning("LimitWatcher re-analysis EXCEPTION for %s: %s", setup.pair, e)
                         reanalysis_ok = True  # error = optimistic pass
 
                     if not reanalysis_ok:
@@ -2479,20 +2479,27 @@ class MarketScanner:
                             _ra_meta = dict(setup.metadata) if setup.metadata else {}
                             _ra_meta["reanalysis_failed"] = True
                             _ra_meta["trigger_price"] = price
+                            _entry = setup.limit_entry_price or (setup.entry_zone_low + setup.entry_zone_high) / 2
+                            _tp = setup.limit_take_profit or setup.take_profit
+                            _concept = _ra_meta.get("concept", setup.strategy_name or "")
+                            # Clean concept name: "PA (fvg_retrace)" -> "fvg_retrace"
+                            if "(" in _concept:
+                                _concept = _concept.split("(")[1].rstrip(")")
                             await self._save_filtered_signal(
                                 setup.pair,
-                                _ra_meta.get("concept", setup.strategy_name or ""),
+                                _concept,
                                 setup.direction,
                                 setup.confidence_score,
                                 setup.risk_reward or 0,
-                                setup.entry_price,
+                                _entry,
                                 setup.stop_loss,
-                                setup.take_profit,
-                                f"reanalysis_fail|{setup.strategy_name}",
+                                _tp,
+                                f"reanalysis_fail|{_concept}",
                                 _ra_meta.get("confirmation", ""),
                                 setup.scan_ltf or "15m",
                                 _ra_meta,
                             )
+                            logger.info("LimitWatcher: %s re-analysis fail saved to near-misses", setup.pair)
                         except Exception as e:
                             logger.warning("Failed to save re-analysis near-miss for %s: %s", setup.pair, e)
                         continue
@@ -2654,7 +2661,7 @@ class MarketScanner:
             return False
 
         except Exception as e:
-            logger.debug("LimitWatcher re-analysis error for %s: %s", pair, e)
+            logger.warning("LimitWatcher re-analysis ERROR for %s: %s", pair, e)
             return True  # error = optimistic pass
 
     async def _save_filtered_signal(
