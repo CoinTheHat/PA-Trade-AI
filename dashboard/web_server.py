@@ -251,7 +251,7 @@ class DashboardServer:
             )
             summary = [_clean(dict(r)) for r in summary_rows]
 
-            # Reason breakdown
+            # Reason breakdown (simple)
             reason_rows = await self.db.fetch(
                 """SELECT reason, COUNT(*) as cnt
                    FROM filtered_signals
@@ -262,6 +262,43 @@ class DashboardServer:
                 hours,
             )
             reasons = [_clean(dict(r)) for r in reason_rows]
+
+            # Reason category breakdown with PnL (all-time, resolved only)
+            reason_perf_rows = await self.db.fetch(
+                """SELECT
+                    CASE
+                        WHEN reason LIKE '%counter_trend%' THEN 'counter_trend'
+                        WHEN reason LIKE '%btc_conflict%' THEN 'btc_conflict'
+                        WHEN reason LIKE '%zone_touch_no_confirm%' THEN 'zone_touch'
+                        WHEN reason LIKE '%1h_observation%' THEN '1h_obs'
+                        WHEN reason LIKE '%4h_observation%' THEN '4h_obs'
+                        WHEN reason LIKE '%nearmiss_pair%' THEN 'nearmiss_pair'
+                        WHEN reason LIKE '%nearmiss_concept%' THEN 'nearmiss_concept'
+                        WHEN reason LIKE '%ifvg_pinbar%' THEN 'ifvg_pinbar'
+                        WHEN reason LIKE '%zone_dedup%' THEN 'zone_dedup'
+                        WHEN reason LIKE '%validation%' THEN 'validation'
+                        WHEN reason LIKE '%disp_ob_migrated%' THEN 'disp_ob'
+                        WHEN reason LIKE '%score%' AND reason LIKE '%<70%' THEN 'score_below_70'
+                        ELSE 'other'
+                    END as category,
+                    COUNT(*) as total,
+                    COUNT(*) FILTER (WHERE outcome = 'sl_hit') as sl,
+                    COUNT(*) FILTER (WHERE outcome = 'tp2_hit') as tp2,
+                    COUNT(*) FILTER (WHERE outcome = 'be_exit') as be,
+                    COALESCE(SUM(pnl_pct) FILTER (WHERE outcome IN ('sl_hit','tp2_hit','be_exit')), 0) as total_pnl,
+                    COUNT(*) FILTER (WHERE outcome IN ('sl_hit','tp2_hit','be_exit')) as resolved
+                   FROM filtered_signals
+                   GROUP BY category
+                   ORDER BY total_pnl DESC""",
+            )
+            reason_perf = []
+            for r in reason_perf_rows:
+                d = _clean(dict(r))
+                res = d["resolved"]
+                d["wr"] = round((res - d["sl"]) / res * 100) if res > 0 else 0
+                d["tp2_rate"] = round(d["tp2"] / res * 100) if res > 0 else 0
+                d["avg_pnl"] = round(d["total_pnl"] / res, 2) if res > 0 else 0
+                reason_perf.append(d)
 
             # Outcome stats (how many filtered setups would have been profitable)
             outcome_rows = await self.db.fetch(
@@ -318,6 +355,7 @@ class DashboardServer:
                 "items": items,
                 "summary": summary,
                 "reasons": reasons,
+                "reason_performance": reason_perf,
                 "outcomes": outcomes,
                 "outcome_stats": outcome_stats,
                 "total": len(items),

@@ -355,6 +355,28 @@
             <div id="nm-content" class="section-content">
                 <div id="nm-stats" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-3"></div>
                 <div id="nm-summary" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mb-3"></div>
+                <!-- Reason Performance Table -->
+                <div id="nm-reason-perf" class="glass rounded-xl border border-gray-800/50 overflow-x-auto mb-3 hidden">
+                    <div class="px-4 py-3 border-b border-gray-800/50">
+                        <h3 class="text-sm font-semibold text-gray-300">Kategori Performansi (Tum Zamanlar)</h3>
+                    </div>
+                    <table class="w-full text-sm">
+                        <thead>
+                            <tr class="text-xs uppercase tracking-wider text-gray-500 border-b border-gray-800/50">
+                                <th class="px-3 py-2 text-left font-semibold">Kategori</th>
+                                <th class="px-3 py-2 text-right font-semibold">Trade</th>
+                                <th class="px-3 py-2 text-right font-semibold">SL</th>
+                                <th class="px-3 py-2 text-right font-semibold">TP2</th>
+                                <th class="px-3 py-2 text-right font-semibold">BE</th>
+                                <th class="px-3 py-2 text-right font-semibold">WR%</th>
+                                <th class="px-3 py-2 text-right font-semibold">TP2%</th>
+                                <th class="px-3 py-2 text-right font-semibold">PnL</th>
+                                <th class="px-3 py-2 text-right font-semibold">Avg</th>
+                            </tr>
+                        </thead>
+                        <tbody id="nm-reason-body"></tbody>
+                    </table>
+                </div>
                 <div id="nm-table-wrap" class="glass rounded-xl border border-gray-800/50 overflow-x-auto hidden">
                     <table class="w-full text-sm">
                         <thead>
@@ -1488,6 +1510,49 @@
             </div>`;
         });
         summaryEl.innerHTML = summaryHtml;
+
+        // Reason Performance Table
+        const reasonPerf = data.reason_performance || [];
+        const rpWrap = document.getElementById('nm-reason-perf');
+        const rpBody = document.getElementById('nm-reason-body');
+        if (reasonPerf.length > 0) {
+            rpWrap.classList.remove('hidden');
+            let rpHtml = '';
+            reasonPerf.forEach(rp => {
+                const pnlCls = rp.total_pnl >= 0 ? 'text-brand-green' : 'text-brand-red';
+                const avgCls = rp.avg_pnl >= 0 ? 'text-brand-green' : 'text-brand-red';
+                const wrCls = rp.wr >= 70 ? 'text-brand-green' : rp.wr >= 50 ? 'text-brand-yellow' : 'text-brand-red';
+                const catLabel = {
+                    'counter_trend': 'Counter Trend',
+                    'btc_conflict': 'BTC Conflict',
+                    'zone_touch': 'Zone Touch',
+                    '1h_obs': '1H Observation',
+                    '4h_obs': '4H Observation',
+                    'nearmiss_pair': 'NM Pair',
+                    'nearmiss_concept': 'NM Concept',
+                    'ifvg_pinbar': 'IFVG Pinbar',
+                    'zone_dedup': 'Zone Dedup',
+                    'validation': 'Validation',
+                    'disp_ob': 'Disp OB',
+                    'score_below_70': 'Score < 70',
+                    'other': 'Diger',
+                }[rp.category] || rp.category;
+                rpHtml += `<tr class="border-t ${isDark ? 'border-gray-800/30' : 'border-gray-100'} ${isDark ? 'hover:bg-gray-800/40' : 'hover:bg-blue-50/50'}">
+                    <td class="px-3 py-2 font-semibold text-xs">${catLabel}</td>
+                    <td class="px-3 py-2 text-right font-mono text-xs">${rp.resolved || 0}</td>
+                    <td class="px-3 py-2 text-right font-mono text-xs text-brand-red">${rp.sl}</td>
+                    <td class="px-3 py-2 text-right font-mono text-xs text-brand-green">${rp.tp2}</td>
+                    <td class="px-3 py-2 text-right font-mono text-xs text-brand-blue">${rp.be}</td>
+                    <td class="px-3 py-2 text-right font-mono text-xs ${wrCls}">${rp.wr}%</td>
+                    <td class="px-3 py-2 text-right font-mono text-xs">${rp.tp2_rate}%</td>
+                    <td class="px-3 py-2 text-right font-bold font-mono text-xs ${pnlCls}">${rp.total_pnl >= 0 ? '+' : ''}${rp.total_pnl.toFixed(1)}R</td>
+                    <td class="px-3 py-2 text-right font-mono text-xs ${avgCls}">${rp.avg_pnl >= 0 ? '+' : ''}${rp.avg_pnl.toFixed(2)}R</td>
+                </tr>`;
+            });
+            rpBody.innerHTML = rpHtml;
+        } else {
+            rpWrap.classList.add('hidden');
+        }
 
         // Table
         const items = data.items.filter(i => i.outcome && i.outcome !== 'pending').slice(0, 50);
