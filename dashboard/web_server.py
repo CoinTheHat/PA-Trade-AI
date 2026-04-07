@@ -204,7 +204,7 @@ class DashboardServer:
                        FROM filtered_signals
                        WHERE created_at > NOW() - INTERVAL '1 hour' * $1
                        ORDER BY created_at DESC
-                       LIMIT 200""",
+                       LIMIT 1000""",
                     hours,
                 )
             except Exception:
