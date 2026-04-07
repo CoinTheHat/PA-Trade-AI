@@ -17,7 +17,7 @@ logger = get_logger(__name__)
 _FOREX_BASES = {"EUR", "GBP", "USD", "JPY", "AUD", "NZD", "CAD", "CHF"}
 
 # Expire signals after 7 days with no outcome
-SIGNAL_EXPIRY_DAYS = 7
+SIGNAL_EXPIRY_DAYS = 90  # effectively disabled — let signals resolve to SL or TP
 
 # Dedup: don't record same pair+direction within this window
 DEDUP_MINUTES = 30
