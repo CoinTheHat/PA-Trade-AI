@@ -265,7 +265,7 @@
                             <th class="px-3 py-3.5 text-left font-bold hidden lg:table-cell">TP1</th>
                             <th class="px-3 py-3.5 text-left font-bold hidden lg:table-cell">TP2</th>
                             <th class="px-3 py-3.5 text-left font-bold hidden md:table-cell">R:R</th>
-                            <th class="px-3 py-3.5 text-left font-bold hidden md:table-cell">Skor</th>
+                            <th class="px-3 py-3.5 text-left font-bold hidden md:table-cell">Tier</th>
                             <th class="px-3 py-3.5 text-left font-bold">Durum</th>
                             <th class="px-3 py-3.5 text-left font-bold">PnL</th>
                             <th class="px-3 py-3.5 text-left font-bold">Zaman</th>
@@ -715,6 +715,26 @@
     function dirBadge(dir) {
         if (dir === 'long') return '<span class="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold border bg-green-500/10 text-brand-green border-green-500/20">LONG</span>';
         return '<span class="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold border bg-red-500/10 text-brand-red border-red-500/20">SHORT</span>';
+    }
+
+    function tierBadge(signal) {
+        // Extract tier from confidence_breakdown
+        let tier = '?';
+        const bd = signal.confidence_breakdown;
+        if (bd) {
+            const parsed = typeof bd === 'string' ? JSON.parse(bd) : bd;
+            tier = parsed.tier || '?';
+        }
+        const colors = {
+            'S': 'bg-amber-500/20 text-amber-400 border-amber-500/40',
+            'A': 'bg-green-500/20 text-green-400 border-green-500/40',
+            'B': 'bg-blue-500/20 text-blue-400 border-blue-500/40',
+            'C': 'bg-gray-500/20 text-gray-400 border-gray-500/40',
+            '?': 'bg-gray-800/30 text-gray-500 border-gray-700/30',
+        };
+        const cls = colors[tier] || colors['?'];
+        const score = signal.confidence || '';
+        return `<span class="inline-flex items-center gap-1"><span class="px-1.5 py-0.5 rounded text-[10px] font-bold border ${cls}">${tier}</span><span class="text-gray-500 text-[10px]">${score}</span></span>`;
     }
 
     function pnlCell(pnl, entry, sl) {
@@ -1225,7 +1245,7 @@
                 <td class="px-3 py-2.5 font-mono text-xs text-brand-green hidden lg:table-cell">${fmtPrice(tps[0])}</td>
                 <td class="px-3 py-2.5 font-mono text-xs text-brand-green hidden lg:table-cell">${fmtPrice(tps[1])}</td>
                 <td class="px-3 py-2.5 font-mono text-xs hidden md:table-cell">${rrCalc}</td>
-                <td class="px-3 py-2.5 text-brand-yellow font-semibold text-xs hidden md:table-cell">${s.confidence || '-'}</td>
+                <td class="px-3 py-2.5 font-semibold text-xs hidden md:table-cell">${tierBadge(s)}</td>
                 <td class="px-3 py-2.5">${statusBadge(s.status)}</td>
                 <td class="px-3 py-2.5">${pnlCell(s.pnl_pct, s.entry_price, s.stop_loss)}</td>
                 <td class="px-3 py-2.5 text-gray-500 text-xs" title="${fmtTime(s.signal_time)}">${timeAgo(s.signal_time)}</td>

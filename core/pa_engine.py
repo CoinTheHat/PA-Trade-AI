@@ -1808,6 +1808,24 @@ class PAEngine:
 
         match.total_score = score
         match.confluence_bonus = score - match.base_score
+
+        # ── Tier System (data-driven from 128 live trades) ──
+        # S: trend_count=0 + not ranging → 92% WR, 75% TP2, +1.36R avg
+        # A: trend_count≥2 + not ranging → 71% WR, 35% TP2, +0.43R avg
+        # B: trend_count=1 + not ranging → 73% WR, 20% TP2, +0.30R avg
+        # C: ranging market → 60% WR, 12% TP2, -0.07R avg
+        _trend_count = sum(1 for k in ("htf_trend", "mtf_trend", "ltf_trend")
+                          if isinstance(breakdown.get(k), (int, float)) and breakdown[k] > 0)
+        _is_ranging = bool(breakdown.get("ranging"))
+        if _is_ranging:
+            breakdown["tier"] = "C"
+        elif _trend_count == 0:
+            breakdown["tier"] = "S"
+        elif _trend_count >= 2:
+            breakdown["tier"] = "A"
+        else:
+            breakdown["tier"] = "B"
+
         match.metadata["score_breakdown"] = breakdown
 
 
