@@ -1443,6 +1443,7 @@
     }
 
     function renderNearMisses(data) {
+        window._nmLastData = data;  // cache for category filter
         const countEl = document.getElementById('nm-count');
         const summaryEl = document.getElementById('nm-summary');
         const statsEl = document.getElementById('nm-stats');
@@ -1577,6 +1578,10 @@
             items = (data.items || []).filter(i => i.outcome && i.outcome !== 'pending');
         }
         items = items.slice(0, 100);
+        // Remove old filter bar
+        const oldBar = document.getElementById('nm-filter-bar');
+        if (oldBar) oldBar.remove();
+
         if (!items.length) { tableWrap.classList.add('hidden'); return; }
         tableWrap.classList.remove('hidden');
 
@@ -1648,13 +1653,17 @@
     }
 
     // Category filter for near-misses
+    window._nmLastData = null;
     window.filterNmByCategory = function(cat) {
         if (window._nmActiveFilter === cat || cat === null) {
             window._nmActiveFilter = null;  // toggle off
         } else {
             window._nmActiveFilter = cat;
         }
-        loadNearMisses();
+        // Re-render with cached data (no API call needed)
+        if (window._nmLastData) {
+            renderNearMisses(window._nmLastData);
+        }
     };
 
     // ── Refresh Loop ──
