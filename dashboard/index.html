@@ -1513,6 +1513,30 @@
         });
         summaryEl.innerHTML = summaryHtml;
 
+        // Category → reason keyword mapping (for filtering items)
+        const CAT_KEYWORDS = {
+            'counter_trend': 'counter_trend', 'btc_conflict': 'btc_conflict',
+            'zone_touch': 'zone_touch_no_confirm', '1h_obs': '1h_observation',
+            '4h_obs': '4h_observation', 'nearmiss_pair': 'nearmiss_pair',
+            'nearmiss_concept': 'nearmiss_concept', 'ifvg_pinbar': 'ifvg_pinbar',
+            'zone_dedup': 'zone_dedup', 'validation': 'validation',
+            'disp_ob': 'disp_ob_migrated', 'score_below_70': '<70',
+            'reanalysis_fail': 'reanalysis_fail',
+        };
+        const CAT_LABELS = {
+            'counter_trend': 'Counter Trend', 'btc_conflict': 'BTC Conflict',
+            'zone_touch': 'Zone Touch', '1h_obs': '1H Observation',
+            '4h_obs': '4H Observation', 'nearmiss_pair': 'NM Pair',
+            'nearmiss_concept': 'NM Concept', 'ifvg_pinbar': 'IFVG Pinbar',
+            'zone_dedup': 'Zone Dedup', 'validation': 'Validation',
+            'disp_ob': 'Disp OB', 'score_below_70': 'Score < 70',
+            'reanalysis_fail': 'Re-analysis Fail', 'other': 'Diger',
+        };
+
+        // Store all items for filtering
+        window._nmAllItems = data.items || [];
+        window._nmActiveFilter = null;
+
         // Reason Performance Table
         const reasonPerf = data.reason_performance || [];
         const rpWrap = document.getElementById('nm-reason-perf');
@@ -1524,22 +1548,10 @@
                 const pnlCls = rp.total_pnl >= 0 ? 'text-brand-green' : 'text-brand-red';
                 const avgCls = rp.avg_pnl >= 0 ? 'text-brand-green' : 'text-brand-red';
                 const wrCls = rp.wr >= 70 ? 'text-brand-green' : rp.wr >= 50 ? 'text-brand-yellow' : 'text-brand-red';
-                const catLabel = {
-                    'counter_trend': 'Counter Trend',
-                    'btc_conflict': 'BTC Conflict',
-                    'zone_touch': 'Zone Touch',
-                    '1h_obs': '1H Observation',
-                    '4h_obs': '4H Observation',
-                    'nearmiss_pair': 'NM Pair',
-                    'nearmiss_concept': 'NM Concept',
-                    'ifvg_pinbar': 'IFVG Pinbar',
-                    'zone_dedup': 'Zone Dedup',
-                    'validation': 'Validation',
-                    'disp_ob': 'Disp OB',
-                    'score_below_70': 'Score < 70',
-                    'other': 'Diger',
-                }[rp.category] || rp.category;
-                rpHtml += `<tr class="border-t ${isDark ? 'border-gray-800/30' : 'border-gray-100'} ${isDark ? 'hover:bg-gray-800/40' : 'hover:bg-blue-50/50'}">
+                const catLabel = CAT_LABELS[rp.category] || rp.category;
+                const isActive = window._nmActiveFilter === rp.category;
+                const rowCls = isActive ? 'bg-brand-blue/20 border-brand-blue/40' : '';
+                rpHtml += `<tr class="border-t ${isDark ? 'border-gray-800/30' : 'border-gray-100'} cursor-pointer transition-colors ${isDark ? 'hover:bg-brand-blue/10' : 'hover:bg-blue-50'} ${rowCls}" data-cat="${rp.category}" onclick="filterNmByCategory('${rp.category}')">
                     <td class="px-3 py-2 font-semibold text-xs">${catLabel}</td>
                     <td class="px-3 py-2 text-right font-mono text-xs">${rp.resolved || 0}</td>
                     <td class="px-3 py-2 text-right font-mono text-xs text-brand-red">${rp.sl}</td>
@@ -1556,8 +1568,15 @@
             rpWrap.classList.add('hidden');
         }
 
-        // Table
-        const items = data.items.filter(i => i.outcome && i.outcome !== 'pending').slice(0, 50);
+        // Table — filter by category if active
+        let items;
+        if (window._nmActiveFilter) {
+            const kw = CAT_KEYWORDS[window._nmActiveFilter] || window._nmActiveFilter;
+            items = (data.items || []).filter(i => (i.reason || '').includes(kw));
+        } else {
+            items = (data.items || []).filter(i => i.outcome && i.outcome !== 'pending');
+        }
+        items = items.slice(0, 100);
         if (!items.length) { tableWrap.classList.add('hidden'); return; }
         tableWrap.classList.remove('hidden');
 
@@ -1615,7 +1634,28 @@
             </tr>`;
         });
         tbody.innerHTML = html;
+
+        // Show filter indicator
+        if (window._nmActiveFilter) {
+            const filterLabel = CAT_LABELS[window._nmActiveFilter] || window._nmActiveFilter;
+            tableWrap.querySelector('thead tr').insertAdjacentHTML('beforebegin',
+                `<tr id="nm-filter-bar"><td colspan="15" class="px-3 py-2 bg-brand-blue/10 text-xs">
+                    <span class="text-brand-blue font-bold">Filtre: ${filterLabel}</span>
+                    <span class="text-gray-400 ml-2">(${items.length} sonuc)</span>
+                    <button onclick="filterNmByCategory(null)" class="ml-3 px-2 py-0.5 rounded bg-gray-700 text-gray-300 text-[10px] hover:bg-gray-600">Temizle ✕</button>
+                </td></tr>`);
+        }
     }
+
+    // Category filter for near-misses
+    window.filterNmByCategory = function(cat) {
+        if (window._nmActiveFilter === cat || cat === null) {
+            window._nmActiveFilter = null;  // toggle off
+        } else {
+            window._nmActiveFilter = cat;
+        }
+        loadNearMisses();
+    };
 
     // ── Refresh Loop ──
     async function refresh() {
