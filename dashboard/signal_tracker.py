@@ -789,13 +789,10 @@ class SignalTracker:
                 f"SELECT AVG(highest_rr) FROM tracked_signals WHERE highest_rr > 0 AND status NOT LIKE 'shadow%'{tf}",
                 *tp,
             )
-            # Total PnL in R (pnl% * entry / |entry - sl| / 100)
+            # Total PnL in R (pnl_pct is already stored in R terms)
             total_pnl_r = await self.db.fetch_val(
-                f"""SELECT SUM(
-                    CASE WHEN ABS(entry_price - stop_loss) > 0
-                    THEN pnl_pct / 100 * entry_price / ABS(entry_price - stop_loss)
-                    ELSE 0 END
-                ) FROM tracked_signals WHERE pnl_pct IS NOT NULL AND status NOT LIKE 'shadow%'{tf}""",
+                f"""SELECT COALESCE(SUM(pnl_pct), 0)
+                FROM tracked_signals WHERE pnl_pct IS NOT NULL AND status NOT LIKE 'shadow%'{tf}""",
                 *tp,
             )
 
@@ -846,11 +843,7 @@ class SignalTracker:
                     COUNT(*) FILTER (WHERE status = 'breakeven') as be,
                     COALESCE(SUM(pnl_pct) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl,
                     COALESCE(AVG(pnl_pct) FILTER (WHERE pnl_pct IS NOT NULL), 0) as avg_pnl,
-                    COALESCE(SUM(
-                        CASE WHEN ABS(entry_price - stop_loss) > 0
-                        THEN pnl_pct / 100.0 * entry_price / ABS(entry_price - stop_loss)
-                        ELSE 0 END
-                    ) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl_r
+                    COALESCE(SUM(pnl_pct) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl_r
                 FROM tracked_signals
                 WHERE status NOT IN ('active') AND status NOT LIKE 'shadow%'{tf}
                 GROUP BY strategy_name
@@ -894,11 +887,7 @@ class SignalTracker:
                     COUNT(*) FILTER (WHERE status = 'breakeven') as be,
                     COALESCE(SUM(pnl_pct) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl,
                     COALESCE(AVG(risk_reward) FILTER (WHERE risk_reward IS NOT NULL), 0) as avg_rr,
-                    COALESCE(SUM(
-                        CASE WHEN ABS(entry_price - stop_loss) > 0
-                        THEN pnl_pct / 100.0 * entry_price / ABS(entry_price - stop_loss)
-                        ELSE 0 END
-                    ) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl_r
+                    COALESCE(SUM(pnl_pct) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl_r
                 FROM tracked_signals
                 WHERE status NOT IN ('active') AND status NOT LIKE 'shadow%'{tf}
                 GROUP BY pair

@@ -694,14 +694,11 @@
     }
 
     function pnlCell(pnl, entry, sl) {
+        // pnl is stored in R terms in DB (e.g. 1.93 = +1.93R, -1.0 = -1R)
         if (pnl === null || pnl === undefined) return '<span class="text-gray-500">-</span>';
-        const sign = pnl >= 0 ? '+' : '-';
+        const sign = pnl >= 0 ? '+' : '';
         const cls = pnl >= 0 ? 'text-brand-green' : 'text-brand-red';
-        const risk = Math.abs(entry - sl);
-        if (!risk) return `<span class="${cls} font-semibold">${sign}${Math.abs(pnl).toFixed(2)}%</span>`;
-        const pnlAbs = Math.abs(pnl / 100) * entry;
-        const pnlR = pnlAbs / risk;
-        return `<span class="${cls} font-bold font-mono">${sign}${pnlR.toFixed(1)}R</span>`;
+        return `<span class="${cls} font-bold font-mono">${sign}${pnl.toFixed(1)}R</span>`;
     }
 
     // ── Filters ──
