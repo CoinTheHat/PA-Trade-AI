@@ -3146,9 +3146,9 @@ class MarketScanner:
                       take_profit, outcome, highest_rr, created_at
                FROM filtered_signals
                WHERE outcome IN ('pending', 'entry_reached', 'tp1_hit')
-                 AND created_at > NOW() - INTERVAL '48 hours'
+                 AND created_at > NOW() - INTERVAL '30 days'
                ORDER BY created_at DESC
-               LIMIT 100""",
+               LIMIT 200""",
         )
 
         if not rows:
@@ -3255,7 +3255,12 @@ class MarketScanner:
 
                 if tp1_hit:
                     # TP1 hit → 1/3 partial, SL moves to BE
-                    _pnl = round(tp1_r / 3, 2)
+                    # PnL in % terms: 1/3 of TP1 distance from entry
+                    if direction == "long":
+                        _tp1_pct = (tp1_level - entry) / entry * 100
+                    else:
+                        _tp1_pct = (entry - tp1_level) / entry * 100
+                    _pnl = round(_tp1_pct / 3, 2)
                     await self.db.execute(
                         """UPDATE filtered_signals
                            SET outcome = 'tp1_hit', outcome_at = NOW(),
@@ -3264,13 +3269,14 @@ class MarketScanner:
                         fs_id, tp1_level, new_highest, _pnl,
                     )
                 elif sl_hit:
-                    # Full SL = -1R
+                    # Full SL = risk% loss
+                    _sl_pct = round(risk / entry * 100, 2)
                     await self.db.execute(
                         """UPDATE filtered_signals
                            SET outcome = 'sl_hit', outcome_at = NOW(),
-                               outcome_price = $2, highest_rr = $3, pnl_pct = -1.0
+                               outcome_price = $2, highest_rr = $3, pnl_pct = $4
                            WHERE id = $1""",
-                        fs_id, sl, new_highest,
+                        fs_id, sl, new_highest, -_sl_pct,
                     )
                 elif new_highest != highest_rr:
                     await self.db.execute(
@@ -3320,8 +3326,14 @@ class MarketScanner:
                     tp2_hit = False
 
                 if tp2_hit:
-                    # TP2: tp1_r/3 (partial) + tp2_r * 2/3
-                    _pnl = round(tp1_r / 3 + tp2_r * 2 / 3, 2)
+                    # TP2: 1/3 at TP1 + 2/3 at TP2 (in % terms)
+                    if direction == "long":
+                        _tp1_pct = (tp1_level - entry) / entry * 100
+                        _tp2_pct = (tp2_level - entry) / entry * 100
+                    else:
+                        _tp1_pct = (entry - tp1_level) / entry * 100
+                        _tp2_pct = (entry - tp2_level) / entry * 100
+                    _pnl = round(_tp1_pct / 3 + _tp2_pct * 2 / 3, 2)
                     await self.db.execute(
                         """UPDATE filtered_signals
                            SET outcome = 'tp2_hit', outcome_at = NOW(),
@@ -3330,8 +3342,12 @@ class MarketScanner:
                         fs_id, tp2_level, new_highest, _pnl,
                     )
                 elif be_exit:
-                    # BE exit: only TP1 partial = tp1_r/3
-                    _pnl = round(tp1_r / 3, 2)
+                    # BE exit: 1/3 at TP1, 2/3 at entry (in % terms)
+                    if direction == "long":
+                        _tp1_pct = (tp1_level - entry) / entry * 100
+                    else:
+                        _tp1_pct = (entry - tp1_level) / entry * 100
+                    _pnl = round(_tp1_pct / 3, 2)
                     await self.db.execute(
                         """UPDATE filtered_signals
                            SET outcome = 'be_exit', outcome_at = NOW(),
@@ -3350,19 +3366,12 @@ class MarketScanner:
             logger.warning("filtered outcome row %s error: %s", row.get("id", "?"), e)
             continue
 
-        # Expire old pending/entry_reached signals (>48h)
+        # tp1_hit older than 7 days → assume BE exit (TP1 partial profit)
         await self.db.execute(
             """UPDATE filtered_signals
-               SET outcome = 'expired'
-               WHERE outcome IN ('pending', 'entry_reached')
-                 AND created_at < NOW() - INTERVAL '48 hours'""",
-        )
-        # tp1_hit older than 48h → assume BE exit (+0.27R)
-        await self.db.execute(
-            """UPDATE filtered_signals
-               SET outcome = 'be_exit', outcome_at = NOW(), pnl_pct = 0.27
+               SET outcome = 'be_exit', outcome_at = NOW()
                WHERE outcome = 'tp1_hit'
-                 AND created_at < NOW() - INTERVAL '48 hours'""",
+                 AND created_at < NOW() - INTERVAL '7 days'""",
         )
 
     async def _restore_signal_memory(self) -> None:
