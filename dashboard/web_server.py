@@ -288,8 +288,10 @@ class DashboardServer:
                     COALESCE(SUM(pnl_pct) FILTER (WHERE outcome IN ('sl_hit','tp2_hit','be_exit')), 0) as total_pnl,
                     COUNT(*) FILTER (WHERE outcome IN ('sl_hit','tp2_hit','be_exit')) as resolved
                    FROM filtered_signals
+                   WHERE created_at > NOW() - INTERVAL '1 hour' * $1
                    GROUP BY category
                    ORDER BY total_pnl DESC""",
+                hours,
             )
             reason_perf = []
             for r in reason_perf_rows:
