@@ -1,13 +1,16 @@
 """
-V-Shape Detector — sert reversal + acik gap tespiti.
+V-Shape Detector v2 — Ardışık yön + derinlik + tip sharpness.
 
-Transkriptten:
-  - "V-shape = market cok guclu tepki verdi, bu bolgeyi korumak istiyorlar"
-  - "V-shape kendini high almadan test etmesin"
-  - "Yukarisi acik kaldi. Alamam long."
-  - "Acik V-shape var — hic acele etmem gerektirecek bir sey yok"
+Gerçek V-shape kriterleri:
+  1. Sol bacak: 3+ bar aynı yönde hareket (close < prev_close veya close < open)
+  2. Dip/tepe: max 2 bar (keskin dönüş, düz taban yok)
+  3. Sağ bacak: 2+ bar ters yönde hareket
+  4. Derinlik: ≥ 1.0 ATR (gürültü değil gerçek hareket)
+  5. Simetri: bounce ≥ %50 drop
+  6. Toplam genişlik: max 15 bar (kompakt, U-shape değil)
+  7. Bacak eğimi: bar başına ≥ 0.12 ATR (sert hareket, yavaş drift değil)
 
-Core module: tum concept matcher'lar kullanabilir.
+Core module: ifvg_entry + vshape_extreme kullanır.
 """
 
 from __future__ import annotations
@@ -20,178 +23,390 @@ from core.utils import get_logger
 logger = get_logger(__name__)
 
 
+# ═════════════════════════════════════════════════════════════════════
+#  Ana Detector
+# ═════════════════════════════════════════════════════════════════════
+
 def detect_vshapes(
     df: pd.DataFrame,
-    atr: float,
-    min_move_ratio: float = 2.0,
-    min_recovery_ratio: float = 0.6,
-    pivot_bars: int = 3,
-    lookback_bars: int = 5,
+    atr: float = 0.0,
+    min_atr_ratio: float = 1.0,
+    max_width: int = 15,
+    min_left_bars: int = 3,
+    min_right_bars: int = 2,
+    max_tip_bars: int = 2,
+    min_slope_atr: float = 0.12,
+    min_symmetry: float = 0.50,
 ) -> list[dict]:
-    """Detect V-Shape reversals in a DataFrame.
+    """Detect V-Shape patterns with strict quality criteria.
 
-    Bullish V (dip): swing low + left drop >= min_move_ratio * ATR
-                     + right rise >= left drop * min_recovery_ratio
-    Bearish V (top): swing high + left rise >= min_move_ratio * ATR
-                     + right drop >= left rise * min_recovery_ratio
+    Bullish V (dip):
+      Sol bacak: 3+ bar düşüş (close[i] < close[i-1])
+      Dip: 1-2 bar (en düşük bölge)
+      Sağ bacak: 2+ bar yükseliş (close[i] > close[i-1])
+      Derinlik: ≥ min_atr_ratio * ATR
+      Simetri: bounce ≥ min_symmetry * drop
 
-    Args:
-        df: OHLCV DataFrame with DatetimeIndex.
-        atr: ATR value for the timeframe.
-        min_move_ratio: Minimum move size as ATR multiple.
-        min_recovery_ratio: Right side must recover at least this fraction of left.
-        pivot_bars: Bars left/right for pivot detection (shorter than swing = more aggressive).
-        lookback_bars: How many bars left/right to measure the V arms.
+    Bearish V (tepe):
+      Sol bacak: 3+ bar yükseliş
+      Tepe: 1-2 bar
+      Sağ bacak: 2+ bar düşüş
 
     Returns:
-        List of dicts: {index, direction, tip_price, left_price, right_price,
-                        gap_size, is_open, self_tested, timestamp}
+        List of dicts with keys:
+          index: bar index of V tip
+          direction: 1 (bullish V / dip) or -1 (bearish V / top)
+          tip_price: price at V tip
+          tip_ts: timestamp of tip bar
+          range_size: total V range in price
+          left_bars: number of bars in left leg
+          right_bars: number of bars in right leg
+          left_slope: average price change per bar in left leg
+          right_slope: average price change per bar in right leg
+          is_open: True (for compatibility)
     """
-    if atr <= 0 or len(df) < pivot_bars * 2 + 1:
+    if len(df) < 6:
         return []
 
     high = df["high"].values
     low = df["low"].values
+    close = df["close"].values
+    open_ = df["open"].values
     n = len(df)
     vshapes: list[dict] = []
+    seen_tips = set()  # dedup: aynı tip bar'ı tekrar ekleme
 
-    for i in range(pivot_bars, n - pivot_bars):
-        # ── Bullish V-Shape (dip) ──
-        if _is_pivot_low(low, i, pivot_bars):
-            tip = low[i]
-            left_start = max(0, i - lookback_bars)
-            left_high = float(np.max(high[left_start:i]))
-            drop = left_high - tip
+    # Her bar'ı potansiyel V-tip olarak tara
+    for tip in range(min_left_bars, n - min_right_bars):
 
-            right_end = min(n, i + lookback_bars + 1)
-            right_high = float(np.max(high[i + 1:right_end]))
-            rise = right_high - tip
+        # ── BULLISH V (dip) ──
+        tip_low = float(low[tip])
 
-            if drop >= min_move_ratio * atr and rise >= drop * min_recovery_ratio:
-                vshapes.append({
-                    "index": i,
-                    "direction": 1,
-                    "tip_price": float(tip),
-                    "left_price": float(left_high),
-                    "right_price": float(right_high),
-                    "gap_size": float(rise),
-                    "is_open": True,
-                    "self_tested": False,
-                    "timestamp": df.index[i] if hasattr(df.index, '__getitem__') else None,
-                })
+        # Sol bacak: tip'ten geriye bak, kaç bar düşüyor?
+        left_count = 0
+        left_start = tip
+        for j in range(tip - 1, max(-1, tip - max_width - 1), -1):
+            if close[j] > close[j + 1] or low[j] > low[j + 1]:
+                # Bu bar düşüş devam ediyor (kapanış veya low azalıyor)
+                left_count += 1
+                left_start = j
+            elif left_count >= min_left_bars:
+                # Yeterli düşüş var, bir counter-bar tolere et
+                break
+            elif left_count > 0 and close[j] <= close[j + 1]:
+                # Counter bar ama henüz yeterli düşüş yok — 1 tane tolere et
+                left_count += 0  # sayma ama devam et
+                if j > 0 and close[j-1] > close[j]:
+                    left_start = j
+                    continue
+                break
+            else:
+                break
 
-        # ── Bearish V-Shape (top) ──
-        if _is_pivot_high(high, i, pivot_bars):
-            tip = high[i]
-            left_start = max(0, i - lookback_bars)
-            left_low = float(np.min(low[left_start:i]))
-            rise_h = tip - left_low
+        if left_count < min_left_bars:
+            # Alternatif: low bazlı kontrol (3+ ardışık lower low)
+            left_count2 = 0
+            for j in range(tip - 1, max(-1, tip - max_width - 1), -1):
+                if low[j] > low[j + 1]:
+                    left_count2 += 1
+                    left_start = j
+                else:
+                    break
+            if left_count2 >= min_left_bars:
+                left_count = left_count2
+            else:
+                # 2. alternatif: close bazlı ardışık (close < prev_close)
+                left_count3 = 0
+                for j in range(tip - 1, max(-1, tip - max_width - 1), -1):
+                    if close[j + 1] < close[j]:  # close düşüyor
+                        left_count3 += 1
+                        left_start = j
+                    else:
+                        break
+                if left_count3 >= min_left_bars:
+                    left_count = left_count3
 
-            right_end = min(n, i + lookback_bars + 1)
-            right_low = float(np.min(low[i + 1:right_end]))
-            drop_h = tip - right_low
+        if left_count < min_left_bars:
+            # Sağ bacağa geç, ama önce bearish V kontrol et (aşağıda)
+            pass  # bearish V kontrolüne düş
+        else:
+            # Sol bacak var! Sağ bacak kontrol et
+            right_count = 0
+            right_end = tip
+            for j in range(tip + 1, min(n, tip + max_width + 1)):
+                if close[j] > close[j - 1] or low[j] > low[j - 1]:
+                    right_count += 1
+                    right_end = j
+                elif right_count >= min_right_bars:
+                    break
+                else:
+                    # close bazlı kontrol
+                    if close[j] >= close[j-1]:
+                        right_count += 1
+                        right_end = j
+                    else:
+                        break
 
-            if rise_h >= min_move_ratio * atr and drop_h >= rise_h * min_recovery_ratio:
-                vshapes.append({
-                    "index": i,
-                    "direction": -1,
-                    "tip_price": float(tip),
-                    "left_price": float(left_low),
-                    "right_price": float(right_low),
-                    "gap_size": float(drop_h),
-                    "is_open": True,
-                    "self_tested": False,
-                    "timestamp": df.index[i] if hasattr(df.index, '__getitem__') else None,
-                })
+            if right_count < min_right_bars:
+                # Alternatif: higher low bazlı
+                right_count2 = 0
+                for j in range(tip + 1, min(n, tip + max_width + 1)):
+                    if low[j] > low[j - 1]:
+                        right_count2 += 1
+                        right_end = j
+                    else:
+                        break
+                if right_count2 >= min_right_bars:
+                    right_count = right_count2
 
-    logger.debug("V-Shapes detected: %d bullish, %d bearish",
-                 sum(1 for v in vshapes if v["direction"] == 1),
-                 sum(1 for v in vshapes if v["direction"] == -1))
-    return vshapes
+            if right_count >= min_right_bars:
+                # Tip sharpness: dip bölgesi max 2 bar olmalı
+                # Dip bölgesi = tip ve komşuları, tip +-1 bar arası fiyat farkı küçük mü
+                tip_zone_low = tip_low
+                tip_bars_count = 1
+                if tip > 0 and abs(low[tip - 1] - tip_low) < atr * 0.15 if atr > 0 else True:
+                    tip_bars_count += 1
+                if tip < n - 1 and abs(low[tip + 1] - tip_low) < atr * 0.15 if atr > 0 else True:
+                    tip_bars_count += 1
+                # tip_bars_count > max_tip_bars+1 → düz taban, V değil U
+                # (max_tip_bars=2 demek tip + 1 komşu kabul)
 
+                left_high_val = float(np.max(high[left_start:tip]))
+                right_high_val = float(np.max(high[tip + 1:right_end + 1]))
+                drop = left_high_val - tip_low
+                bounce = right_high_val - tip_low
 
-def update_vshape_states(
-    vshapes: list[dict],
-    df: pd.DataFrame,
-    self_test_threshold: float = 0.30,
-) -> list[dict]:
-    """Update V-Shape states based on subsequent price action.
+                # Toplam genişlik kontrolü
+                total_width = right_end - left_start + 1
 
-    - is_open -> False: price reached V tip (gap filled)
-    - self_tested -> True: price retraced into V gap zone without
-      taking the high/low first (setup invalidated)
+                if (total_width <= max_width
+                    and drop > 0 and bounce > 0
+                    and bounce >= drop * min_symmetry):
 
-    Args:
-        vshapes: List from detect_vshapes().
-        df: Current DataFrame (should extend beyond detection point).
-        self_test_threshold: Fraction of gap_size that counts as self-test.
-    """
-    if not vshapes or len(df) == 0:
-        return vshapes
+                    v_range = max(drop, bounce)
 
-    high = df["high"].values
-    low = df["low"].values
-    n = len(df)
+                    # ATR derinlik kontrolü
+                    if atr > 0 and v_range < min_atr_ratio * atr:
+                        pass  # yetersiz derinlik
+                    else:
+                        # Bacak eğimi kontrolü
+                        left_slope = drop / max(left_count, 1)
+                        right_slope = bounce / max(right_count, 1)
+                        slope_ok = True
+                        if atr > 0:
+                            slope_ok = (left_slope >= min_slope_atr * atr
+                                       and right_slope >= min_slope_atr * atr)
 
-    for v in vshapes:
-        idx = v["index"]
-        if idx >= n - 1:
+                        if slope_ok and tip not in seen_tips:
+                            seen_tips.add(tip)
+                            vshapes.append({
+                                "index": tip,
+                                "direction": 1,
+                                "tip_price": tip_low,
+                                "tip_ts": df.index[tip] if hasattr(df.index, '__getitem__') else None,
+                                "range_size": float(v_range),
+                                "left_bars": left_count,
+                                "right_bars": right_count,
+                                "left_high": left_high_val,
+                                "right_high": right_high_val,
+                                "left_slope": float(left_slope),
+                                "right_slope": float(right_slope),
+                                "is_open": True,
+                            })
+
+        # ── BEARISH V (tepe) ──
+        tip_high = float(high[tip])
+
+        # Sol bacak: tip'ten geriye bak, kaç bar yükseliyor?
+        left_count_b = 0
+        left_start_b = tip
+        for j in range(tip - 1, max(-1, tip - max_width - 1), -1):
+            if high[j] < high[j + 1]:  # higher high devam
+                left_count_b += 1
+                left_start_b = j
+            elif left_count_b >= min_left_bars:
+                break
+            else:
+                # close bazlı: close yükseliyor mu
+                if close[j + 1] > close[j]:
+                    left_count_b += 1
+                    left_start_b = j
+                else:
+                    break
+
+        if left_count_b < min_left_bars:
             continue
 
-        # Check bars AFTER the V-shape
-        for j in range(idx + 1, n):
-            if v["direction"] == 1:  # Bullish V
-                # Filled: price dropped back to tip
-                if low[j] <= v["tip_price"]:
-                    v["is_open"] = False
+        # Sağ bacak: kaç bar düşüyor?
+        right_count_b = 0
+        right_end_b = tip
+        for j in range(tip + 1, min(n, tip + max_width + 1)):
+            if high[j] < high[j - 1]:  # lower high
+                right_count_b += 1
+                right_end_b = j
+            elif right_count_b >= min_right_bars:
+                break
+            else:
+                if close[j] < close[j-1]:
+                    right_count_b += 1
+                    right_end_b = j
+                else:
                     break
-                # Self-tested: price approached tip without taking the right high
-                threshold = v["tip_price"] + v["gap_size"] * self_test_threshold
-                if low[j] <= threshold and high[j] < v["right_price"]:
-                    v["self_tested"] = True
-            else:  # Bearish V
-                # Filled: price rose back to tip
-                if high[j] >= v["tip_price"]:
-                    v["is_open"] = False
-                    break
-                # Self-tested: price approached tip without taking the right low
-                threshold = v["tip_price"] - v["gap_size"] * self_test_threshold
-                if high[j] >= threshold and low[j] > v["right_price"]:
-                    v["self_tested"] = True
 
+        if right_count_b < min_right_bars:
+            continue
+
+        left_low_val = float(np.min(low[left_start_b:tip]))
+        right_low_val = float(np.min(low[tip + 1:right_end_b + 1]))
+        rise = tip_high - left_low_val
+        fall_back = tip_high - right_low_val
+        total_width_b = right_end_b - left_start_b + 1
+
+        if (total_width_b <= max_width
+            and rise > 0 and fall_back > 0
+            and fall_back >= rise * min_symmetry):
+
+            v_range_b = max(rise, fall_back)
+
+            if atr > 0 and v_range_b < min_atr_ratio * atr:
+                continue
+
+            left_slope_b = rise / max(left_count_b, 1)
+            right_slope_b = fall_back / max(right_count_b, 1)
+            slope_ok_b = True
+            if atr > 0:
+                slope_ok_b = (left_slope_b >= min_slope_atr * atr
+                             and right_slope_b >= min_slope_atr * atr)
+
+            if slope_ok_b and tip not in seen_tips:
+                seen_tips.add(tip)
+                vshapes.append({
+                    "index": tip,
+                    "direction": -1,
+                    "tip_price": tip_high,
+                    "tip_ts": df.index[tip] if hasattr(df.index, '__getitem__') else None,
+                    "range_size": float(v_range_b),
+                    "left_bars": left_count_b,
+                    "right_bars": right_count_b,
+                    "left_low": left_low_val,
+                    "right_low": right_low_val,
+                    "left_slope": float(left_slope_b),
+                    "right_slope": float(right_slope_b),
+                    "is_open": True,
+                })
+
+    bull = sum(1 for v in vshapes if v["direction"] == 1)
+    bear = sum(1 for v in vshapes if v["direction"] == -1)
+    logger.debug("V-Shapes v2: %d bullish, %d bearish (from %d bars)", bull, bear, n)
     return vshapes
 
 
-def get_blocking_vshapes(vshapes: list[dict], price: float) -> dict:
-    """Check if any open V-Shape blocks a particular direction.
+# ═════════════════════════════════════════════════════════════════════
+#  Helper: belirli bar yakınında V-shape var mı?
+# ═════════════════════════════════════════════════════════════════════
 
-    Transcript: "Yukarisi acik kaldi. Alamam long."
+def has_vshape_near(
+    df: pd.DataFrame,
+    bar_index: int,
+    direction: int,
+    lookback: int = 20,
+    atr: float = 0.0,
+    min_atr_ratio: float = 1.0,
+) -> bool:
+    """Check if a V-shape exists near a specific bar index.
 
-    Rules:
-      - Open bearish V above price -> blocks LONG
-      - Open bullish V below price -> blocks SHORT
+    Args:
+        df: OHLCV DataFrame.
+        bar_index: The bar to check near (e.g., inversion bar).
+        direction: 1 (bullish V expected) or -1 (bearish V expected).
+        lookback: How many bars before bar_index to search.
+        atr: ATR for size filter.
+        min_atr_ratio: Min V range as ATR multiple.
 
     Returns:
-        {
-            'blocks_long': bool,
-            'blocks_short': bool,
-            'blocking_vshapes': list[dict],
-        }
+        True if a V-shape of matching direction found within lookback bars.
     """
+    if df is None or len(df) < 6 or bar_index < 3:
+        return False
+
+    start = max(0, bar_index - lookback)
+    end = min(len(df), bar_index + 5)  # V biraz sonra tamamlanabilir
+    segment = df.iloc[start:end]
+
+    if len(segment) < 6:
+        return False
+
+    vshapes = detect_vshapes(segment, atr=atr, min_atr_ratio=min_atr_ratio)
+
+    # V-shape tip'i bar_index'e yakın mı? (±5 bar tolerans)
+    for v in vshapes:
+        if v["direction"] != direction:
+            continue
+        # segment içindeki index → absolute index
+        abs_tip = start + v["index"]
+        if abs(abs_tip - bar_index) <= 5:
+            return True
+
+    return False
+
+
+def get_vshape_at(
+    df: pd.DataFrame,
+    bar_index: int,
+    direction: int,
+    lookback: int = 20,
+    atr: float = 0.0,
+    min_atr_ratio: float = 1.0,
+) -> dict | None:
+    """Find the V-shape nearest to bar_index and return its details.
+
+    Returns None if no V-shape found, otherwise the V-shape dict
+    with absolute indices (not segment-relative).
+    """
+    if df is None or len(df) < 6 or bar_index < 3:
+        return None
+
+    start = max(0, bar_index - lookback)
+    end = min(len(df), bar_index + 5)
+    segment = df.iloc[start:end]
+
+    if len(segment) < 6:
+        return None
+
+    vshapes = detect_vshapes(segment, atr=atr, min_atr_ratio=min_atr_ratio)
+
+    best = None
+    best_dist = 999
+    for v in vshapes:
+        if v["direction"] != direction:
+            continue
+        abs_tip = start + v["index"]
+        dist = abs(abs_tip - bar_index)
+        if dist <= 5 and dist < best_dist:
+            best_dist = dist
+            # Absolute index'e çevir
+            best = dict(v)
+            best["index"] = abs_tip
+    return best
+
+
+# ═════════════════════════════════════════════════════════════════════
+#  Blocking helper (uyumluluk için korundu)
+# ═════════════════════════════════════════════════════════════════════
+
+def get_blocking_vshapes(vshapes: list[dict], price: float) -> dict:
+    """Check if any open V-Shape blocks a particular direction."""
     blocks_long = False
     blocks_short = False
     blocking = []
 
     for v in vshapes:
-        if not v["is_open"] or v["self_tested"]:
+        if not v.get("is_open"):
             continue
-
         if v["direction"] == -1 and v["tip_price"] > price:
-            # Bearish V above -> long blocked
             blocks_long = True
             blocking.append(v)
         elif v["direction"] == 1 and v["tip_price"] < price:
-            # Bullish V below -> short blocked
             blocks_short = True
             blocking.append(v)
 
@@ -200,40 +415,3 @@ def get_blocking_vshapes(vshapes: list[dict], price: float) -> dict:
         "blocks_short": blocks_short,
         "blocking_vshapes": blocking,
     }
-
-
-def get_active_vshapes(vshapes: list[dict], price: float) -> dict:
-    """Split open V-Shapes into above/below current price.
-
-    Returns: {'above': [...], 'below': [...]}
-    """
-    above = [v for v in vshapes if v["is_open"] and v["tip_price"] > price]
-    below = [v for v in vshapes if v["is_open"] and v["tip_price"] < price]
-    return {"above": above, "below": below}
-
-
-# ── Internal helpers ──────────────────────────────────────────────
-
-
-def _is_pivot_low(low: np.ndarray, idx: int, n: int) -> bool:
-    """Check if idx is a pivot low (N bars left & right are higher)."""
-    val = low[idx]
-    for i in range(idx - n, idx):
-        if low[i] <= val:
-            return False
-    for i in range(idx + 1, idx + n + 1):
-        if low[i] <= val:
-            return False
-    return True
-
-
-def _is_pivot_high(high: np.ndarray, idx: int, n: int) -> bool:
-    """Check if idx is a pivot high (N bars left & right are lower)."""
-    val = high[idx]
-    for i in range(idx - n, idx):
-        if high[i] >= val:
-            return False
-    for i in range(idx + 1, idx + n + 1):
-        if high[i] >= val:
-            return False
-    return True

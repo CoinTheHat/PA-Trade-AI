@@ -20,6 +20,7 @@ def main():
     p.add_argument("--days", type=int, default=365, help="Days of history")
     p.add_argument("--btc-15m", action="store_true", help="Also create BTC 15m CSV (for altcoin btc_trend)")
     p.add_argument("--force", action="store_true", help="Re-download even if file exists")
+    p.add_argument("--exchange", default="binance", help="Exchange for data (default: binance)")
     args = p.parse_args()
 
     pairs = [p.strip() for p in args.pairs.split(",")]
@@ -40,7 +41,7 @@ def main():
         print(f"\n{'='*50}")
         print(f"Downloading {pair} 1m {args.days}d...")
         print(f"{'='*50}")
-        df = fetch_ohlcv(pair, "1m", args.days, futures=True)
+        df = fetch_ohlcv(pair, "1m", args.days, futures=True, exchange_id=args.exchange)
         df.to_csv(out_path)
         print(f"Saved: {out_path} ({len(df)} bars)")
 

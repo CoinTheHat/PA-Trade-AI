@@ -41,6 +41,7 @@ from strategies.algola_entries import (
     match_ifvg_entry,
     match_po3_amd,
     match_vshape_entry,
+    match_vshape_extreme,
 )
 
 logger = get_logger(__name__)
@@ -160,7 +161,8 @@ CONCEPT_SCORES = {
     "sweep_mss":          72,   # Sweep + MSS + FVG — core ICT model (NEW)
     "ifvg_entry":         75,   # Inversion FVG — base 75
     "po3_amd":            72,   # Power of 3 / AMD — Accumulation-Manipulation-Distribution (NEW)
-    "vshape_entry":       72,   # V-Shape + HTF zone confluence entry (NEW)
+    "vshape_entry":       72,   # V-Shape + HTF zone confluence entry (disabled)
+    "vshape_extreme":     74,   # FVG fail → V-shape → V-shape FVG entry (NEW)
 }
 
 # Concepts that already include certain features — skip double-counting bonuses
@@ -173,6 +175,7 @@ _SKIP_BONUS = {
     "ifvg_entry": {"zone_confluence"},  # IFVG zone IS the concept
     "po3_amd": {"zone_confluence", "displacement", "recent_sweep"},  # PO3 has its own scoring
     "vshape_entry": {"zone_confluence"},  # HTF zone confluence IS the concept
+    "vshape_extreme": {"zone_confluence"},  # V-shape FVG IS the concept
 }
 
 _MAX_BONUS = 25  # Maximum total bonus on top of base score (was 20, raised for engulfing+ZQ bonuses)
@@ -249,6 +252,14 @@ _CONCEPT_WEIGHTS = {
         "btc_conflict": -3, "mtf_against": -2,
         "ranging": -2, "wrong_pd": -1, "no_sweep": 0,
     },
+    "vshape_extreme": {
+        "htf_trend": 2, "mtf_trend": 2, "ltf_trend": 3,
+        "recent_sweep": 3,
+        "premium_discount": 3,
+        "counter_trend": -3,      # DEBUG: penalty, not reject — reversal konsepti
+        "btc_conflict": -3, "mtf_against": -4,
+        "ranging": -3, "wrong_pd": -1, "no_sweep": 0,
+    },
 }
 _DEFAULT_WEIGHTS = {
     "htf_trend": 3, "mtf_trend": 2, "ltf_trend": 2,
@@ -313,6 +324,7 @@ class PAEngine:
             "sweep_mss": lambda z, d, c, p, a: match_sweep_mss(z, d, c, p, a, _self),
             "ifvg_entry": lambda z, d, c, p, a: match_ifvg_entry(z, d, c, p, a, _self),
             "vshape_entry": lambda z, d, c, p, a: match_vshape_entry(z, d, c, p, a, _self),
+            "vshape_extreme": lambda z, d, c, p, a: match_vshape_extreme(z, d, c, p, a, _self),
             # "po3_amd": disabled — 240d backtest: -225R, %47 WR
         }
         # Aliases: config-level concept IDs → PA engine IDs
@@ -1591,6 +1603,15 @@ class PAEngine:
         zs = match.primary_zone.zone_score
         breakdown["zone_quality"] = zs
 
+        # displacement_ob debug fields → score_breakdown for backtest analysis
+        if concept == "displacement_ob":
+            meta = match.metadata or {}
+            for _dbg_key in ("body_atr", "disp_entry_depth", "disp_age",
+                             "confirm_type", "price_dist_atr", "risk_atr",
+                             "sl_pct_calc", "entry_zone_width_atr"):
+                if _dbg_key in meta:
+                    breakdown[_dbg_key] = meta[_dbg_key]
+
         # OB volume strength: log
         z = match.primary_zone
         if z.zone_type == "ob" and hasattr(z, "strength") and z.strength is not None:
@@ -1623,6 +1644,12 @@ class PAEngine:
         breakdown["confirm"] = match.confirmation_type or "none"
         _hard_reject = None
 
+        # ── Near-miss concepts: entire concept routed to near-miss tracking ──
+        _nearmiss_concepts = self.config.get("_nearmiss_concepts", [])
+        if concept in _nearmiss_concepts:
+            _hard_reject = f"nearmiss_concept_{concept}"
+            breakdown["nearmiss_concept"] = concept
+
         # ── Near-miss pairs: produce signal but hard reject → near-miss tracking ──
         _nearmiss_pairs = self.config.get("_nearmiss_pairs", [])
         if pair in _nearmiss_pairs:
@@ -1632,7 +1659,7 @@ class PAEngine:
         # Hard reject: zone_touch for ob_retest/fvg_retrace has 0% WR
         # sweep_mss whitelisted: 15m zone_touch +10R/3wk, +0.29R/trade (live near-miss data)
         if match.confirmation_type == "zone_touch":
-            if concept not in ("displacement_ob", "liq_sweep_cisd", "fvg_poi_anchored", "sweep_mss"):
+            if concept not in ("displacement_ob", "liq_sweep_cisd", "fvg_poi_anchored", "vshape_extreme", "sweep_mss"):
                 _hard_reject = "zone_touch_no_confirm"
 
         # ── Counter-trend + pinbar = penalty (not hard reject) ──

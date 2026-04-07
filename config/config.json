@@ -11,7 +11,13 @@
     "_vshape_min_atr_ratio": 2.0,
     "_vshape_max_retrace_ratio": 0.3,
     "_vshape_min_zone_visits": 2,
-    "_nearmiss_pairs": ["PEPE/USDT"],
+    "_vshape_entry_method": "tip",
+    "_nearmiss_concepts": [
+        "displacement_ob"
+    ],
+    "_nearmiss_pairs": [
+        "PEPE/USDT"
+    ],
     "_ifvg_min_inv_quality_atr": 0.0,
     "strategy_mode": "pa",
     "strategy_allowlist": [],

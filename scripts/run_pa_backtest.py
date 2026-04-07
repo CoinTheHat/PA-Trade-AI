@@ -142,12 +142,16 @@ def parse_args() -> argparse.Namespace:
                     help="Displacement entry depth into body (0=open, 0.15=15%% deeper). Default: 0")
     p.add_argument("--ifvg-entry-depth", type=float, default=None,
                     help="IFVG entry depth (0=edge, 0.25=shallow, 0.5=CE, 0.75=deep). Default: 0.5")
+    p.add_argument("--ifvg-entry-method", default=None, choices=["depth", "ob_entry", "fvg_c2_mid", "inv_high"],
+                    help="IFVG entry method: depth=0.85 depth, ob_entry=inv candle open, fvg_c2_mid=FVG displacement candle midpoint, inv_high=inv candle high/low")
     p.add_argument("--confirm-bars", type=int, default=0,
                     help="Confirmation bars before entry (0=disabled, N=wait up to N 15m bars for directional close)")
     p.add_argument("--pd-reject", action="store_true",
                     help="Hard reject wrong P/D trades (short in discount, long in premium)")
     p.add_argument("--no-1h-zones", action="store_true",
                     help="Skip signals from 1h zones (aligned with live 1h→near-miss)")
+    p.add_argument("--vsex-entry-method", default=None, choices=["tip", "fvg"],
+                    help="vshape_extreme entry method: tip=V-shape edge (default), fvg=FVG in V-shape bounce leg")
     return p.parse_args()
 
 
@@ -457,12 +461,18 @@ def main() -> None:
     if args.ifvg_entry_depth is not None:
         config["_ifvg_entry_depth"] = args.ifvg_entry_depth
         print(f"  IFVG entry depth: {args.ifvg_entry_depth} (0=edge, 0.25=shallow, 0.5=CE, 0.75=deep)")
+    if args.ifvg_entry_method is not None:
+        config["_ifvg_entry_method"] = args.ifvg_entry_method
+        print(f"  IFVG entry method: {args.ifvg_entry_method}")
     if getattr(args, "pd_reject", False):
         config["_pd_reject"] = True
         print("  P/D Hard Reject: ON (short in discount, long in premium = REJECT)")
     if getattr(args, "no_1h_zones", False):
         config["_no_1h_zones"] = True
         print("  No 1H Zones: ON (skip signals from 1h zones, aligned with live)")
+    if getattr(args, "vsex_entry_method", None) is not None:
+        config["_vshape_entry_method"] = args.vsex_entry_method
+        print(f"  VSEX entry method: {args.vsex_entry_method} (tip=V-edge, fvg=bounce-leg FVG)")
 
     # BTC 4H for altcoin correlation filter (parity with live scan_pair)
     # Live builds BTC 4H from 15m via resample_ohlcv — do the same here.

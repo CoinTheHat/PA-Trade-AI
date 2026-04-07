@@ -260,7 +260,8 @@ def get_active_fvgs(df: pd.DataFrame, lookback: int = 100) -> list[dict]:
 # ── IFVG (Inversion Fair Value Gap) Detection ──────────────────────
 
 
-def detect_ifvg(df: pd.DataFrame, min_atr_mult: float = 0.25) -> pd.DataFrame:
+def detect_ifvg(df: pd.DataFrame, min_atr_mult: float = 0.25,
+                min_penetration_atr: float = 0.0) -> pd.DataFrame:
     """Detect Inversion Fair Value Gaps.
 
     An IFVG is a standard FVG that has been **invalidated** by price closing
@@ -269,6 +270,11 @@ def detect_ifvg(df: pd.DataFrame, min_atr_mult: float = 0.25) -> pd.DataFrame:
       - Bearish FVG (resistance) closed above →  Bullish IFVG (support / long zone)
 
     Requires ``detect_fvg()`` to have run first (uses fvg/fvg_top/fvg_bottom).
+
+    Args:
+        min_penetration_atr: Minimum penetration beyond FVG edge in ATR units.
+            0.0 = any close beyond edge counts (legacy).
+            0.3 = close must exceed edge by 0.3*ATR to confirm real break.
 
     Adds columns:
         ifvg       (int):   1 = bullish IFVG (long), -1 = bearish IFVG (short), 0 = none
@@ -328,7 +334,8 @@ def detect_ifvg(df: pd.DataFrame, min_atr_mult: float = 0.25) -> pd.DataFrame:
         for idx, direction, top, bottom in active:
             if direction == 1:
                 # Bullish FVG → becomes Bearish IFVG when close < bottom
-                if close[i] < bottom:
+                penetration = bottom - close[i]
+                if close[i] < bottom and penetration >= min_penetration_atr * atr[i]:
                     # INVERTED! Bullish FVG → Bearish IFVG (short zone)
                     ifvg[idx] = -1  # short zone
                     ifvg_top_arr[idx] = top
@@ -337,7 +344,8 @@ def detect_ifvg(df: pd.DataFrame, min_atr_mult: float = 0.25) -> pd.DataFrame:
                     continue  # consumed, don't track anymore
             else:
                 # Bearish FVG → becomes Bullish IFVG when close > top
-                if close[i] > top:
+                penetration = close[i] - top
+                if close[i] > top and penetration >= min_penetration_atr * atr[i]:
                     # INVERTED! Bearish FVG → Bullish IFVG (long zone)
                     ifvg[idx] = 1  # long zone
                     ifvg_top_arr[idx] = top

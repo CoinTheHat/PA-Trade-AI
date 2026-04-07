@@ -486,6 +486,7 @@ def match_displacement_ob(
 
             # SL: structural (1H/4H swing) like other strategies
             # Create a temporary zone object for _structural_sl
+            body = abs(disp["close"] - disp["open"])
             disp_zone = type("Zone", (), {
                 "zone_type": "displacement_ob",
                 "direction": dir_int,
@@ -495,11 +496,11 @@ def match_displacement_ob(
                 "timeframe": tf_key,
                 "age": disp_age,
             })()
-            
+
             # Must have impulse and retest (prevent fading momentum directly)
             if not pa_engine._has_impulse_and_retest(df, disp_zone, atr, min_away_mult=1.0):
                 continue
-                
+
             sl = pa_engine._structural_sl(direction, entry, disp_zone, df_dict, ctx, atr,
                                           concept_name="displacement_ob")
             if sl is None:
@@ -507,6 +508,11 @@ def match_displacement_ob(
             risk = abs(entry - sl)
             if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
                 continue
+
+            # ── Debug metadata for backtest analysis ──
+            body_atr = round(body / atr, 2) if atr > 0 else 0
+            price_dist_atr = round(abs(price - entry) / atr, 2) if atr > 0 else 0
+            risk_atr = round(risk / atr, 2) if atr > 0 else 0
 
             # DOL targets
             htf_df = df_dict.get(ctx.get("htf"))
@@ -567,9 +573,17 @@ def match_displacement_ob(
                 metadata={
                     "entry_method": "DISPLACEMENT_OB",
                     "body_ratio": disp["body_ratio"],
+                    "body_atr": body_atr,
+                    "disp_entry_depth": disp_entry_depth,
+                    "disp_age": disp_age,
+                    "confirm_type": confirm,
                     "has_msb": has_msb,
                     "has_fvg": has_fvg,
                     "has_sweep": has_sweep,
+                    "price_dist_atr": price_dist_atr,
+                    "risk_atr": risk_atr,
+                    "entry_zone_width_atr": 0.6,
+                    "sl_pct_calc": round(risk / entry * 100, 3) if entry > 0 else 0,
                 },
             ))
 
@@ -1560,6 +1574,22 @@ def match_ifvg_entry(
             logger.debug("IFVG_DBG: %s %s SKIP cluster — not singular FVG", _pair, direction)
             continue
 
+        # ── Filter 3b: V-Shape at inversion (5-candle pattern) ──
+        # SUI/DOGE problem: 1-bar spike through FVG = fake inversion
+        # Real inversion needs multi-bar V-shape movement
+        from core.vshape_detector import has_vshape_near
+        _src = ifvg.source_data or {}
+        _inv_bar_idx = _src.get("inv_bar")
+        # V-shape direction: bullish FVG inverted → bearish move → check bearish V
+        # bearish FVG inverted → bullish move → check bullish V
+        _vs_dir = -dir_int  # opposite of IFVG direction = inversion move direction
+        _has_vs = has_vshape_near(retest_df, _inv_bar_idx, _vs_dir, lookback=15,
+                                  atr=atr, min_atr_ratio=0.5)
+        if not _has_vs:
+            logger.debug("IFVG_DBG: %s %s SKIP no V-shape at inversion (inv_bar=%s)",
+                         _pair, direction, _inv_bar_idx)
+            continue
+
         # ── Filter 4: Price proximity ──
         if not pa_engine._price_in_zone(price, ifvg, atr, 2.0):
             continue
@@ -1574,12 +1604,51 @@ def match_ifvg_entry(
             continue
 
         # ── Entry calculation ──
+        ifvg_entry_method = pa_engine.config.get("_ifvg_entry_method")  # None = default depth
         ifvg_entry_depth = pa_engine.config.get("_ifvg_entry_depth", 0.85)
         ifvg_height = abs(ifvg.top - ifvg.bottom)
-        if dir_int == 1:
-            entry = ifvg.top - ifvg_height * ifvg_entry_depth
+
+        if ifvg_entry_method == "inv_high":
+            # Method D: Inversion candle high/low entry
+            # SHORT → inv candle high (daha yukarıdan giriş)
+            # LONG  → inv candle low  (daha aşağıdan giriş)
+            _src = ifvg.source_data or {}
+            _inv = _src.get("inv_bar")
+            if _inv is not None and _inv < len(retest_df):
+                _inv_c = retest_df.iloc[_inv]
+                if dir_int == -1:  # SHORT
+                    entry = float(_inv_c["high"])
+                else:  # LONG
+                    entry = float(_inv_c["low"])
+            else:
+                entry = (ifvg.top - ifvg_height * ifvg_entry_depth) if dir_int == 1 \
+                    else (ifvg.bottom + ifvg_height * ifvg_entry_depth)
+        elif ifvg_entry_method == "ob_entry":
+            # Method A: V-shape OB entry — inversion mumunun open'ından giriş
+            _src = ifvg.source_data or {}
+            _inv = _src.get("inv_bar")
+            if _inv is not None and _inv < len(retest_df):
+                entry = float(retest_df.iloc[_inv]["open"])
+            else:
+                entry = (ifvg.top - ifvg_height * ifvg_entry_depth) if dir_int == 1 \
+                    else (ifvg.bottom + ifvg_height * ifvg_entry_depth)
+        elif ifvg_entry_method == "fvg_c2_mid":
+            # Method B: FVG c2 (displacement mumu) midpoint — (high+low)/2
+            # fvg_idx = c2 bar index (orta mum, FVG'yi yaratan displacement mumu)
+            _src = ifvg.source_data or {}
+            _fvg_idx = _src.get("fvg_idx")
+            if _fvg_idx is not None and 0 <= _fvg_idx < len(retest_df):
+                _c2 = retest_df.iloc[_fvg_idx]
+                entry = (float(_c2["high"]) + float(_c2["low"])) / 2
+            else:
+                entry = (ifvg.top - ifvg_height * ifvg_entry_depth) if dir_int == 1 \
+                    else (ifvg.bottom + ifvg_height * ifvg_entry_depth)
         else:
-            entry = ifvg.bottom + ifvg_height * ifvg_entry_depth
+            # Default: depth-based (mevcut 0.85) — hiçbir şey değişmez
+            if dir_int == 1:
+                entry = ifvg.top - ifvg_height * ifvg_entry_depth
+            else:
+                entry = ifvg.bottom + ifvg_height * ifvg_entry_depth
 
         # ── SL ──
         sl = pa_engine._structural_sl(direction, entry, ifvg, df_dict, ctx, atr,
@@ -1686,7 +1755,7 @@ def match_ifvg_entry(
             base_score=CONCEPT_SCORES.get("ifvg_entry", 72),
             trigger_reason=f"IFVG @ {entry:.2f} ({ifvg.timeframe}) [{confirm}]",
             metadata={
-                "entry_method": "IFVG_ENTRY",
+                "entry_method": ifvg_entry_method or "depth",
                 "ifvg_entry_depth": ifvg_entry_depth,
                 "ifvg_age": ifvg.age,
                 "has_sweep": has_sweep,
@@ -1837,7 +1906,7 @@ def match_vshape_entry(
       - "Old low'a satacagiz. O kadar hicbir sey istemiyoruz marketten."
     """
     from core.pa_engine import ConceptMatch, CONCEPT_SCORES
-    from core.vshape_detector import detect_vshapes, update_vshape_states, get_blocking_vshapes
+    from core.vshape_detector import detect_vshapes, get_blocking_vshapes
     from core.fvg_detector import check_cascade_failure
 
     matches = []
@@ -1857,16 +1926,16 @@ def match_vshape_entry(
     fvg_entry_depth = pa_engine.config.get("_fvg_entry_depth", 0.85)
 
     # ── Step 0: Detect V-Shapes on LTF ──
-    ltf_vshapes = detect_vshapes(ltf_df, atr, min_move_ratio=vshape_min_atr)
-    update_vshape_states(ltf_vshapes, ltf_df)
+    ltf_vshapes = detect_vshapes(ltf_df, atr, min_atr_ratio=vshape_min_atr)
+    # update_vshape_states removed — detect_vshapes returns is_open=True by default
     blocking = get_blocking_vshapes(ltf_vshapes, price)
 
     # Also detect on MTF for stronger signals
     mtf_atr = calc_atr(mtf_df, 14) if mtf_df is not None and len(mtf_df) >= 14 else atr
     mtf_vshapes = []
     if mtf_df is not None and len(mtf_df) >= 10:
-        mtf_vshapes = detect_vshapes(mtf_df, mtf_atr, min_move_ratio=vshape_min_atr)
-        update_vshape_states(mtf_vshapes, mtf_df)
+        mtf_vshapes = detect_vshapes(mtf_df, mtf_atr, min_atr_ratio=vshape_min_atr)
+        # update_vshape_states removed
         mtf_blocking = get_blocking_vshapes(mtf_vshapes, price)
         if mtf_blocking["blocks_long"]:
             blocking["blocks_long"] = True
@@ -2180,3 +2249,295 @@ def _check_session_open(zone, df_dict: dict, ctx: dict) -> bool:
             if zone.bottom <= open_price <= zone.top:
                 return True
     return False
+
+
+# ── NEW STRATEGY 11: V-Shape Extreme ─────────────────────────────
+
+
+def match_vshape_extreme(
+    zones: list, df_dict: dict, ctx: dict,
+    price: float, atr: float,
+    pa_engine,
+) -> list:
+    """VSHAPE_EXTREME: FVG fail → V-shape → V-shape FVG'sinden entry.
+
+    Konsept:
+      1. Bir FVG oluşur
+      2. Fiyat o FVG'yi close ile kırar (fail / inversion)
+      3. Kırılma hareketi V-shape oluşturur
+      4. V-shape'in sağ bacağında yeni FVG oluşur
+      5. Fiyat geri gelip bu yeni FVG'yi test eder → ENTRY
+      6. SL: yeni FVG'nin dışı
+
+    Mevcut IFVG'den farkı:
+      - IFVG: orijinal FVG zone'undan giriyor
+      - Bu: V-shape'in yarattığı YENİ FVG'den giriyor
+    """
+    from core.pa_engine import ConceptMatch, CONCEPT_SCORES
+    from core.fvg_detector import get_active_fvgs
+
+    matches = []
+    ltf_df = df_dict.get(ctx["ltf"])
+    mtf_df = df_dict.get(ctx["mtf"])
+    htf_df = df_dict.get(ctx.get("htf"))
+    if ltf_df is None or len(ltf_df) < 30:
+        return matches
+
+    _pair = ctx.get("pair", "?")
+    bar_high = float(ltf_df["high"].iloc[-1])
+    bar_low = float(ltf_df["low"].iloc[-1])
+
+    fvg_entry_depth = pa_engine.config.get("_fvg_entry_depth", 0.85)
+    vshape_entry_method = pa_engine.config.get("_vshape_entry_method", "tip")
+
+    high = ltf_df["high"].values
+    low = ltf_df["low"].values
+    close = ltf_df["close"].values
+    opens = ltf_df["open"].values
+    n = len(ltf_df)
+
+    # ── Step 1: Find FVGs that were closed through (inverted) ──
+    # Use IFVG columns from detect_ifvg() — these mark FVGs where close broke through
+    if "ifvg" not in ltf_df.columns:
+        return matches
+
+    ifvg_vals = ltf_df["ifvg"].values if "ifvg" in ltf_df.columns else np.zeros(n)
+    ifvg_top_v = ltf_df["ifvg_top"].values if "ifvg_top" in ltf_df.columns else np.full(n, np.nan)
+    ifvg_bot_v = ltf_df["ifvg_bottom"].values if "ifvg_bottom" in ltf_df.columns else np.full(n, np.nan)
+    ifvg_inv_v = ltf_df["ifvg_inv_bar"].values if "ifvg_inv_bar" in ltf_df.columns else np.zeros(n, dtype=int)
+
+    fvg_vals = ltf_df["fvg"].values if "fvg" in ltf_df.columns else np.zeros(n)
+    fvg_top = ltf_df["fvg_top"].values if "fvg_top" in ltf_df.columns else np.full(n, np.nan)
+    fvg_bot = ltf_df["fvg_bottom"].values if "fvg_bottom" in ltf_df.columns else np.full(n, np.nan)
+    fvg_mit = ltf_df["fvg_mitigated"].values if "fvg_mitigated" in ltf_df.columns else np.zeros(n, dtype=bool)
+
+    # Scan all bars in window (same as other concepts)
+    for fi in range(max(0, n - 200), n):
+        # Look for IFVG (= FVG that was inverted by close)
+        if ifvg_vals[fi] == 0 or np.isnan(ifvg_top_v[fi]):
+            continue
+
+        orig_dir = -int(ifvg_vals[fi])  # IFVG direction is flipped: ifvg=1 means orig was bearish
+        orig_top = float(ifvg_top_v[fi])
+        orig_bot = float(ifvg_bot_v[fi])
+        inv_bar = int(ifvg_inv_v[fi])
+
+        if inv_bar <= fi or inv_bar >= n:
+            continue
+
+        # ── Step 3: V-shape after inversion ──
+        # Look for V-shape in bars after inversion
+        vs_window = 20
+        vs_end = min(n, inv_bar + vs_window)
+        if vs_end - inv_bar < 4:
+            continue
+
+        seg_h = high[inv_bar:vs_end]
+        seg_l = low[inv_bar:vs_end]
+        seg_n = len(seg_h)
+
+        if orig_dir == 1:
+            # Bullish FVG failed → price dropped through → look for bullish V (dip + bounce)
+            dip_pos = int(np.argmin(seg_l))
+            if dip_pos < 1 or dip_pos >= seg_n - 1:
+                continue
+            dip_val = float(seg_l[dip_pos])
+            left_high = float(np.max(seg_h[:dip_pos])) if dip_pos > 0 else float(seg_h[0])
+            right_high = float(np.max(seg_h[dip_pos + 1:])) if dip_pos < seg_n - 1 else dip_val
+            drop = left_high - dip_val
+            bounce = right_high - dip_val
+
+            if drop < atr * 0.5 or bounce < drop * 0.4:
+                continue  # too small or no recovery
+
+            # V-shape: short entry at V-shape tepesine geri dönüş
+            trade_dir = "short"
+            trade_dir_int = -1
+
+            # ── Step 4: Zone ──
+            if vshape_entry_method == "fvg":
+                # Bounce leg: upward from dip → bullish FVGs (dir=1)
+                bounce_fvg = _find_fvg_in_range(
+                    ltf_df, inv_bar + dip_pos, vs_end, 1, atr, allow_mitigated=True
+                )
+                if bounce_fvg is None:
+                    continue  # No FVG in bounce leg → skip
+                zone_top = bounce_fvg["top"]
+                zone_bot = bounce_fvg["bottom"]
+                vs_tip_abs = bounce_fvg["index"]
+            else:
+                # tip method: V-shape sağ kenarı (bounce tepesi)
+                zone_top = float(right_high)
+                zone_bot = float(right_high - atr * 0.3)
+                vs_tip_abs = inv_bar + dip_pos
+
+        else:
+            # Bearish FVG failed → price rose through → look for bearish V (top + drop)
+            top_pos = int(np.argmax(seg_h))
+            if top_pos < 1 or top_pos >= seg_n - 1:
+                continue
+            top_val = float(seg_h[top_pos])
+            left_low = float(np.min(seg_l[:top_pos])) if top_pos > 0 else float(seg_l[0])
+            right_low = float(np.min(seg_l[top_pos + 1:])) if top_pos < seg_n - 1 else top_val
+            rise = top_val - left_low
+            fall_back = top_val - right_low
+
+            if rise < atr * 0.5 or fall_back < rise * 0.4:
+                continue
+
+            trade_dir = "long"
+            trade_dir_int = 1
+
+            # ── Step 4: Zone ──
+            if vshape_entry_method == "fvg":
+                # Drop leg: downward from top → bearish FVGs (dir=-1)
+                bounce_fvg = _find_fvg_in_range(
+                    ltf_df, inv_bar + top_pos, vs_end, -1, atr, allow_mitigated=True
+                )
+                if bounce_fvg is None:
+                    continue  # No FVG in drop leg → skip
+                zone_top = bounce_fvg["top"]
+                zone_bot = bounce_fvg["bottom"]
+                vs_tip_abs = bounce_fvg["index"]
+            else:
+                # tip method: V-shape sağ kenarı (drop dibi)
+                zone_top = float(right_low + atr * 0.3)
+                zone_bot = float(right_low)
+                vs_tip_abs = inv_bar + top_pos
+
+        # ── Step 5: Price at V-shape zone now? ──
+        zone_mid = (zone_top + zone_bot) / 2
+
+        dist_pct = abs(price - zone_mid) / price
+        if dist_pct > 0.02:
+            continue
+
+        # Bar touches zone
+        if not (bar_low <= zone_top and bar_high >= zone_bot):
+            continue
+
+        # ── Step 6: Confirmation ──
+        # V-shape oluşumu kendisi teyit, zone_touch yeterli
+        confirm = pa_engine._get_ltf_confirmation(ltf_df, trade_dir_int)
+        if confirm is None:
+            confirm = "zone_touch"  # V-shape = confirmation, zone'a dokunma yeter
+
+        # ── Step 7: Entry at V-shape zone depth ──
+        zone_height = zone_top - zone_bot
+        if trade_dir_int == 1:
+            entry = zone_top - zone_height * fvg_entry_depth
+        else:
+            entry = zone_bot + zone_height * fvg_entry_depth
+
+        # ── Step 8: SL beyond V-shape zone ──
+        from core.pa_engine import Zone
+        temp_zone = Zone(
+            zone_type="vshape",
+            direction=trade_dir_int,
+            top=zone_top,
+            bottom=zone_bot,
+            strength=0.7,
+            age=n - 1 - vs_tip_abs,
+            timeframe=ctx["ltf"],
+        )
+
+        sl = pa_engine._structural_sl(trade_dir, entry, temp_zone, df_dict, ctx, atr,
+                                       concept_name="vshape_extreme")
+        if sl is None:
+            continue
+        risk = abs(entry - sl)
+        if risk <= 0 or risk < atr * 0.15:
+            continue
+        if risk / entry > 0.02:
+            continue
+        if (trade_dir_int == 1 and sl >= entry) or (trade_dir_int == -1 and sl <= entry):
+            continue
+
+        # ── Step 9: TP ──
+        targets = BaseStrategy.find_dol_targets(
+            direction=trade_dir_int, entry_price=entry, risk=risk,
+            ltf_df=ltf_df, mtf_df=mtf_df, atr=atr, min_rr=1.0,
+            htf_df=htf_df,
+        )
+        if not targets:
+            continue
+
+        if len(targets) >= 2:
+            tp1, tp2 = targets[0], targets[1]
+        else:
+            single = targets[0]
+            if abs(single - entry) / risk > 1.5:
+                tp1 = round(entry + risk * 1.5 * trade_dir_int, 8)
+                tp2 = single
+            else:
+                tp1 = single
+                tp2 = round(entry + risk * 2.5 * trade_dir_int, 8)
+        tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk,
+                                     concept_name="vshape_extreme")
+        if rr < 2.0:
+            continue
+
+        logger.debug(
+            "VSEXT_DBG: %s %s PASS entry=%.4f sl=%.4f rr=%.2f "
+            "orig_fvg=%d zone_top=%.4f zone_bot=%.4f confirm=%s",
+            _pair, trade_dir, entry, sl, rr, fi, zone_top, zone_bot, confirm,
+        )
+
+        matches.append(ConceptMatch(
+            concept_name="vshape_extreme",
+            direction=trade_dir,
+            primary_zone=temp_zone,
+            confirmation_type=confirm,
+            entry_price=entry,
+            stop_loss=sl,
+            take_profit=tp_list,
+            risk_reward=rr,
+            base_score=CONCEPT_SCORES.get("vshape_extreme", 74),
+            trigger_reason=f"VSExt @ {entry:.2f} ({ctx['ltf']}) [{confirm}]",
+            metadata={
+                "entry_method": f"VSHAPE_EXTREME_{vshape_entry_method.upper()}",
+                "vshape_entry_method": vshape_entry_method,
+                "orig_fvg_dir": orig_dir,
+                "orig_fvg_top": orig_top,
+                "orig_fvg_bot": orig_bot,
+                "inv_bar": inv_bar,
+                "zone_top": zone_top,
+                "zone_bot": zone_bot,
+            },
+        ))
+
+    return matches
+
+
+def _find_fvg_in_range(df, start_idx, end_idx, direction, atr, allow_mitigated=False):
+    """Find a FVG within a bar range, matching direction.
+
+    allow_mitigated: True for vshape_extreme (sol bacak FVG is already mitigated by V bounce)
+    """
+    if "fvg" not in df.columns:
+        return None
+
+    fvg_vals = df["fvg"].values
+    fvg_top = df["fvg_top"].values
+    fvg_bot = df["fvg_bottom"].values
+    fvg_mit = df["fvg_mitigated"].values
+
+    best = None
+    for i in range(max(0, start_idx), min(len(df), end_idx)):
+        if int(fvg_vals[i]) != direction:
+            continue
+        if not allow_mitigated and fvg_mit[i]:
+            continue
+        if np.isnan(fvg_top[i]):
+            continue
+        fvg_size = abs(fvg_top[i] - fvg_bot[i])
+        if fvg_size < atr * 0.1:
+            continue
+
+        best = {
+            "index": i,
+            "direction": int(fvg_vals[i]),
+            "top": float(fvg_top[i]),
+            "bottom": float(fvg_bot[i]),
+        }
+    return best
