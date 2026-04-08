@@ -1726,15 +1726,18 @@ class MarketScanner:
                 _status_emoji = "\U0001f7e1" if _is_cond else "\U0001f7e2"
                 _status_text = "KO\u015eULLU" if _is_cond else "HAZIR"
 
-                # Grade + size + progress bar
-                if _conf >= 80:
-                    _grade_text = f"\u2b50 M\u00fckemmel ({_conf}/100)"
-                elif _conf >= 65:
-                    _grade_text = f"\U0001f7e1 \u0130yi ({_conf}/100)"
-                elif _conf >= 50:
-                    _grade_text = f"\U0001f7e0 Orta ({_conf}/100)"
-                else:
-                    _grade_text = f"\U0001f534 Zay\u0131f ({_conf}/100)"
+                # Tier + Grade
+                _bd_sig = _sig.confidence_breakdown if hasattr(_sig, 'confidence_breakdown') and _sig.confidence_breakdown else {}
+                if not isinstance(_bd_sig, dict):
+                    try:
+                        import json as _j
+                        _bd_sig = _j.loads(_bd_sig) if isinstance(_bd_sig, str) else {}
+                    except Exception:
+                        _bd_sig = {}
+                _tier = _bd_sig.get("tier", s.get("metadata", {}).get("score_breakdown", {}).get("tier", "?") if isinstance(s.get("metadata"), dict) else "?")
+                _tier_emoji = {"S": "\U0001f451", "A": "\u2b50", "B": "\U0001f7e1", "C": "\U0001f7e0"}.get(_tier, "\u2753")
+                _tier_label = {"S": "S-Tier", "A": "A-Tier", "B": "B-Tier", "C": "C-Tier"}.get(_tier, "?")
+                _grade_text = f"{_tier_emoji} {_tier_label} ({_conf}/100)"
 
                 # Position size from confidence
                 if _conf >= 85:
