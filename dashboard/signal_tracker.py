@@ -450,38 +450,28 @@ class SignalTracker:
             await self._expire_signal(sig)
 
     async def _mark_tp_hit(self, sig: dict, tp_num: int, hit_time, tp_price: float) -> None:
-        """Mark a TP level as hit (half-position logic).
+        """Mark a TP level as hit. PnL in R terms.
 
-        TP1: half position closed at TP1 price, stop moved to entry (breakeven).
-              PnL = TP1 profit / 2.
-        TP2: half was closed at TP1, half now at TP2. PnL = (TP1% + TP2%) / 2.
+        TP1: 1/3 partial at TP1. PnL = tp1_r / 3.
+        TP2: 1/3 at TP1 + 2/3 at TP2. PnL = tp1_r/3 + tp2_r*2/3.
         """
         entry = sig["entry_price"]
-        direction = sig["direction"]
+        sl = sig["stop_loss"]
+        risk = abs(entry - sl)
 
-        if direction == "long":
-            this_tp_pnl = (tp_price - entry) / entry * 100
+        if risk <= 0:
+            pnl_pct = 0.0
+        elif tp_num == 1:
+            tp1_r = min(abs(tp_price - entry) / risk, 0.8)
+            pnl_pct = round(tp1_r / 3, 2)
         else:
-            this_tp_pnl = (entry - tp_price) / entry * 100
-
-        if tp_num == 1:
-            # TP1: 1/3 position closed → PnL is 1/3 of the TP1 gain
-            # (aligned with backtest: 1/3 partial at TP1, 2/3 remaining)
-            pnl_pct = round(this_tp_pnl / 3, 2)
-        else:
-            # TP2+: 1/3 closed at TP1, 2/3 closed at this TP → weighted blend
+            # TP2: 1/3 at TP1 + 2/3 at TP2
             tp_raw = sig["take_profit"]
             tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
-            if tp_list:
-                tp1_price = tp_list[0]
-                if direction == "long":
-                    tp1_pnl = (tp1_price - entry) / entry * 100
-                else:
-                    tp1_pnl = (entry - tp1_price) / entry * 100
-                # 1/3 at TP1 + 2/3 at TP2 (aligned with backtest)
-                pnl_pct = round(tp1_pnl / 3 + this_tp_pnl * 2 / 3, 2)
-            else:
-                pnl_pct = round(this_tp_pnl, 2)
+            tp1_price = tp_list[0] if tp_list else tp_price
+            tp1_r = min(abs(tp1_price - entry) / risk, 0.8)
+            tp2_r = min(abs(tp_price - entry) / risk, 2.5)
+            pnl_pct = round(tp1_r / 3 + tp2_r * 2 / 3, 2)
 
         col = f"tp{tp_num}_hit_at"
         is_shadow = getattr(self, "_is_shadow", False)
@@ -508,16 +498,14 @@ class SignalTracker:
         tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
 
         # BE = TP1 was hit (1/3 partial closed), then price returned to entry.
-        # PnL = TP1 profit / 3  (aligned with backtest: 1/3 partial close)
-        # Always calculate from TP1 — BE by definition means TP1 was hit.
-        pnl_pct = 0.0
-        if tp_list:
+        # PnL in R: tp1_r / 3 (capped at 0.8R)
+        sl = sig["stop_loss"]
+        risk = abs(entry - sl)
+        pnl_pct = 0.27  # default: 0.8R / 3
+        if tp_list and risk > 0:
             tp1 = tp_list[0]
-            if sig["direction"] == "long":
-                tp1_pnl = (tp1 - entry) / entry * 100
-            else:
-                tp1_pnl = (entry - tp1) / entry * 100
-            pnl_pct = round(tp1_pnl / 3, 2)
+            tp1_r = min(abs(tp1 - entry) / risk, 0.8)
+            pnl_pct = round(tp1_r / 3, 2)
 
         is_shadow = getattr(self, "_is_shadow", False)
         status_val = "shadow_be" if is_shadow else "breakeven"
@@ -537,14 +525,8 @@ class SignalTracker:
             logger.error("Failed to mark breakeven: %s", e)
 
     async def _mark_sl_hit(self, sig: dict, hit_time, sl_price: float) -> None:
-        """Mark signal as stopped out."""
-        entry = sig["entry_price"]
-        direction = sig["direction"]
-
-        if direction == "long":
-            pnl_pct = round((sl_price - entry) / entry * 100, 2)
-        else:
-            pnl_pct = round((entry - sl_price) / entry * 100, 2)
+        """Mark signal as stopped out. PnL = -1R always."""
+        pnl_pct = -1.0  # SL = -1R
 
         is_shadow = getattr(self, "_is_shadow", False)
         status_val = "shadow_sl" if is_shadow else "sl_hit"
