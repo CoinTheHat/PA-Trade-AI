@@ -2244,12 +2244,13 @@ class MarketScanner:
                 # Zone will be marked used when signal is actually dispatched to Telegram
                 setup._zone_fp = zone_fp  # save for later marking
 
+                _tier = setup.confidence_breakdown.get("tier", "?") if isinstance(setup.confidence_breakdown, dict) else "?"
                 logger.info(
-                    "SETUP STORED: %s %s zone=[%.4f - %.4f] conf=%d strategy=%s tf=%s/%s/%s",
+                    "SETUP STORED: %s %s zone=[%.4f - %.4f] conf=%d strategy=%s tf=%s/%s/%s tier=%s",
                     setup.pair, setup.direction,
                     setup.entry_zone_low, setup.entry_zone_high,
                     setup.confidence_score, setup.strategy_name,
-                    hierarchy["htf"], hierarchy["mtf"], hierarchy["ltf"],
+                    hierarchy["htf"], hierarchy["mtf"], hierarchy["ltf"], _tier,
                 )
                 return 1  # signal found
 
