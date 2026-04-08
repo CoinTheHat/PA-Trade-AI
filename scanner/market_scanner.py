@@ -3328,14 +3328,8 @@ class MarketScanner:
                     tp2_hit = False
 
                 if tp2_hit:
-                    # TP2: 1/3 at TP1 + 2/3 at TP2 (in % terms)
-                    if direction == "long":
-                        _tp1_pct = (tp1_level - entry) / entry * 100
-                        _tp2_pct = (tp2_level - entry) / entry * 100
-                    else:
-                        _tp1_pct = (entry - tp1_level) / entry * 100
-                        _tp2_pct = (entry - tp2_level) / entry * 100
-                    _pnl = round(_tp1_pct / 3 + _tp2_pct * 2 / 3, 2)
+                    # TP2: 1/3 at TP1 + 2/3 at TP2 (in R terms)
+                    _pnl = round(tp1_r / 3 + tp2_r * 2 / 3, 2)
                     await self.db.execute(
                         """UPDATE filtered_signals
                            SET outcome = 'tp2_hit', outcome_at = NOW(),
@@ -3344,12 +3338,8 @@ class MarketScanner:
                         fs_id, tp2_level, new_highest, _pnl,
                     )
                 elif be_exit:
-                    # BE exit: 1/3 at TP1, 2/3 at entry (in % terms)
-                    if direction == "long":
-                        _tp1_pct = (tp1_level - entry) / entry * 100
-                    else:
-                        _tp1_pct = (entry - tp1_level) / entry * 100
-                    _pnl = round(_tp1_pct / 3, 2)
+                    # BE exit: 1/3 at TP1, 2/3 at entry (in R terms)
+                    _pnl = round(tp1_r / 3, 2)
                     await self.db.execute(
                         """UPDATE filtered_signals
                            SET outcome = 'be_exit', outcome_at = NOW(),
