@@ -816,9 +816,12 @@
             const s = await res.json();
             document.getElementById('s-total').textContent = s.total || 0;
             document.getElementById('s-active').textContent = s.active || 0;
-            document.getElementById('s-tp1').textContent = s.tp1_rate ? s.tp1_rate + '%' : '0%';
-            document.getElementById('s-sl').textContent = s.sl_rate ? s.sl_rate + '%' : '0%';
-            document.getElementById('s-be').textContent = s.be_rate ? s.be_rate + '%' : '0%';
+            const wrEl = document.getElementById('s-tp1');
+            wrEl.innerHTML = `${s.tp1_rate || 0}%<div class="text-[10px] text-gray-500 font-normal mt-0.5">${s.tp2_hits||0} TP2</div>`;
+            const slEl = document.getElementById('s-sl');
+            slEl.innerHTML = `${s.sl_rate || 0}%<div class="text-[10px] text-gray-500 font-normal mt-0.5">${s.sl_hits||0} adet</div>`;
+            const beEl = document.getElementById('s-be');
+            beEl.innerHTML = `${s.be_rate || 0}%<div class="text-[10px] text-gray-500 font-normal mt-0.5">${s.be_hits||0} adet</div>`;
 
             const grossR = s.total_pnl_r || 0;
             const feesR = s.total_fees_r || 0;

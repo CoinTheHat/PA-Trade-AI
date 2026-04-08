@@ -25,7 +25,7 @@ DEDUP_MINUTES = 30
 # Trading fee per side (taker). Total round-trip = 2x this value.
 # Bitget futures taker: 0.0065% (VIP tier), maker: 0%.
 # Conservative: use taker for both sides. Real round-trip = 0.013%.
-FEE_PCT_PER_SIDE = 0.0065
+FEE_PCT_PER_SIDE = 0.06  # Bitget futures taker: 0.06%, maker: 0.02%. Using taker (worst case)
 
 
 class SignalTracker:
