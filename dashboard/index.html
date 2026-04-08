@@ -190,14 +190,17 @@
             <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
                 <div class="text-xs font-semibold tracking-wider text-gray-400 dark:text-gray-400 mb-1">WIN RATE</div>
                 <div id="s-tp1" class="text-2xl font-bold text-brand-green font-mono">-</div>
+                <div id="s-tp1-count" class="text-[10px] text-gray-500 mt-0.5">-</div>
             </div>
             <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
                 <div class="text-xs font-semibold tracking-wider text-gray-400 dark:text-gray-400 mb-1">SL RATE</div>
                 <div id="s-sl" class="text-2xl font-bold text-brand-red font-mono">-</div>
+                <div id="s-sl-count" class="text-[10px] text-gray-500 mt-0.5">-</div>
             </div>
             <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
                 <div class="text-xs font-semibold tracking-wider text-gray-400 dark:text-gray-400 mb-1">BE RATE</div>
                 <div id="s-be" class="text-2xl font-bold text-brand-yellow font-mono">-</div>
+                <div id="s-be-count" class="text-[10px] text-gray-500 mt-0.5">-</div>
             </div>
             <div class="glass rounded-xl border border-surface-border p-4 text-center transition-all duration-200 hover:scale-[1.02]">
                 <div class="text-xs font-semibold tracking-wider text-gray-400 dark:text-gray-400 mb-1">ORT. R:R</div>
@@ -816,12 +819,12 @@
             const s = await res.json();
             document.getElementById('s-total').textContent = s.total || 0;
             document.getElementById('s-active').textContent = s.active || 0;
-            const wrEl = document.getElementById('s-tp1');
-            wrEl.innerHTML = `${s.tp1_rate || 0}%<div class="text-[10px] text-gray-500 font-normal mt-0.5">${s.tp2_hits||0} TP2</div>`;
-            const slEl = document.getElementById('s-sl');
-            slEl.innerHTML = `${s.sl_rate || 0}%<div class="text-[10px] text-gray-500 font-normal mt-0.5">${s.sl_hits||0} adet</div>`;
-            const beEl = document.getElementById('s-be');
-            beEl.innerHTML = `${s.be_rate || 0}%<div class="text-[10px] text-gray-500 font-normal mt-0.5">${s.be_hits||0} adet</div>`;
+            document.getElementById('s-tp1').textContent = `${s.tp1_rate || 0}%`;
+            document.getElementById('s-tp1-count').textContent = `${s.tp2_hits||0} TP2`;
+            document.getElementById('s-sl').textContent = `${s.sl_rate || 0}%`;
+            document.getElementById('s-sl-count').textContent = `${s.sl_hits||0} adet`;
+            document.getElementById('s-be').textContent = `${s.be_rate || 0}%`;
+            document.getElementById('s-be-count').textContent = `${s.be_hits||0} adet`;
 
             const grossR = s.total_pnl_r || 0;
             const feesR = s.total_fees_r || 0;
