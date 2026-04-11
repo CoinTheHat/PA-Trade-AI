@@ -735,7 +735,7 @@ class SignalTracker:
                 f"SELECT COUNT(*) FROM tracked_signals WHERE status NOT LIKE 'shadow%'{tf}", *tp
             ) or 0
             active = await self.db.fetch_val(
-                f"SELECT COUNT(*) FROM tracked_signals WHERE status = 'active'{tf}", *tp
+                f"SELECT COUNT(*) FROM tracked_signals WHERE status IN ('active', 'tp1_hit'){tf}", *tp
             ) or 0
             # Final status counts (mutually exclusive)
             tp1 = await self.db.fetch_val(
@@ -755,7 +755,7 @@ class SignalTracker:
             ) or 0
 
             resolved = total - active
-            win_rate = round((tp1 + tp2 + be) / resolved * 100, 1) if resolved > 0 else 0
+            win_rate = round((tp2 + be) / resolved * 100, 1) if resolved > 0 else 0
             sl_rate = round(sl / resolved * 100, 1) if resolved > 0 else 0
             be_rate = round(be / resolved * 100, 1) if resolved > 0 else 0
 

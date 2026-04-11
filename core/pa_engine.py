@@ -1798,7 +1798,7 @@ class PAEngine:
         max_score = match.base_score + _MAX_BONUS
         score = max(0, min(max_score, score))
 
-        # ── Tier System (data-driven from 128 live trades) ──
+        # ── Tier System (data-driven from 143 live trades) ──
         # Calculated BEFORE hard reject so near-misses also get tier
         _trend_count = sum(1 for k in ("htf_trend", "mtf_trend", "ltf_trend")
                           if isinstance(breakdown.get(k), (int, float)) and breakdown[k] > 0)
@@ -1811,6 +1811,22 @@ class PAEngine:
             breakdown["tier"] = "A"
         else:
             breakdown["tier"] = "B"
+
+        # ── Concept-specific tier near-miss routing ──
+        # Zararda olan konsept+tier kombinasyonları near-miss'e yönlendirilir
+        # fvg_retrace B: -0.03R avg (19t) | ifvg A: -0.04R (21t) | ifvg C: -0.04R (15t)
+        _nearmiss_tiers = {
+            "fvg_retrace": ["B"],
+            "ifvg_entry": ["A", "C"],
+        }
+        _tier = breakdown["tier"]
+        if concept in _nearmiss_tiers and _tier in _nearmiss_tiers[concept]:
+            _hard_reject = f"nearmiss_tier_{concept}_{_tier}"
+            breakdown["nearmiss_tier"] = _tier
+
+        # IFVG relabel: kârlı B → A (performans sıralaması: S > A)
+        if concept == "ifvg_entry" and breakdown["tier"] == "B":
+            breakdown["tier"] = "A"
 
         # Apply hard reject AFTER full scoring + tier — so near-misses get real score & tier
         if _hard_reject:

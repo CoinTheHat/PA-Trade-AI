@@ -282,6 +282,7 @@ class DashboardServer:
                         WHEN reason LIKE '%1h_migrated%' THEN '1h_obs'
                         WHEN reason LIKE '%ct_reject_migrated%' THEN 'counter_trend'
                         WHEN reason LIKE '%reanalysis_fail%' THEN 'reanalysis_fail'
+                        WHEN reason LIKE '%nearmiss_tier%' THEN 'tier_filtered'
                         ELSE 'other'
                     END as category,
                     COUNT(*) as total,
