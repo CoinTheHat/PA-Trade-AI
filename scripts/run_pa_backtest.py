@@ -152,6 +152,8 @@ def parse_args() -> argparse.Namespace:
                     help="Skip signals from 1h zones (aligned with live 1h→near-miss)")
     p.add_argument("--vsex-entry-method", default=None, choices=["tip", "fvg"],
                     help="vshape_extreme entry method: tip=V-shape edge (default), fvg=FVG in V-shape bounce leg")
+    p.add_argument("--reanalysis", action="store_true",
+                    help="Re-analyze at fill time (simulates live LimitWatcher)")
     return p.parse_args()
 
 
@@ -186,6 +188,7 @@ def run_single_backtest(
     cooldown_h = getattr(args, "cooldown_hours", 4.0)
     be_off = getattr(args, "be_offset", 0.0)
     confirm_bars = getattr(args, "confirm_bars", 0)
+    reanalysis = config.get("_reanalysis", False)
     replay_cfg = SystemBacktestConfig(
         window_size=960,
         max_holding_candles=100,
@@ -197,6 +200,7 @@ def run_single_backtest(
         cooldown_hours=cooldown_h,
         be_offset_r=be_off,
         confirm_bars=confirm_bars,
+        reanalysis_enabled=reanalysis,
     )
     backtester = SystemBacktester(
         slippage_pct=0.05,
@@ -473,6 +477,9 @@ def main() -> None:
     if getattr(args, "vsex_entry_method", None) is not None:
         config["_vshape_entry_method"] = args.vsex_entry_method
         print(f"  VSEX entry method: {args.vsex_entry_method} (tip=V-edge, fvg=bounce-leg FVG)")
+    if getattr(args, "reanalysis", False):
+        config["_reanalysis"] = True
+        print("  Re-analysis: ON (LimitWatcher simulation at fill time)")
 
     # BTC 4H for altcoin correlation filter (parity with live scan_pair)
     # Live builds BTC 4H from 15m via resample_ohlcv — do the same here.
@@ -589,7 +596,8 @@ def main() -> None:
             cooldown_h = getattr(args, "cooldown_hours", 4.0)
             be_off = getattr(args, "be_offset", 0.0)
             confirm_bars = getattr(args, "confirm_bars", 0)
-            replay_cfg = SystemBacktestConfig(window_size=960, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1, funding_rate_8h=funding_rate, zone_dedup_hours=zone_dedup_h, cooldown_hours=cooldown_h, be_offset_r=be_off, confirm_bars=confirm_bars)
+            reanalysis = config.get("_reanalysis", False)
+            replay_cfg = SystemBacktestConfig(window_size=960, max_holding_candles=100, spread_bps=2.0, trail_only=trail_only, signal_check_every_n=1, funding_rate_8h=funding_rate, zone_dedup_hours=zone_dedup_h, cooldown_hours=cooldown_h, be_offset_r=be_off, confirm_bars=confirm_bars, reanalysis_enabled=reanalysis)
             bt = SystemBacktester(slippage_pct=0.05, fee_pct=args.fee_pct, initial_balance=args.balance,
                                   risk_per_trade_pct=args.risk_pct, replay_config=replay_cfg, signal_generator=sig_gen)
             df_dict = build_mtf_from_ltf(ltf_df, ltf=args.ltf, mtf=args.mtf, htf=args.htf, base_tf=_base_tf)

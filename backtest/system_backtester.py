@@ -49,6 +49,7 @@ class SystemBacktestConfig:
     pair_cooldown_s: float = 900  # 15 min signal cooldown per pair (aligned with live SIGNAL_PAIR_COOLDOWN)
     duplicate_memory_hours: float = 4.0  # same pair+dir dedup window (aligned with live DUPLICATE_MEMORY_HOURS)
     confirm_bars: int = 0  # 0=disabled (immediate entry), N=wait up to N 15m bars for directional close confirmation
+    reanalysis_enabled: bool = False  # Re-analyze at fill time (simulates live LimitWatcher)
 
 
 def validate_ohlcv_df(df: pd.DataFrame) -> None:
@@ -217,6 +218,8 @@ class SystemBacktester(Backtester):
         confirm_accepted = 0
         confirm_skipped = 0
         confirm_sl_before = 0
+        reanalysis_pass_count = 0
+        reanalysis_fail_count = 0
 
         replay_total = total_bars - cfg.window_size
         import sys as _sys
@@ -782,8 +785,31 @@ class SystemBacktester(Backtester):
                 entry_price = limit_price
                 print(f"BT_DBG: FILL_OK {signal.direction} entry={entry_price:.2f} sl={signal.stop_loss:.2f} tp={signal.take_profit}")
 
-            # Re-analysis removed — cannot accurately simulate live LimitWatcher
-            # behavior with historical data. Live re-analysis tracked via near-misses.
+            # ── Re-analysis: simulate live LimitWatcher at fill time ──
+            if cfg.reanalysis_enabled and not meta.get("market_entry", False):
+                # Build fresh windowed dict at fill_time (lookahead-safe)
+                ra_windowed = self._build_windowed_df_dict(
+                    df_dict=df_dict,
+                    bar_time=fill_time,
+                    min_bars_per_tf=cfg.min_bars_per_tf,
+                    max_bars_per_tf=cfg.max_bars_per_tf,
+                )
+                if ra_windowed:
+                    ra_signal = await self.signal_generator(
+                        df_dict=ra_windowed,
+                        config=local_config,
+                        risk_config=risk_config,
+                        account_state=account_state,
+                        force_entry=False,
+                        ai_config=ai_config,
+                    )
+                    if ra_signal is None or ra_signal.direction != signal.direction:
+                        reanalysis_fail_count += 1
+                        print(f"BT_REANALYSIS: FAIL {signal.direction} at {fill_time} "
+                              f"(original score={signal.confidence_score})")
+                        continue  # Skip entry — conditions no longer valid
+                    else:
+                        reanalysis_pass_count += 1
 
             amount = self._calc_position_size(balance, entry_price, signal.stop_loss)
             if amount <= 0:
@@ -986,6 +1012,15 @@ class SystemBacktester(Backtester):
                   f"| Skipped: {confirm_skipped} | SL-before: {confirm_sl_before}")
             if total_signals > 0:
                 print(f"    Confirm rate: {confirm_accepted/total_signals*100:.1f}%")
+
+        # Re-analysis summary
+        if cfg.reanalysis_enabled:
+            ra_total = reanalysis_pass_count + reanalysis_fail_count
+            print(f"\n  REANALYSIS STATS (LimitWatcher simulation):")
+            print(f"    Total: {ra_total} | Pass: {reanalysis_pass_count} | Fail: {reanalysis_fail_count}")
+            if ra_total > 0:
+                print(f"    Pass rate: {reanalysis_pass_count/ra_total*100:.1f}% | "
+                      f"Filtered out: {reanalysis_fail_count} trades")
 
         strategy_stub = SimpleNamespace(name=result_name)
         return self._build_result(strategy_stub, pair, ltf_key, ltf_df, trades, equity_curve, balance)
