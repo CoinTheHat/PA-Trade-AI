@@ -786,8 +786,12 @@ class SystemBacktester(Backtester):
                 print(f"BT_DBG: FILL_OK {signal.direction} entry={entry_price:.2f} sl={signal.stop_loss:.2f} tp={signal.take_profit}")
 
             # ── Re-analysis: simulate live LimitWatcher at fill time ──
+            # Mirrors live _limitwatcher_reanalyze exactly:
+            # 1. Fresh data up to fill_time
+            # 2. run_core_analysis on each TF
+            # 3. PA Engine scan WITHOUT btc_df (live doesn't pass BTC)
+            # 4. Check if any valid match in same direction exists
             if cfg.reanalysis_enabled and not meta.get("market_entry", False):
-                # Build fresh windowed dict at fill_time (lookahead-safe)
                 ra_windowed = self._build_windowed_df_dict(
                     df_dict=df_dict,
                     bar_time=fill_time,
@@ -795,21 +799,25 @@ class SystemBacktester(Backtester):
                     max_bars_per_tf=cfg.max_bars_per_tf,
                 )
                 if ra_windowed:
-                    ra_signal = await self.signal_generator(
-                        df_dict=ra_windowed,
-                        config=local_config,
-                        risk_config=risk_config,
-                        account_state=account_state,
-                        force_entry=False,
-                        ai_config=ai_config,
+                    from core.pa_engine import PAEngine as _RAPAEngine
+                    from core.signal_engine import run_core_analysis as _ra_rca
+                    for _ra_tf, _ra_df in ra_windowed.items():
+                        if _ra_df is not None and len(_ra_df) > 0:
+                            _ra_rca(_ra_df)
+                    # No BTC data — live _limitwatcher_reanalyze doesn't pass btc_df
+                    _ra_engine = _RAPAEngine(local_config, risk_config or {})
+                    _ra_result = _ra_engine.scan(
+                        ra_windowed, pair,
+                        local_config.get("market_type", "crypto"),
                     )
-                    if ra_signal is None or ra_signal.direction != signal.direction:
+                    # Live check: any valid match in same direction?
+                    if _ra_result.best_match and _ra_result.best_match.direction == signal.direction:
+                        reanalysis_pass_count += 1
+                    else:
                         reanalysis_fail_count += 1
                         print(f"BT_REANALYSIS: FAIL {signal.direction} at {fill_time} "
                               f"(original score={signal.confidence_score})")
                         continue  # Skip entry — conditions no longer valid
-                    else:
-                        reanalysis_pass_count += 1
 
             amount = self._calc_position_size(balance, entry_price, signal.stop_loss)
             if amount <= 0:
