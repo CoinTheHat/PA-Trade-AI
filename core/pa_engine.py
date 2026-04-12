@@ -1307,13 +1307,19 @@ class PAEngine:
 
     # ── Helper: LTF confirmation ─────────────────────────────────────
 
-    @staticmethod
-    def _get_ltf_confirmation(ltf_df: pd.DataFrame, direction: int) -> str | None:
+    def _get_ltf_confirmation(self, ltf_df: pd.DataFrame, direction: int) -> str | None:
         """Check LTF for reversal candle or structure break.
 
         Only high-quality confirmations: engulfing, pinbar, or LTF BOS/CHoCH.
         Rejection and inside_bar removed — too noisy for OB retest entries.
+
+        In reanalysis mode, returns 'reanalysis_pass' to skip confirmation
+        requirement — live LimitWatcher doesn't re-check confirmation.
         """
+        # Reanalysis mode: skip confirmation (live doesn't re-check at fill time)
+        if self.config.get("_reanalysis_mode"):
+            return "reanalysis_pass"
+
         from core.candle_patterns import get_reversal_confirmation
 
         # 1) Reversal candle — only engulfing and pinbar (skip inside_bar)

@@ -805,7 +805,10 @@ class SystemBacktester(Backtester):
                         if _ra_df is not None and len(_ra_df) > 0:
                             _ra_rca(_ra_df)
                     # No BTC data — live _limitwatcher_reanalyze doesn't pass btc_df
-                    _ra_engine = _RAPAEngine(local_config, risk_config or {})
+                    # Reanalysis mode: skip confirmation check (live doesn't re-check)
+                    _ra_config = dict(local_config)
+                    _ra_config["_reanalysis_mode"] = True
+                    _ra_engine = _RAPAEngine(_ra_config, risk_config or {})
                     _ra_result = _ra_engine.scan(
                         ra_windowed, pair,
                         local_config.get("market_type", "crypto"),
