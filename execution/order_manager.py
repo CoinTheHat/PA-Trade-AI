@@ -1,10 +1,12 @@
 """
 Order Manager — executes approved signals on the exchange.
 
-Handles leverage setting, position sizing, order placement with SL/TP,
-trade journaling, and notification.
+Places entry order WITHOUT SL/TP, then creates separate plan orders
+for SL (full size) and TP1 (1/3 size). TP2 is handled by PositionManager
+after TP1 fills.
 """
 
+import asyncio
 from typing import Optional
 
 from core.utils import get_logger
@@ -36,14 +38,18 @@ class OrderManager:
         amount_usdt: Optional[float] = None,
         risk_pct: float = 1.0,
     ) -> Optional[OrderResult]:
-        """Execute an approved trading signal.
+        """Execute an approved trading signal with separate plan orders.
 
-        Steps:
+        Flow:
         1. Set leverage
         2. Calculate position size
-        3. Place entry order with SL/TP
-        4. Record in journal
-        5. Notify
+        3. Place entry order (NO SL/TP attached)
+        4. Place SL plan order (full size, loss_plan)
+        5. Place TP1 plan order (1/3 size, profit_plan)
+        6. Record in journal + store lifecycle data
+        7. Notify
+
+        TP1 fill → PositionManager handles: cancel SL → new SL@entry → TP2 plan
 
         Args:
             signal: Approved Signal object
@@ -58,10 +64,8 @@ class OrderManager:
         direction = signal.direction
         entry_price = signal.entry_price
         stop_loss = signal.stop_loss
-        # TP1 managed by PositionManager polling; exchange TP = TP2 (safety net)
         tp1 = signal.take_profit[0] if signal.take_profit else None
         tp2 = signal.take_profit[1] if signal.take_profit and len(signal.take_profit) > 1 else None
-        take_profit = tp2 if tp2 else tp1  # Exchange gets TP2; falls back to TP1 if single-target
 
         # 1. Set leverage
         try:
@@ -95,44 +99,105 @@ class OrderManager:
             await self._notify(f"Hesaplanan miktar sıfır: {pair}")
             return None
 
-        # 3. Place order
+        # 3. Place entry order — NO SL/TP attached
         side = "buy" if direction == "long" else "sell"
+        close_side = "sell" if direction == "long" else "buy"
         order_type = signal.metadata.get("entry_type", "limit")
-
         price = entry_price if order_type == "limit" else None
 
         try:
-            if hasattr(self.exchange, "create_order_with_sl_tp"):
-                result = await self.exchange.create_order_with_sl_tp(
-                    symbol=pair,
-                    side=side,
-                    order_type=order_type,
-                    amount=amount,
-                    price=price,
-                    stop_loss=stop_loss,
-                    take_profit=take_profit,
-                )
-            else:
-                params = {}
-                if stop_loss:
-                    params["stop_loss"] = stop_loss
-                if take_profit:
-                    params["take_profit"] = take_profit
-                result = await self.exchange.create_order(
-                    symbol=pair,
-                    side=side,
-                    order_type=order_type,
-                    amount=amount,
-                    price=price,
-                    params=params,
-                )
+            result = await self.exchange.create_order(
+                symbol=pair,
+                side=side,
+                order_type=order_type,
+                amount=amount,
+                price=price,
+            )
         except Exception as e:
             logger.error("Order placement failed for %s: %s", pair, e)
             await self._notify(f"Emir gönderilemedi: {pair} {direction} — {e}")
             return None
 
-        # 4. Record in journal
-        if self.journal and result.status != "failed":
+        if result.status == "failed":
+            await self._notify(
+                f"Emir başarısız: {pair} {direction} — {result.raw.get('error', 'Unknown')}"
+            )
+            return result
+
+        # 4-5. Place SL + TP1 plan orders ONLY if entry is filled (market order).
+        # For pending limit orders, PositionManager will place plan orders
+        # when the position first appears (entry fills).
+        sl_order_id = ""
+        tp1_order_id = ""
+        entry_filled = result.status == "filled"
+
+        # Use actual fill amount for plan order sizing (not requested amount)
+        actual_amount = float(result.raw.get("filled", 0) or result.amount or amount)
+        if actual_amount <= 0:
+            actual_amount = amount  # Fallback
+
+        if entry_filled and hasattr(self.exchange, "create_plan_order"):
+            # 4. SL plan order (full size) — MUST succeed, else close position
+            sl_ok = False
+            if stop_loss:
+                for sl_attempt in range(3):
+                    try:
+                        sl_result = await self.exchange.create_plan_order(
+                            symbol=pair,
+                            side=close_side,
+                            amount=actual_amount,
+                            trigger_price=stop_loss,
+                            plan_type="loss_plan",
+                        )
+                        if sl_result.order_id and sl_result.status != "failed":
+                            sl_order_id = sl_result.order_id
+                            sl_ok = True
+                            break
+                        logger.warning("SL plan attempt %d failed for %s", sl_attempt + 1, pair)
+                    except Exception as e:
+                        logger.warning("SL plan attempt %d error for %s: %s", sl_attempt + 1, pair, e)
+                    if sl_attempt < 2:
+                        await asyncio.sleep(1)
+
+                if not sl_ok:
+                    # CRITICAL: Close position immediately — cannot trade without SL
+                    logger.error("SL FAILED after 3 attempts for %s — CLOSING POSITION", pair)
+                    await self._notify(f"🚨 SL ATILAMADI — pozisyon kapatılıyor: {pair}")
+                    try:
+                        await self.exchange.close_position(pair, 100.0)
+                    except Exception as e:
+                        logger.error("EMERGENCY CLOSE FAILED for %s: %s — MANUAL INTERVENTION!", pair, e)
+                        await self._notify(f"🚨🚨 ACİL KAPANIŞ BAŞARISIZ: {pair} — MANUEL KAPAT! {e}")
+                    result.status = "failed"
+                    result.raw["error"] = "SL placement failed, position closed"
+                    return result
+
+            # 5. TP1 plan order (1/3 size) — non-critical, PositionManager fallback
+            if tp1:
+                await asyncio.sleep(0.5)  # Rate limit: 2 req/s
+                tp1_amount = actual_amount / 3.0
+                try:
+                    tp1_result = await self.exchange.create_plan_order(
+                        symbol=pair,
+                        side=close_side,
+                        amount=tp1_amount,
+                        trigger_price=tp1,
+                        plan_type="profit_plan",
+                    )
+                    if tp1_result.order_id and tp1_result.status != "failed":
+                        tp1_order_id = tp1_result.order_id
+                    else:
+                        logger.warning("TP1 plan order failed for %s — PositionManager will handle", pair)
+                except Exception as e:
+                    logger.warning("TP1 plan order error for %s: %s — PositionManager will handle", pair, e)
+        elif not entry_filled:
+            logger.info(
+                "Entry pending (limit) for %s — plan orders deferred to PositionManager",
+                pair,
+            )
+
+        # 6. Record in journal
+        if self.journal:
             try:
                 await self.journal.record_entry(
                     signal=signal,
@@ -143,37 +208,37 @@ class OrderManager:
             except Exception as e:
                 logger.error("Journal record failed: %s", e)
 
-        # 4b. Store lifecycle data for PositionManager
-        if result.status != "failed":
-            result.raw["_tp1"] = tp1
-            result.raw["_tp2"] = tp2
-            result.raw["_original_amount"] = amount
-            result.raw["_initial_sl"] = signal.stop_loss
-            result.raw["_all_tps"] = list(signal.take_profit) if signal.take_profit else []
+        # 6b. Store lifecycle data for PositionManager
+        result.raw["_tp1"] = tp1
+        result.raw["_tp2"] = tp2
+        result.raw["_original_amount"] = amount
+        result.raw["_initial_sl"] = signal.stop_loss
+        result.raw["_all_tps"] = list(signal.take_profit) if signal.take_profit else []
+        result.raw["_sl_order_id"] = sl_order_id
+        result.raw["_tp1_order_id"] = tp1_order_id
 
-        # 5. Notify
-        if result.status != "failed":
-            tp_str = ", ".join(f"{tp:.4f}" for tp in signal.take_profit)
-            msg = (
-                f"Emir Gönderildi\n"
-                f"Pair: {pair}\n"
-                f"Yön: {direction.upper()}\n"
-                f"Giriş: {entry_price:.4f}\n"
-                f"SL: {stop_loss:.4f}\n"
-                f"TP: {tp_str}\n"
-                f"Leverage: {leverage}x\n"
-                f"Miktar: {amount:.6f}\n"
-                f"Order ID: {result.order_id}"
-            )
-            await self._notify(msg)
-            logger.info(
-                "Signal executed: %s %s @ %.4f | SL: %.4f | leverage=%dx | amount=%.6f",
-                pair, direction, entry_price, stop_loss, leverage, amount,
-            )
-        else:
-            await self._notify(
-                f"Emir başarısız: {pair} {direction} — {result.raw.get('error', 'Unknown')}"
-            )
+        # 7. Notify
+        tp_str = ", ".join(f"{tp:.4f}" for tp in signal.take_profit) if signal.take_profit else "—"
+        sl_status = sl_order_id[:8] if sl_order_id else ("Beklemede" if not entry_filled else "HATA")
+        tp1_status = tp1_order_id[:8] if tp1_order_id else ("Beklemede" if not entry_filled else "HATA")
+        msg = (
+            f"Emir Gönderildi\n"
+            f"Pair: {pair}\n"
+            f"Yön: {direction.upper()}\n"
+            f"Giriş: {entry_price:.4f}\n"
+            f"SL: {stop_loss:.4f} (plan order)\n"
+            f"TP: {tp_str} (plan orders)\n"
+            f"Leverage: {leverage}x\n"
+            f"Miktar: {amount:.6f}\n"
+            f"Order ID: {result.order_id}\n"
+            f"SL Plan: {sl_status}\n"
+            f"TP1 Plan: {tp1_status}"
+        )
+        await self._notify(msg)
+        logger.info(
+            "Signal executed: %s %s @ %.4f | SL: %.4f (plan=%s) | TP1 plan=%s | leverage=%dx | amount=%.6f",
+            pair, direction, entry_price, stop_loss, sl_order_id, tp1_order_id, leverage, amount,
+        )
 
         return result
 

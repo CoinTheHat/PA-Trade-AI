@@ -2753,59 +2753,115 @@ class MarketScanner:
 
         auto_config = self.config.get("auto_trade", {})
         auto_enabled = auto_config.get("enabled", False)
-        auto_min_conf = auto_config.get("min_confidence", 85)
-        auto_max_lev = auto_config.get("max_leverage", 3)
-        auto_max_amt = auto_config.get("max_amount_pct", 10)
-        auto_pairs = auto_config.get("allowed_pairs", [])
 
-        # Hard block: never auto-trade in signal_only mode
-        if self.config.get("mode") == "signal_only":
-            auto_enabled = False
+        # ── Auto-trade: R-based sizing, all valid signals ──
+        if auto_enabled and self.order_manager:
+            risk_r = auto_config.get("risk_r_usdt", 10.0)
+            leverage = auto_config.get("leverage", 20)
+            margin_mode = auto_config.get("margin_mode", "isolated")
+            max_pos = auto_config.get("max_concurrent_positions", 10)
 
-        # Auto-trade mode: high confidence signals execute automatically
-        if (
-            auto_enabled
-            and signal.confidence_score >= auto_min_conf
-            and (not auto_pairs or signal.pair in auto_pairs)
-        ):
+            try:
+                # Max concurrent position check
+                open_positions = await self.exchange.get_open_positions()
+                if len(open_positions) >= max_pos:
+                    logger.info(
+                        "Auto-trade SKIP: max positions reached (%d/%d) for %s",
+                        len(open_positions), max_pos, signal.pair,
+                    )
+                    if self.telegram:
+                        await self.telegram.send_signal(signal)
+                    return
+
+                # Duplicate pair check
+                pos_symbols = set()
+                for p in open_positions:
+                    sym = p.get("symbol", "") if isinstance(p, dict) else getattr(p, "symbol", "")
+                    pos_symbols.add(sym)
+                pair_variants = {signal.pair, signal.pair.replace("/", ""), signal.pair.replace("/", "") + ":USDT"}
+                if pos_symbols & pair_variants:
+                    logger.info("Auto-trade SKIP: already have position on %s", signal.pair)
+                    if self.telegram:
+                        await self.telegram.send_signal(signal)
+                    return
+            except Exception as e:
+                logger.warning("Auto-trade position check failed: %s — falling back to Telegram", e)
+                if self.telegram:
+                    await self.telegram.send_signal(signal)
+                return
+
+            # R-based position sizing
+            entry = signal.entry_price
+            sl = signal.stop_loss
+            risk_distance = abs(entry - sl)
+            if risk_distance <= 0:
+                logger.warning("Auto-trade SKIP: zero risk distance for %s", signal.pair)
+                return
+
+            amount_coin = risk_r / risk_distance
+            amount_usdt = amount_coin * entry
+
+            # Safety caps: max notional $2000, max margin $200
+            max_notional = auto_config.get("max_notional_usdt", 2000.0)
+            if amount_usdt > max_notional:
+                logger.warning(
+                    "Auto-trade CAP: %s notional $%.0f > $%.0f cap — capping",
+                    signal.pair, amount_usdt, max_notional,
+                )
+                amount_usdt = max_notional
+                amount_coin = amount_usdt / entry
+
+            margin_needed = amount_usdt / leverage
+            max_margin = auto_config.get("max_margin_usdt", 200.0)
+            if margin_needed > max_margin:
+                logger.warning(
+                    "Auto-trade CAP: %s margin $%.0f > $%.0f cap — capping",
+                    signal.pair, margin_needed, max_margin,
+                )
+                amount_usdt = max_margin * leverage
+                amount_coin = amount_usdt / entry
+
             logger.info(
-                "Auto-executing signal: %s %s (conf=%d >= %d)",
-                signal.pair, signal.direction, signal.confidence_score, auto_min_conf,
+                "Auto-trade EXECUTING: %s %s | R=$%.0f | entry=%.4f sl=%.4f | "
+                "risk_dist=%.4f | amount=%.4f coin ($%.0f notional, $%.0f margin) | %dx %s",
+                signal.pair, signal.direction, risk_r, entry, sl,
+                risk_distance, amount_coin, amount_usdt, amount_usdt / leverage, leverage, margin_mode,
             )
 
-            if self.order_manager:
-                try:
-                    # Get balance for sizing
-                    balance = await self.exchange.get_balance()
-                    amount_usdt = balance.get("free", 0) * (auto_max_amt / 100)
+            try:
+                # Set margin mode (isolated) before leverage
+                if hasattr(self.exchange, "set_margin_mode"):
+                    await self.exchange.set_margin_mode(signal.pair, margin_mode)
 
-                    result = await self.order_manager.execute_signal(
-                        signal=signal,
-                        leverage=auto_max_lev,
-                        amount_usdt=amount_usdt,
+                result = await self.order_manager.execute_signal(
+                    signal=signal,
+                    leverage=leverage,
+                    amount_usdt=amount_usdt,
+                )
+
+                if result and result.status != "failed" and self.position_manager:
+                    self.position_manager.register_trade(
+                        signal.pair,
+                        tp1=result.raw.get("_tp1"),
+                        tp2=result.raw.get("_tp2"),
+                        original_amount=result.raw.get("_original_amount", 0.0),
+                        initial_sl=result.raw.get("_initial_sl", 0.0),
+                        sl_order_id=result.raw.get("_sl_order_id", ""),
+                        tp1_order_id=result.raw.get("_tp1_order_id", ""),
+                        entry_price=signal.entry_price,
+                        direction=signal.direction,
                     )
 
-                    # Register lifecycle data for PositionManager
-                    if result and result.status != "failed" and self.position_manager:
-                        self.position_manager.register_trade(
-                            signal.pair,
-                            tp1=result.raw.get("_tp1"),
-                            tp2=result.raw.get("_tp2"),
-                            original_amount=result.raw.get("_original_amount", 0.0),
-                            initial_sl=result.raw.get("_initial_sl", 0.0),
-                        )
+                # FYI Telegram notification
+                if self.telegram:
+                    await self._send_auto_trade_fyi(signal, result, risk_r, leverage)
 
-                    if self.telegram and result:
-                        await self.telegram.send_message(
-                            f"\U0001f916 <b>Oto-Trade İşlemi</b>\n\n"
-                            f"Pair: {signal.pair}\n"
-                            f"Yon: {signal.direction.upper()}\n"
-                            f"Güven: {signal.confidence_score}/100\n"
-                            f"Leverage: {auto_max_lev}x\n"
-                            f"Order: {result.order_id if result else 'FAIL'}"
-                        )
-                except Exception as e:
-                    logger.error("Auto-trade failed for %s: %s", signal.pair, e)
+            except Exception as e:
+                logger.error("Auto-trade FAILED for %s: %s", signal.pair, e, exc_info=True)
+                if self.telegram:
+                    await self.telegram.send_message(
+                        f"\u274c <b>Auto-trade HATA</b>\n{signal.pair} {signal.direction}\n{e}"
+                    )
 
             return
 
@@ -2817,6 +2873,45 @@ class MarketScanner:
                 "Signal (no Telegram): %s %s @ %.4f | conf=%d",
                 signal.pair, signal.direction, signal.entry_price, signal.confidence_score,
             )
+
+    async def _send_auto_trade_fyi(self, signal, result, risk_r: float, leverage: int) -> None:
+        """Send FYI notification to Telegram after auto-trade execution."""
+        pair = signal.pair.replace("/", "")
+        dir_emoji = "\U0001f7e2" if signal.direction == "long" else "\U0001f534"
+        dir_text = "LONG" if signal.direction == "long" else "SHORT"
+        bd = signal.confidence_breakdown if hasattr(signal, "confidence_breakdown") else {}
+        if not isinstance(bd, dict):
+            bd = {}
+        tier = bd.get("tier", "?")
+        tier_emoji = {"S": "\U0001f451", "A": "\u2b50", "B": "\U0001f7e1", "C": "\U0001f7e0"}.get(tier, "\u2753")
+        concept = (signal.metadata or {}).get("concept", "?")
+
+        if result and result.status != "failed":
+            status = "\u2705 Açıldı"
+            order_id = result.order_id or "\u2014"
+        else:
+            status = "\u274c HATA"
+            order_id = "\u2014"
+
+        _fmt = lambda p: f"${p:.6f}" if p < 0.01 else f"${p:.4f}" if p < 1 else f"${p:.2f}"
+        tp1 = signal.take_profit[0] if signal.take_profit else 0
+        tp2 = signal.take_profit[1] if signal.take_profit and len(signal.take_profit) > 1 else tp1
+
+        msg = (
+            f"\U0001f916 <b>Auto-Trade {status}</b>\n\n"
+            f"{dir_emoji} <b>{pair} {dir_text}</b>\n"
+            f"{tier_emoji} {tier}-Tier | Skor: {signal.confidence_score} | {concept}\n\n"
+            f"Giriş: {_fmt(signal.entry_price)}\n"
+            f"SL: {_fmt(signal.stop_loss)}\n"
+            f"TP1: {_fmt(tp1)}\n"
+            f"TP2: {_fmt(tp2)}\n\n"
+            f"Risk: ${risk_r:.0f} | Leverage: {leverage}x (isolated)\n"
+            f"Order: <code>{order_id}</code>"
+        )
+        try:
+            await self.telegram.send_message(msg)
+        except Exception as e:
+            logger.warning("Auto-trade FYI notification failed: %s", e)
 
     async def _position_monitor_loop(self) -> None:
         """Monitor open positions for trailing stop, exit conditions."""

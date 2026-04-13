@@ -38,13 +38,10 @@
     "entry_zone_buffer_pct_forex": 0.05,
     "auto_trade": {
         "enabled": false,
-        "min_confidence": 85,
-        "max_leverage": 3,
-        "max_amount_pct": 10,
-        "allowed_pairs": [
-            "BTC/USDT",
-            "ETH/USDT"
-        ]
+        "risk_r_usdt": 10.0,
+        "leverage": 20,
+        "margin_mode": "isolated",
+        "max_concurrent_positions": 10
     },
     "markets": {
         "crypto": {

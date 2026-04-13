@@ -505,8 +505,12 @@ class CCXTExchange(BaseExchange):
         """Close an open position (full or partial)."""
         self._ensure_connected()
 
-        # Find the position
-        positions = await self.get_open_positions(symbol)
+        resolved = self._resolve_symbol(symbol)
+
+        # Find the position — try resolved and original symbol
+        positions = await self.get_open_positions(resolved)
+        if not positions:
+            positions = await self.get_open_positions(symbol)
         if not positions:
             logger.warning("No open position found for %s", symbol)
             return OrderResult(
@@ -527,12 +531,26 @@ class CCXTExchange(BaseExchange):
         params = {"reduceOnly": True}
 
         return await self.create_order(
-            symbol=symbol,
+            symbol=resolved,
             side=close_side,
             order_type="market",
             amount=close_amount,
             params=params,
         )
+
+    async def set_margin_mode(self, symbol: str, margin_mode: str = "isolated") -> bool:
+        """Set margin mode (isolated/cross) for a symbol."""
+        self._ensure_connected()
+        try:
+            await self.exchange.set_margin_mode(margin_mode, symbol)
+            logger.info("Margin mode set: %s = %s", symbol, margin_mode)
+            return True
+        except Exception as e:
+            # Already set to this mode — Bitget returns error, safe to ignore
+            if "already" in str(e).lower() or "same" in str(e).lower():
+                return True
+            logger.error("Failed to set margin mode %s %s: %s", symbol, margin_mode, e)
+            return False
 
     async def set_leverage(self, symbol: str, leverage: int) -> bool:
         """Set leverage for a symbol."""
@@ -700,6 +718,139 @@ class CCXTExchange(BaseExchange):
 
         self._oi_cache[cache_key] = (now, df)
         return df
+
+    # ── Plan orders (TP/SL as separate trigger orders) ─────────────
+
+    async def create_plan_order(
+        self,
+        symbol: str,
+        side: str,
+        amount: float,
+        trigger_price: float,
+        plan_type: str = "loss_plan",
+        trigger_type: str = "mark_price",
+    ) -> OrderResult:
+        """Place a TP/SL plan order via CCXT (routes to Bitget place-tpsl-order).
+
+        CCXT routing:
+          - stopLossPrice  → place-tpsl-order (pos_loss)
+          - takeProfitPrice → place-tpsl-order (pos_profit)
+          - holdSide is auto-computed by CCXT for one-way mode
+
+        Args:
+            symbol: Trading pair (e.g., 'SOL/USDT')
+            side: 'buy' or 'sell' (close side)
+            amount: Order size in coins (partial OK)
+            trigger_price: Trigger price for the plan order
+            plan_type: 'loss_plan' (SL) or 'profit_plan' (TP)
+            trigger_type: 'mark_price' or 'last_price'
+
+        Returns:
+            OrderResult with plan order ID.
+        """
+        self._ensure_connected()
+
+        if self._rate_limiter:
+            await self._rate_limiter.acquire()
+
+        resolved = self._resolve_symbol(symbol)
+
+        # CCXT routes based on param name, NOT planType value
+        params = {"triggerType": trigger_type}
+        if plan_type == "loss_plan":
+            params["stopLossPrice"] = trigger_price
+        else:
+            params["takeProfitPrice"] = trigger_price
+
+        try:
+            result = await self.exchange.create_order(
+                symbol=resolved,
+                type="market",
+                side=side,
+                amount=amount,
+                params=params,
+            )
+        except Exception as e:
+            logger.error(
+                "Failed to create plan order %s %s %s @ %.4f: %s",
+                symbol, plan_type, side, trigger_price, e,
+            )
+            return OrderResult(
+                order_id="",
+                symbol=symbol,
+                side=side,
+                order_type=f"plan_{plan_type}",
+                price=trigger_price,
+                amount=amount,
+                status="failed",
+                raw={"error": str(e)},
+            )
+
+        order_id = str(result.get("id", ""))
+        logger.info(
+            "Plan order placed: %s %s %s %.4f @ %.4f | id=%s",
+            symbol, plan_type, side, amount, trigger_price, order_id,
+        )
+
+        return OrderResult(
+            order_id=order_id,
+            symbol=symbol,
+            side=side,
+            order_type=f"plan_{plan_type}",
+            price=trigger_price,
+            amount=amount,
+            status=result.get("status", "open"),
+            raw=result,
+        )
+
+    async def cancel_plan_order(self, order_id: str, symbol: str) -> bool:
+        """Cancel a plan order (TP/SL trigger order).
+
+        Bitget plan orders require params={'trigger': True} for cancellation.
+        """
+        self._ensure_connected()
+
+        if self._rate_limiter:
+            await self._rate_limiter.acquire()
+
+        resolved = self._resolve_symbol(symbol)
+
+        try:
+            await self.exchange.cancel_order(
+                order_id, resolved, params={"trigger": True}
+            )
+            logger.info("Plan order cancelled: %s %s", order_id, symbol)
+            return True
+        except Exception as e:
+            # Order already filled or cancelled — not a real error
+            err_str = str(e).lower()
+            if "not exist" in err_str or "already" in err_str or "filled" in err_str:
+                logger.info("Plan order %s already gone (filled/cancelled): %s", order_id, e)
+                return True
+            logger.error("Failed to cancel plan order %s %s: %s", order_id, symbol, e)
+            return False
+
+    async def get_plan_orders(self, symbol: str) -> list[dict]:
+        """Fetch open TPSL plan orders for a symbol.
+
+        Uses planType='profit_loss' to get TP/SL orders specifically
+        (not regular trigger/conditional orders).
+        """
+        self._ensure_connected()
+
+        if self._rate_limiter:
+            await self._rate_limiter.acquire()
+
+        resolved = self._resolve_symbol(symbol)
+
+        try:
+            orders = await self.exchange.fetch_open_orders(
+                resolved, params={"trigger": True, "planType": "profit_loss"}
+            )
+            return orders or []
+        except Exception as e:
+            logger.error("Failed to fetch plan orders %s: %s", symbol, e)
+            return []
 
     # ── Health ─────────────────────────────────────────────────────
 

@@ -62,6 +62,7 @@ class DashboardServer:
         self.app.router.add_get("/api/near-misses", self._api_near_misses)
         self.app.router.add_get("/api/shadow-positions", self._api_shadow_positions)
         self.app.router.add_get("/api/stats/pnl-history", self._api_pnl_history)
+        self.app.router.add_get("/api/positions", self._api_positions)
 
     async def start(self):
         """Start the web server (non-blocking for asyncio.gather)."""
@@ -524,6 +525,103 @@ class DashboardServer:
         except Exception as e:
             logger.error("pnl-history API error: %s", e)
             return web.json_response({"daily": [], "trades": [], "error": str(e)})
+
+    async def _api_positions(self, request: web.Request) -> web.Response:
+        """GET /api/positions — live exchange positions with lifecycle state."""
+        if not self.scanner or not getattr(self.scanner, "exchange", None):
+            return web.json_response({"positions": [], "summary": {}})
+
+        exchange = self.scanner.exchange
+        pm = getattr(self.scanner, "position_manager", None)
+        trail_state = pm._trail_state if pm else {}
+
+        try:
+            raw_positions = await exchange.get_open_positions()
+        except Exception as e:
+            logger.error("positions API: fetch failed: %s", e)
+            return web.json_response({"positions": [], "summary": {}, "error": str(e)})
+
+        positions = []
+        total_pnl = 0.0
+        total_notional = 0.0
+        long_count = 0
+        short_count = 0
+
+        for pos in raw_positions:
+            symbol = pos.symbol
+            base_symbol = symbol.split(":")[0] if ":" in symbol else symbol
+
+            # Match trail_state (could be keyed by either format)
+            trail = trail_state.get(symbol) or trail_state.get(base_symbol) or {}
+
+            # Current price
+            try:
+                ticker = await exchange.get_ticker(symbol)
+                current_price = ticker.last
+            except Exception:
+                current_price = pos.entry_price
+
+            # R multiple
+            initial_sl = trail.get("initial_sl") or pos.stop_loss or 0
+            risk = abs(pos.entry_price - initial_sl) if initial_sl else 0
+            r_multiple = 0.0
+            if risk > 0:
+                if pos.side == "long":
+                    r_multiple = (current_price - pos.entry_price) / risk
+                else:
+                    r_multiple = (pos.entry_price - current_price) / risk
+
+            notional = pos.amount * current_price
+            total_pnl += pos.unrealized_pnl
+            total_notional += notional
+            if pos.side == "long":
+                long_count += 1
+            else:
+                short_count += 1
+
+            # Status text
+            if trail.get("tp1_taken"):
+                status = "TP1 hit, BE aktif"
+            elif trail.get("sl_order_id"):
+                status = "Aktif"
+            elif trail.get("initial_sl") and not trail.get("sl_order_id"):
+                status = "Plan beklemede"
+            else:
+                status = "Manuel"
+
+            positions.append({
+                "symbol": base_symbol,
+                "side": pos.side,
+                "entry_price": pos.entry_price,
+                "current_price": current_price,
+                "amount": pos.amount,
+                "notional_usdt": round(notional, 2),
+                "leverage": pos.leverage,
+                "unrealized_pnl": round(pos.unrealized_pnl, 2),
+                "r_multiple": round(r_multiple, 2),
+                "liquidation_price": pos.liquidation_price,
+                "tp1_taken": trail.get("tp1_taken", False),
+                "be_moved": trail.get("be_moved", False),
+                "sl_order_id": trail.get("sl_order_id", ""),
+                "tp1_order_id": trail.get("tp1_order_id", ""),
+                "tp2_order_id": trail.get("tp2_order_id", ""),
+                "initial_sl": initial_sl,
+                "tp1": trail.get("tp1"),
+                "tp2": trail.get("tp2"),
+                "status": status,
+                "opened_at": pos.timestamp or "",
+            })
+
+        return web.json_response({
+            "positions": positions,
+            "summary": {
+                "total_positions": len(positions),
+                "total_pnl_usdt": round(total_pnl, 2),
+                "total_notional": round(total_notional, 2),
+                "long_count": long_count,
+                "short_count": short_count,
+            },
+        })
 
     async def _api_status(self, request: web.Request) -> web.Response:
         """GET /api/status — bot health check with real connectivity info."""

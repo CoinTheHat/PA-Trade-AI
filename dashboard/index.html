@@ -149,6 +149,7 @@
                 <nav class="flex gap-1">
                     <button class="nav-tab active px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200" data-tab="signals">Sinyaller</button>
                     <button class="nav-tab px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200" data-tab="tokens">Tokenler</button>
+                    <button class="nav-tab px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200" data-tab="positions">Pozisyonlar</button>
                 </nav>
             </div>
             <div class="flex items-center gap-3">
@@ -415,6 +416,36 @@
         <div id="tab-tokens" class="hidden space-y-6">
             <div id="pair-row" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3"></div>
         </div><!-- /tab-tokens -->
+
+        <!-- ═══ TAB: Pozisyonlar ═══ -->
+        <div id="tab-positions" class="hidden space-y-6">
+            <!-- Stats cards -->
+            <div id="pos-stats" class="grid grid-cols-2 sm:grid-cols-5 gap-3"></div>
+            <!-- Positions table -->
+            <div class="glass rounded-xl border border-white/5 overflow-x-auto">
+                <table class="w-full text-xs">
+                    <thead>
+                        <tr class="text-left text-gray-400 border-b border-white/5">
+                            <th class="px-3 py-2">Pair</th>
+                            <th class="px-3 py-2">Yon</th>
+                            <th class="px-3 py-2">Giris</th>
+                            <th class="px-3 py-2">Guncel</th>
+                            <th class="px-3 py-2 hidden sm:table-cell">Notional</th>
+                            <th class="px-3 py-2 hidden sm:table-cell">Lev</th>
+                            <th class="px-3 py-2">PnL</th>
+                            <th class="px-3 py-2">R</th>
+                            <th class="px-3 py-2">Durum</th>
+                            <th class="px-3 py-2 hidden lg:table-cell">SL</th>
+                            <th class="px-3 py-2 hidden lg:table-cell">TP1</th>
+                            <th class="px-3 py-2 hidden lg:table-cell">TP2</th>
+                        </tr>
+                    </thead>
+                    <tbody id="pos-table-body">
+                        <tr><td colspan="12" class="px-3 py-8 text-center text-gray-500">Yukleniyor...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div><!-- /tab-positions -->
 
     </main>
 
@@ -1797,9 +1828,91 @@
         document.body.appendChild(modal);
     };
 
+    // ── Positions Tab ──
+    async function loadPositions() {
+        try {
+            const res = await apiFetch('/api/positions');
+            const data = await res.json();
+            renderPositions(data);
+        } catch (e) {
+            console.warn('loadPositions failed:', e);
+        }
+    }
+
+    function renderPositions(data) {
+        const positions = data.positions || [];
+        const summary = data.summary || {};
+
+        // Stats cards
+        const statsEl = document.getElementById('pos-stats');
+        const pnlColor = (summary.total_pnl_usdt || 0) >= 0 ? 'text-emerald-400' : 'text-red-400';
+        statsEl.innerHTML = `
+            <div class="glass rounded-xl border border-white/5 p-3 text-center">
+                <div class="text-2xl font-bold text-white">${summary.total_positions || 0}</div>
+                <div class="text-[10px] text-gray-400 mt-1">Pozisyon</div>
+            </div>
+            <div class="glass rounded-xl border border-white/5 p-3 text-center">
+                <div class="text-2xl font-bold ${pnlColor}">$${(summary.total_pnl_usdt || 0).toFixed(2)}</div>
+                <div class="text-[10px] text-gray-400 mt-1">Toplam PnL</div>
+            </div>
+            <div class="glass rounded-xl border border-white/5 p-3 text-center">
+                <div class="text-2xl font-bold text-white">$${(summary.total_notional || 0).toFixed(0)}</div>
+                <div class="text-[10px] text-gray-400 mt-1">Notional</div>
+            </div>
+            <div class="glass rounded-xl border border-white/5 p-3 text-center">
+                <div class="text-2xl font-bold text-emerald-400">${summary.long_count || 0}</div>
+                <div class="text-[10px] text-gray-400 mt-1">Long</div>
+            </div>
+            <div class="glass rounded-xl border border-white/5 p-3 text-center">
+                <div class="text-2xl font-bold text-red-400">${summary.short_count || 0}</div>
+                <div class="text-[10px] text-gray-400 mt-1">Short</div>
+            </div>
+        `;
+
+        // Table
+        const tbody = document.getElementById('pos-table-body');
+        if (!positions.length) {
+            tbody.innerHTML = '<tr><td colspan="12" class="px-3 py-8 text-center text-gray-500">Acik pozisyon yok</td></tr>';
+            return;
+        }
+
+        const fmt = (v) => {
+            if (!v && v !== 0) return '-';
+            if (v < 0.01) return '$' + v.toFixed(6);
+            if (v < 1) return '$' + v.toFixed(4);
+            return '$' + v.toFixed(2);
+        };
+
+        tbody.innerHTML = positions.map(p => {
+            const sideClass = p.side === 'long' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/20 text-red-400';
+            const sideText = p.side === 'long' ? 'LONG' : 'SHORT';
+            const pnlClass = p.unrealized_pnl >= 0 ? 'text-emerald-400' : 'text-red-400';
+            const rClass = p.r_multiple >= 1 ? 'text-emerald-400' : p.r_multiple >= 0 ? 'text-yellow-400' : 'text-red-400';
+
+            const slIcon = p.sl_order_id ? '<span class="text-emerald-400">&#10003;</span>' : '<span class="text-gray-500">-</span>';
+            const tp1Icon = p.tp1_taken ? '<span class="text-emerald-400">&#10003; hit</span>' : p.tp1_order_id ? '<span class="text-yellow-400">&#9679;</span>' : '<span class="text-gray-500">-</span>';
+            const tp2Icon = p.tp2_order_id ? '<span class="text-yellow-400">&#9679;</span>' : '<span class="text-gray-500">-</span>';
+
+            return `<tr class="border-b border-white/5 hover:bg-white/[0.02]">
+                <td class="px-3 py-2 font-semibold text-white">${p.symbol.replace('/USDT','')}</td>
+                <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${sideClass}">${sideText}</span></td>
+                <td class="px-3 py-2 text-gray-300">${fmt(p.entry_price)}</td>
+                <td class="px-3 py-2 text-white font-medium">${fmt(p.current_price)}</td>
+                <td class="px-3 py-2 text-gray-300 hidden sm:table-cell">$${p.notional_usdt.toFixed(0)}</td>
+                <td class="px-3 py-2 text-gray-300 hidden sm:table-cell">${p.leverage}x</td>
+                <td class="px-3 py-2 font-semibold ${pnlClass}">$${p.unrealized_pnl.toFixed(2)}</td>
+                <td class="px-3 py-2 font-semibold ${rClass}">${p.r_multiple.toFixed(2)}R</td>
+                <td class="px-3 py-2 text-gray-300">${p.status}</td>
+                <td class="px-3 py-2 hidden lg:table-cell">${p.initial_sl ? fmt(p.initial_sl) : '-'} ${slIcon}</td>
+                <td class="px-3 py-2 hidden lg:table-cell">${p.tp1 ? fmt(p.tp1) : '-'} ${tp1Icon}</td>
+                <td class="px-3 py-2 hidden lg:table-cell">${p.tp2 ? fmt(p.tp2) : '-'} ${tp2Icon}</td>
+            </tr>`;
+        }).join('');
+    }
+
     // ── Refresh Loop ──
     async function refresh() {
-        await Promise.all([loadSignals(), loadStats(), loadStatus(), loadConcepts(), loadPairs(), loadShadow(), loadNearMisses()]);
+        await Promise.all([loadSignals(), loadStats(), loadStatus(), loadConcepts(), loadPairs(), loadShadow(), loadNearMisses(), loadPositions()]);
         // PnL chart refreshes every 5 minutes (10 cycles of 30s)
         pnlRefreshCounter++;
         if (pnlRefreshCounter >= 10 || pnlRefreshCounter === 1) {
@@ -1817,11 +1930,13 @@
         currentTab = tab;
         document.getElementById('tab-signals').classList.toggle('hidden', tab !== 'signals');
         document.getElementById('tab-tokens').classList.toggle('hidden', tab !== 'tokens');
+        document.getElementById('tab-positions').classList.toggle('hidden', tab !== 'positions');
         document.querySelectorAll('.nav-tab').forEach(btn => {
             const isActive = btn.dataset.tab === tab;
             btn.classList.toggle('active', isActive);
         });
         if (tab === 'tokens') loadPairs();
+        if (tab === 'positions') loadPositions();
     }
 
     document.querySelectorAll('.nav-tab').forEach(btn => {

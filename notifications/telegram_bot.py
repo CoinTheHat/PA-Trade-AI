@@ -747,8 +747,15 @@ class TelegramBot:
             )
         else:
             emoji = "\u2705" if current else "\u274c"
+            risk_r = auto.get("risk_r_usdt", 10.0)
+            lev = auto.get("leverage", 20)
+            margin = auto.get("margin_mode", "isolated")
+            max_pos = auto.get("max_concurrent_positions", 10)
             text = (
                 f"\U0001f916 <b>Oto-Trade</b>: {emoji} {'AKTIF' if current else 'PASIF'}\n\n"
+                f"Risk: ${risk_r:.0f}/trade\n"
+                f"Leverage: {lev}x ({margin})\n"
+                f"Max pozisyon: {max_pos}\n\n"
                 f"Kullanım:\n"
                 f"/autotrade on — Aktifleştir\n"
                 f"/autotrade off — Pasifleştir\n"
