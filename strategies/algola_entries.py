@@ -1605,7 +1605,7 @@ def match_ifvg_entry(
 
         # ── Entry calculation ──
         ifvg_entry_method = pa_engine.config.get("_ifvg_entry_method")  # None = default depth
-        ifvg_entry_depth = pa_engine.config.get("_ifvg_entry_depth", 0.85)
+        ifvg_entry_depth = pa_engine.config.get("_ifvg_entry_depth", 1.0)
         ifvg_height = abs(ifvg.top - ifvg.bottom)
 
         if ifvg_entry_method == "inv_high":
