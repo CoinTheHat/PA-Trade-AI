@@ -37,7 +37,7 @@
     "entry_zone_buffer_pct": 0.15,
     "entry_zone_buffer_pct_forex": 0.05,
     "auto_trade": {
-        "enabled": false,
+        "enabled": true,
         "risk_r_usdt": 10.0,
         "leverage": 20,
         "margin_mode": "isolated",
