@@ -141,8 +141,19 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
     dir_text = "LONG (Al\u0131\u015f)" if signal.direction == "long" else "SHORT (Sat\u0131\u015f)"
 
     conf = signal.confidence_score
-    grade = _grade(conf)
     meta = signal.metadata or {}
+
+    # Tier from confidence_breakdown (aligned with dashboard)
+    _bd = signal.confidence_breakdown if hasattr(signal, 'confidence_breakdown') and signal.confidence_breakdown else {}
+    if not isinstance(_bd, dict):
+        try:
+            import json as _j
+            _bd = _j.loads(_bd) if isinstance(_bd, str) else {}
+        except Exception:
+            _bd = {}
+    _tier = _bd.get("tier", "?")
+    _tier_emoji = {"S": "\U0001f451", "A": "\u2b50", "B": "\U0001f7e1", "C": "\U0001f7e0"}.get(_tier, "\u2753")
+    grade = f"{_tier_emoji} {_tier}-Tier"
 
     entry_p = _fmt_price(signal.entry_price)
     sl_p = _fmt_price(signal.stop_loss)
