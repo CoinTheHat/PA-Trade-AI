@@ -554,6 +554,10 @@ class DashboardServer:
             # Match trail_state (could be keyed by either format)
             trail = trail_state.get(symbol) or trail_state.get(base_symbol) or {}
 
+            # Only show bot-managed positions (registered in trail_state)
+            if not trail:
+                continue
+
             # Current price
             try:
                 ticker = await exchange.get_ticker(symbol)
