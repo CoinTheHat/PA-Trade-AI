@@ -2751,6 +2751,30 @@ class MarketScanner:
             )
             return  # No Telegram, no auto-trade
 
+        # ── Whitelist check: non-WL pairs → near-miss observation only ──
+        wl = self.pair_fetcher.whitelist if self.pair_fetcher else set()
+        if wl and signal.pair not in wl:
+            logger.info(
+                "NON-WL pair → near-miss: %s %s (conf=%d)",
+                signal.pair, signal.direction, signal.confidence_score,
+            )
+            concept = (signal.metadata or {}).get("concept", signal.strategy_name or "")
+            tp_list = list(signal.take_profit) if signal.take_profit else []
+            await self._save_filtered_signal(
+                pair=signal.pair,
+                concept=concept,
+                direction=signal.direction,
+                score=signal.confidence_score,
+                risk_reward=signal.risk_reward,
+                entry_price=signal.entry_price,
+                stop_loss=signal.stop_loss,
+                take_profit=tp_list,
+                reason="nearmiss_pair_observation",
+                confirmation=(signal.metadata or {}).get("confirmation", ""),
+                timeframe=(signal.metadata or {}).get("zone_tf", ""),
+            )
+            return  # No auto-trade, no Telegram
+
         auto_config = self.config.get("auto_trade", {})
         auto_enabled = auto_config.get("enabled", False)
 

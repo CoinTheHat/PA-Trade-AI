@@ -51,6 +51,7 @@ class PairFetcher:
         self.pairs_path = pairs_path
         self._running = False
         self._last_fetch: Optional[datetime] = None
+        self.whitelist: set[str] = set()  # Exposed for scanner to check
 
     def _get_filter_config(self) -> dict:
         """Get pair filter configuration with defaults.
@@ -81,8 +82,9 @@ class PairFetcher:
         blacklist = set(filter_cfg.get("blacklist", []))
         always_include = filter_cfg.get("always_include", [])
         whitelist = set(filter_cfg.get("whitelist", []))
+        self.whitelist = whitelist  # Store for scanner access
         if whitelist:
-            logger.info("Whitelist active: %d pairs", len(whitelist))
+            logger.info("Whitelist active: %d pairs (non-WL pairs → near-miss)", len(whitelist))
 
         try:
             # Fetch all tickers (includes 24h volume)
@@ -129,14 +131,12 @@ class PairFetcher:
             if any(base.endswith(s) for s in ("3L", "3S", "5L", "5S", "UP", "DOWN", "BULL", "BEAR")):
                 continue
 
-            # Whitelist filter — if set, only allow whitelisted pairs
-            if whitelist and clean_symbol not in whitelist:
-                continue
-
-            # Volume filter — skip if pair is whitelisted (already curated)
+            # Volume filter — always apply minimum volume
             quote_vol = ticker.get("quoteVolume") or 0
-            if not whitelist and quote_vol < min_volume:
-                continue
+            if quote_vol < min_volume:
+                # Still include if whitelisted (curated pairs bypass volume)
+                if not whitelist or clean_symbol not in whitelist:
+                    continue
 
             pairs_with_volume.append((clean_symbol, quote_vol, base))
 
