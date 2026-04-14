@@ -202,6 +202,8 @@ class MarketScanner:
         self._scan_count = 0
         # Per-pair signal cooldown: {pair: last_signal_timestamp}
         self._signal_cooldowns: dict[str, float] = {}
+        # Per-symbol locks for auto-trade race prevention
+        self._autotrade_locks: dict[str, asyncio.Lock] = {}
         # Per-pair last signal levels: {pair: {"entry": float, "sl": float, "tp": list, "time": float}}
         self._last_signal_levels: dict[str, list] = {}
         
@@ -2785,124 +2787,158 @@ class MarketScanner:
             margin_mode = auto_config.get("margin_mode", "isolated")
             max_pos = auto_config.get("max_concurrent_positions", 10)
 
-            try:
-                # Max concurrent position check
-                open_positions = await self.exchange.get_open_positions()
-                if len(open_positions) >= max_pos:
-                    logger.info(
-                        "Auto-trade SKIP: max positions reached (%d/%d) for %s",
-                        len(open_positions), max_pos, signal.pair,
-                    )
-                    if self.telegram:
-                        await self.telegram.send_signal(signal)
-                    return
-
-                # Duplicate pair check
-                pos_symbols = set()
-                for p in open_positions:
-                    sym = p.get("symbol", "") if isinstance(p, dict) else getattr(p, "symbol", "")
-                    pos_symbols.add(sym)
-                pair_variants = {signal.pair, signal.pair.replace("/", ""), signal.pair.replace("/", "") + ":USDT"}
-                if pos_symbols & pair_variants:
-                    logger.info("Auto-trade SKIP: already have position on %s", signal.pair)
-                    if self.telegram:
-                        await self.telegram.send_signal(signal)
-                    return
-            except Exception as e:
-                logger.warning("Auto-trade position check failed: %s — falling back to Telegram", e)
-                if self.telegram:
-                    await self.telegram.send_signal(signal)
+            # Acquire per-symbol lock to prevent concurrent trades on same pair
+            if signal.pair not in self._autotrade_locks:
+                self._autotrade_locks[signal.pair] = asyncio.Lock()
+            lock = self._autotrade_locks[signal.pair]
+            if lock.locked():
+                logger.info("Auto-trade SKIP: another trade in progress for %s", signal.pair)
                 return
-
-            # R-based position sizing
-            entry = signal.entry_price
-            sl = signal.stop_loss
-            risk_distance = abs(entry - sl)
-            if risk_distance <= 0:
-                logger.warning("Auto-trade SKIP: zero risk distance for %s", signal.pair)
-                return
-
-            amount_coin = risk_r / risk_distance
-            amount_usdt = amount_coin * entry
-
-            # Safety caps: max notional $2000, max margin $200
-            max_notional = auto_config.get("max_notional_usdt", 2000.0)
-            if amount_usdt > max_notional:
-                logger.warning(
-                    "Auto-trade CAP: %s notional $%.0f > $%.0f cap — capping",
-                    signal.pair, amount_usdt, max_notional,
-                )
-                amount_usdt = max_notional
-                amount_coin = amount_usdt / entry
-
-            margin_needed = amount_usdt / leverage
-            max_margin = auto_config.get("max_margin_usdt", 200.0)
-            if margin_needed > max_margin:
-                logger.warning(
-                    "Auto-trade CAP: %s margin $%.0f > $%.0f cap — capping",
-                    signal.pair, margin_needed, max_margin,
-                )
-                amount_usdt = max_margin * leverage
-                amount_coin = amount_usdt / entry
-
-            logger.info(
-                "Auto-trade EXECUTING: %s %s | R=$%.0f | entry=%.4f sl=%.4f | "
-                "risk_dist=%.4f | amount=%.4f coin ($%.0f notional, $%.0f margin) | %dx %s",
-                signal.pair, signal.direction, risk_r, entry, sl,
-                risk_distance, amount_coin, amount_usdt, amount_usdt / leverage, leverage, margin_mode,
-            )
-
-            # Send signal notification + chart BEFORE auto-trade attempt
-            # This guarantees the chart is saved to DB even if the trade fails
-            if self.telegram:
+            async with lock:
                 try:
-                    await self.telegram.send_signal(signal)
-                except Exception as e:
-                    logger.error("send_signal failed for %s: %s", signal.pair, e)
-
-            try:
-                # Set margin mode (isolated) before leverage — must succeed
-                if hasattr(self.exchange, "set_margin_mode"):
-                    mm_ok = await self.exchange.set_margin_mode(signal.pair, margin_mode)
-                    if not mm_ok:
-                        logger.error("Margin mode failed for %s — aborting auto-trade", signal.pair)
+                    # Max concurrent position check — force fresh to avoid stale cache
+                    open_positions = await self.exchange.get_open_positions(force_fresh=True)
+                    if len(open_positions) >= max_pos:
+                        logger.info(
+                            "Auto-trade SKIP: max positions reached (%d/%d) for %s",
+                            len(open_positions), max_pos, signal.pair,
+                        )
                         if self.telegram:
+                            await self.telegram.send_signal(signal)
+                        return
+
+                    # Duplicate pair check — normalize all symbol formats to base
+                    def _base_symbol(s: str) -> str:
+                        """Normalize any format to BASE/QUOTE (e.g. SOL/USDT)."""
+                        if not s:
+                            return ""
+                        s = s.split(":")[0]  # Strip swap suffix
+                        if "/" not in s and s.endswith("USDT"):
+                            s = s[:-4] + "/USDT"  # SOLUSDT -> SOL/USDT
+                        return s
+
+                    pos_bases = set()
+                    for p in open_positions:
+                        sym = p.get("symbol", "") if isinstance(p, dict) else getattr(p, "symbol", "")
+                        pos_bases.add(_base_symbol(sym))
+                    signal_base = _base_symbol(signal.pair)
+                    if signal_base in pos_bases:
+                        logger.info("Auto-trade SKIP: already have position on %s", signal.pair)
+                        if self.telegram:
+                            await self.telegram.send_signal(signal)
+                        return
+                except Exception as e:
+                    logger.warning("Auto-trade position check failed: %s — falling back to Telegram", e)
+                    if self.telegram:
+                        await self.telegram.send_signal(signal)
+                    return
+
+                # R-based position sizing
+                entry = signal.entry_price
+                sl = signal.stop_loss
+                risk_distance = abs(entry - sl)
+                if risk_distance <= 0:
+                    logger.warning("Auto-trade SKIP: zero risk distance for %s", signal.pair)
+                    return
+
+                amount_coin = risk_r / risk_distance
+                amount_usdt = amount_coin * entry
+
+                # Safety caps: max notional $2000, max margin $200
+                max_notional = auto_config.get("max_notional_usdt", 2000.0)
+                if amount_usdt > max_notional:
+                    logger.warning(
+                        "Auto-trade CAP: %s notional $%.0f > $%.0f cap — capping",
+                        signal.pair, amount_usdt, max_notional,
+                    )
+                    amount_usdt = max_notional
+                    amount_coin = amount_usdt / entry
+
+                margin_needed = amount_usdt / leverage
+                max_margin = auto_config.get("max_margin_usdt", 200.0)
+                if margin_needed > max_margin:
+                    logger.warning(
+                        "Auto-trade CAP: %s margin $%.0f > $%.0f cap — capping",
+                        signal.pair, margin_needed, max_margin,
+                    )
+                    amount_usdt = max_margin * leverage
+                    amount_coin = amount_usdt / entry
+
+                logger.info(
+                    "Auto-trade EXECUTING: %s %s | R=$%.0f | entry=%.4f sl=%.4f | "
+                    "risk_dist=%.4f | amount=%.4f coin ($%.0f notional, $%.0f margin) | %dx %s",
+                    signal.pair, signal.direction, risk_r, entry, sl,
+                    risk_distance, amount_coin, amount_usdt, amount_usdt / leverage, leverage, margin_mode,
+                )
+
+                # Pre-flight: validate market, min size, leverage tier, balance
+                if hasattr(self.exchange, "preflight_check"):
+                    ok, reason = await self.exchange.preflight_check(
+                        symbol=signal.pair,
+                        amount=amount_coin,
+                        leverage=leverage,
+                        notional=amount_usdt,
+                    )
+                    if not ok:
+                        logger.warning("Auto-trade PREFLIGHT FAIL: %s — %s", signal.pair, reason)
+                        if self.telegram:
+                            await self.telegram.send_signal(signal)
                             await self.telegram.send_message(
-                                f"\u274c <b>Margin mode HATA</b>\n{signal.pair} — {margin_mode} ayarlanamadı"
+                                f"\u26a0\ufe0f <b>Preflight FAIL</b>\n{signal.pair} — {reason}"
                             )
                         return
 
-                result = await self.order_manager.execute_signal(
-                    signal=signal,
-                    leverage=leverage,
-                    amount_usdt=amount_usdt,
-                )
+                # Send signal notification + chart BEFORE auto-trade attempt
+                # This guarantees the chart is saved to DB even if the trade fails
+                if self.telegram:
+                    try:
+                        await self.telegram.send_signal(signal)
+                    except Exception as e:
+                        logger.error("send_signal failed for %s: %s", signal.pair, e)
 
-                if result and result.status != "failed" and self.position_manager:
-                    self.position_manager.register_trade(
-                        signal.pair,
-                        tp1=result.raw.get("_tp1"),
-                        tp2=result.raw.get("_tp2"),
-                        original_amount=result.raw.get("_original_amount", 0.0),
-                        initial_sl=result.raw.get("_initial_sl", 0.0),
-                        sl_order_id=result.raw.get("_sl_order_id", ""),
-                        tp1_order_id=result.raw.get("_tp1_order_id", ""),
-                        entry_price=signal.entry_price,
-                        direction=signal.direction,
+                try:
+                    # Set margin mode (isolated) before leverage — must succeed
+                    if hasattr(self.exchange, "set_margin_mode"):
+                        mm_ok = await self.exchange.set_margin_mode(signal.pair, margin_mode)
+                        if not mm_ok:
+                            logger.error("Margin mode failed for %s — aborting auto-trade", signal.pair)
+                            if self.telegram:
+                                await self.telegram.send_message(
+                                    f"\u274c <b>Margin mode HATA</b>\n{signal.pair} — {margin_mode} ayarlanamadı"
+                                )
+                            return
+
+                    result = await self.order_manager.execute_signal(
+                        signal=signal,
+                        leverage=leverage,
+                        amount_usdt=amount_usdt,
                     )
 
-                # Auto-trade FYI (signal notification already sent above)
-                if self.telegram:
-                    await self._send_auto_trade_fyi(signal, result, risk_r, leverage)
+                    if result and result.status != "failed" and self.position_manager:
+                        self.position_manager.register_trade(
+                            signal.pair,
+                            tp1=result.raw.get("_tp1"),
+                            tp2=result.raw.get("_tp2"),
+                            original_amount=result.raw.get("_original_amount", 0.0),
+                            initial_sl=result.raw.get("_initial_sl", 0.0),
+                            sl_order_id=result.raw.get("_sl_order_id", ""),
+                            tp1_order_id=result.raw.get("_tp1_order_id", ""),
+                            entry_price=signal.entry_price,
+                            direction=signal.direction,
+                        )
 
-            except Exception as e:
-                logger.error("Auto-trade FAILED for %s: %s", signal.pair, e, exc_info=True)
-                if self.telegram:
-                    await self.telegram.send_message(
-                        f"\u274c <b>Auto-trade HATA</b>\n{signal.pair} {signal.direction}\n{e}"
-                    )
+                    # Auto-trade FYI (signal notification already sent above)
+                    if self.telegram:
+                        await self._send_auto_trade_fyi(signal, result, risk_r, leverage)
 
-            return
+                except Exception as e:
+                    logger.error("Auto-trade FAILED for %s: %s", signal.pair, e, exc_info=True)
+                    if self.telegram:
+                        await self.telegram.send_message(
+                            f"\u274c <b>Auto-trade HATA</b>\n{signal.pair} {signal.direction}\n{e}"
+                        )
+
+                return
 
         # Normal mode: send signal for approval via Telegram
         if self.telegram:

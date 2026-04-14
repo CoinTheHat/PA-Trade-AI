@@ -133,10 +133,16 @@ class OrderManager:
         # when the position first appears (entry fills).
         sl_order_id = ""
         tp1_order_id = ""
-        entry_filled = result.status == "filled"
+
+        # CCXT may return 'filled' OR 'closed' for a filled order depending on exchange
+        filled_amount = float(result.raw.get("filled", 0) or 0)
+        entry_filled = (
+            result.status in ("filled", "closed")
+            or filled_amount > 0
+        )
 
         # Use actual fill amount for plan order sizing (not requested amount)
-        actual_amount = float(result.raw.get("filled", 0) or result.amount or amount)
+        actual_amount = filled_amount if filled_amount > 0 else float(result.amount or amount)
         if actual_amount <= 0:
             actual_amount = amount  # Fallback
 
@@ -167,13 +173,31 @@ class OrderManager:
                     # CRITICAL: Close position immediately — cannot trade without SL
                     logger.error("SL FAILED after 3 attempts for %s — CLOSING POSITION", pair)
                     await self._notify(f"🚨 SL ATILAMADI — pozisyon kapatılıyor: {pair}")
-                    try:
-                        await self.exchange.close_position(pair, 100.0)
-                    except Exception as e:
-                        logger.error("EMERGENCY CLOSE FAILED for %s: %s — MANUAL INTERVENTION!", pair, e)
-                        await self._notify(f"🚨🚨 ACİL KAPANIŞ BAŞARISIZ: {pair} — MANUEL KAPAT! {e}")
+                    close_ok = False
+                    for close_attempt in range(3):
+                        try:
+                            close_result = await self.exchange.close_position(pair, 100.0)
+                            if close_result and close_result.status != "failed":
+                                close_ok = True
+                                logger.info("Emergency close succeeded for %s on attempt %d", pair, close_attempt + 1)
+                                break
+                            logger.warning(
+                                "Emergency close attempt %d failed for %s: %s",
+                                close_attempt + 1, pair, close_result.raw if close_result else "unknown",
+                            )
+                        except Exception as e:
+                            logger.warning("Emergency close attempt %d exception for %s: %s", close_attempt + 1, pair, e)
+                        if close_attempt < 2:
+                            await asyncio.sleep(1)
+
+                    if not close_ok:
+                        logger.error("EMERGENCY CLOSE FAILED for %s after 3 attempts — MANUAL INTERVENTION!", pair)
+                        await self._notify(f"🚨🚨 ACİL KAPANIŞ BAŞARISIZ: {pair} — MANUEL KAPAT!")
+                    else:
+                        await self._notify(f"✅ Pozisyon acil kapatıldı: {pair}")
+
                     result.status = "failed"
-                    result.raw["error"] = "SL placement failed, position closed"
+                    result.raw["error"] = "SL placement failed, position closed" if close_ok else "SL failed AND close failed"
                     return result
 
             # 5. TP1 plan order (1/3 size) — non-critical, PositionManager fallback

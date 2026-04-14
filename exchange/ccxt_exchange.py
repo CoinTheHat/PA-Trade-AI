@@ -441,14 +441,18 @@ class CCXTExchange(BaseExchange):
             return False
 
     async def get_open_positions(
-        self, symbol: Optional[str] = None
+        self, symbol: Optional[str] = None, force_fresh: bool = False,
     ) -> list[Position]:
-        """Get open futures/swap positions with caching."""
+        """Get open futures/swap positions with caching.
+
+        Args:
+            force_fresh: If True, bypass cache (use for pre-trade duplicate checks).
+        """
         self._ensure_connected()
 
-        # Cache check (only for all-positions call, not symbol-specific)
+        # Cache check (only for all-positions call, not symbol-specific, not forced)
         now = time.time()
-        if not symbol:
+        if not symbol and not force_fresh:
             cached_time, cached_data = self._positions_cache
             if cached_data is not None and now - cached_time < ACCOUNT_CACHE_TTL:
                 return cached_data
@@ -540,6 +544,32 @@ class CCXTExchange(BaseExchange):
             params=params,
         )
 
+    # Bitget-specific "already set" error codes (exact match only)
+    _MARGIN_ALREADY_CODES = ("45116", "22002")  # margin mode already set
+    _LEVERAGE_ALREADY_CODES = ("45117",)  # leverage already set
+    _ALREADY_PHRASES = (
+        "not modified",
+        "no need to modify",
+        "already is the same",
+        "margin coin already",
+        "leverage already",
+    )
+
+    def _is_already_set_error(self, err_str: str, codes: tuple) -> bool:
+        """Strict match: only specific Bitget error codes or exact phrases.
+
+        Prevents generic substring matches like "already" from falsely
+        suppressing real errors.
+        """
+        for code in codes:
+            if f'"code":"{code}"' in err_str or f"'code':'{code}'" in err_str:
+                return True
+        low = err_str.lower()
+        for phrase in self._ALREADY_PHRASES:
+            if phrase in low:
+                return True
+        return False
+
     async def set_margin_mode(self, symbol: str, margin_mode: str = "isolated") -> bool:
         """Set margin mode (isolated/cross) for a symbol."""
         self._ensure_connected()
@@ -549,9 +579,7 @@ class CCXTExchange(BaseExchange):
             logger.info("Margin mode set: %s = %s", resolved, margin_mode)
             return True
         except Exception as e:
-            err = str(e).lower()
-            # Already set to this mode — Bitget returns error, safe to ignore
-            if "already" in err or "same" in err or "not need" in err:
+            if self._is_already_set_error(str(e), self._MARGIN_ALREADY_CODES):
                 logger.info("Margin mode already %s for %s", margin_mode, resolved)
                 return True
             logger.error("Failed to set margin mode %s %s: %s", resolved, margin_mode, e)
@@ -566,9 +594,7 @@ class CCXTExchange(BaseExchange):
             logger.info("Leverage set: %s = %dx", resolved, leverage)
             return True
         except Exception as e:
-            err = str(e).lower()
-            # Already set to this leverage — safe to ignore
-            if "already" in err or "same" in err or "not need" in err:
+            if self._is_already_set_error(str(e), self._LEVERAGE_ALREADY_CODES):
                 logger.info("Leverage already %dx for %s", leverage, resolved)
                 return True
             logger.error("Failed to set leverage %s %dx: %s", resolved, leverage, e)
@@ -729,6 +755,79 @@ class CCXTExchange(BaseExchange):
         self._oi_cache[cache_key] = (now, df)
         return df
 
+    # ── Pre-flight checks ──────────────────────────────────────────
+
+    async def preflight_check(
+        self,
+        symbol: str,
+        amount: float,
+        leverage: int,
+        notional: float,
+    ) -> tuple[bool, str]:
+        """Validate a trade BEFORE placing the order.
+
+        Returns (ok, reason). ok=False means don't trade.
+        Checks: market active, min amount, min notional, leverage tier,
+        free balance sufficient.
+        """
+        self._ensure_connected()
+        try:
+            resolved = self._resolve_symbol(symbol)
+
+            # 1. Market must exist and be active
+            if resolved not in self.exchange.markets:
+                return False, f"market not found: {resolved}"
+            mkt = self.exchange.markets[resolved]
+            if not mkt.get("active", True):
+                return False, f"market inactive: {resolved}"
+            if not (mkt.get("swap", False) or mkt.get("type") == "swap"):
+                return False, f"not a swap market: {resolved}"
+
+            # 2. Min amount and min notional
+            limits = mkt.get("limits", {}) or {}
+            amount_min = (limits.get("amount", {}) or {}).get("min")
+            if amount_min and amount < amount_min:
+                return False, f"amount {amount} < min {amount_min}"
+            cost_min = (limits.get("cost", {}) or {}).get("min")
+            if cost_min and notional < cost_min:
+                return False, f"notional {notional:.2f} < min {cost_min}"
+
+            # 3. Leverage tier check (Bitget specific)
+            max_lev = None
+            try:
+                info = mkt.get("info", {}) or {}
+                # Bitget returns maxLever as string in market info
+                for key in ("maxLever", "maxLeverage", "max_leverage"):
+                    if key in info:
+                        max_lev = float(info[key])
+                        break
+                if max_lev is None:
+                    # Fallback to ccxt generic
+                    lev_limits = (limits.get("leverage", {}) or {}).get("max")
+                    if lev_limits:
+                        max_lev = float(lev_limits)
+            except Exception:
+                pass
+
+            if max_lev and leverage > max_lev:
+                return False, f"leverage {leverage}x > max {max_lev}x for {resolved}"
+
+            # 4. Free balance check (required margin + 20% buffer for fees)
+            try:
+                balance = await self.get_balance()
+                free_usdt = float(balance.get("free", 0))
+                required = notional / leverage * 1.2  # 20% safety buffer
+                if free_usdt < required:
+                    return False, f"insufficient free balance: ${free_usdt:.2f} < ${required:.2f} required"
+            except Exception as e:
+                logger.warning("Preflight balance check failed for %s: %s", symbol, e)
+                # Don't block on balance fetch failure — exchange will reject if truly insufficient
+
+            return True, "ok"
+        except Exception as e:
+            logger.error("Preflight check exception for %s: %s", symbol, e)
+            return False, f"preflight exception: {e}"
+
     # ── Plan orders (TP/SL as separate trigger orders) ─────────────
 
     async def create_plan_order(
@@ -840,11 +939,11 @@ class CCXTExchange(BaseExchange):
             logger.error("Failed to cancel plan order %s %s: %s", order_id, symbol, e)
             return False
 
-    async def get_plan_orders(self, symbol: str) -> list[dict]:
+    async def get_plan_orders(self, symbol: str) -> Optional[list[dict]]:
         """Fetch open TPSL plan orders for a symbol.
 
-        Uses planType='profit_loss' to get TP/SL orders specifically
-        (not regular trigger/conditional orders).
+        Uses planType='profit_loss' to get TP/SL orders specifically.
+        Returns None on error (caller must distinguish from empty list).
         """
         self._ensure_connected()
 
@@ -860,7 +959,7 @@ class CCXTExchange(BaseExchange):
             return orders or []
         except Exception as e:
             logger.error("Failed to fetch plan orders %s: %s", symbol, e)
-            return []
+            return None  # None = unknown state, caller should NOT assume filled
 
     # ── Health ─────────────────────────────────────────────────────
 

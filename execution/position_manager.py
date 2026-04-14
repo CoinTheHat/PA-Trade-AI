@@ -223,30 +223,66 @@ class PositionManager:
 
         # ── Phase 0: Place initial plan orders if deferred (limit entry just filled) ──
         if not trail.get("sl_order_id") and trail.get("initial_sl") and hasattr(self.exchange, "create_plan_order"):
-            original_amount = trail.get("original_amount", pos.amount)
+            # Use REAL position amount from exchange (pos.amount), not stale trail state
+            actual_amount = pos.amount
+            # Update trail with real amount for later TP2 sizing
+            trail["original_amount"] = actual_amount
             close_side = "sell" if trail.get("direction", pos.side) == "long" else "buy"
 
-            # SL plan order (full size)
-            try:
-                sl_result = await self.exchange.create_plan_order(
-                    symbol=symbol,
-                    side=close_side,
-                    amount=original_amount,
-                    trigger_price=trail["initial_sl"],
-                    plan_type="loss_plan",
-                )
-                trail["sl_order_id"] = sl_result.order_id
-                actions_taken.append(f"Deferred SL plan placed ({sl_result.order_id[:8]})")
-                logger.info("Deferred SL plan placed for %s: %s", symbol, sl_result.order_id)
-            except Exception as e:
-                logger.error("Deferred SL plan failed for %s: %s", symbol, e)
-                await self._notify(f"⚠️ Deferred SL BAŞARISIZ: {symbol} — Manuel SL koy! {e}")
+            # SL plan order (full size) — MUST succeed, else emergency close
+            sl_ok = False
+            last_err = None
+            for attempt in range(3):
+                try:
+                    sl_result = await self.exchange.create_plan_order(
+                        symbol=symbol,
+                        side=close_side,
+                        amount=actual_amount,
+                        trigger_price=trail["initial_sl"],
+                        plan_type="loss_plan",
+                    )
+                    if sl_result.order_id and sl_result.status != "failed":
+                        trail["sl_order_id"] = sl_result.order_id
+                        actions_taken.append(f"Deferred SL plan placed ({sl_result.order_id[:8]})")
+                        logger.info("Deferred SL plan placed for %s: %s", symbol, sl_result.order_id)
+                        sl_ok = True
+                        break
+                except Exception as e:
+                    last_err = e
+                    logger.warning("Deferred SL attempt %d failed for %s: %s", attempt + 1, symbol, e)
+                if attempt < 2:
+                    await asyncio.sleep(1)
+
+            if not sl_ok:
+                # CRITICAL: position exists without SL — close it immediately
+                logger.error("DEFERRED SL FAILED for %s — EMERGENCY CLOSE", symbol)
+                await self._notify(f"🚨 Deferred SL BAŞARISIZ: {symbol} — Pozisyon KAPATILIYOR! {last_err}")
+                try:
+                    close_result = await self.exchange.close_position(symbol, 100.0)
+                    if close_result.status == "failed":
+                        logger.error("EMERGENCY CLOSE FAILED for %s: %s", symbol, close_result.raw)
+                        await self._notify(f"🚨🚨 ACİL KAPANIŞ BAŞARISIZ: {symbol} — MANUEL KAPAT!")
+                    else:
+                        await self._notify(f"✅ Pozisyon acil kapatıldı: {symbol}")
+                        # Clean trail_state
+                        if symbol in self._trail_state:
+                            del self._trail_state[symbol]
+                        self._save_trail_state()
+                except Exception as e:
+                    logger.error("Emergency close exception for %s: %s", symbol, e)
+                    await self._notify(f"🚨🚨 ACİL KAPANIŞ HATA: {symbol} — MANUEL KAPAT! {e}")
+                return {
+                    "symbol": symbol, "side": pos.side, "entry": entry,
+                    "current_price": current_price, "pnl": current_pnl,
+                    "r_multiple": 0, "tp1_taken": False, "be_moved": False,
+                    "trail_active": False, "actions": actions_taken,
+                }
 
             # TP1 plan order (1/3 size)
             tp1_price = trail.get("tp1")
             if tp1_price:
                 await asyncio.sleep(0.5)  # Rate limit
-                tp1_amount = original_amount / 3.0
+                tp1_amount = actual_amount / 3.0
                 try:
                     tp1_result = await self.exchange.create_plan_order(
                         symbol=symbol,
@@ -263,95 +299,105 @@ class PositionManager:
             self._save_trail_state()
 
         # ── Phase 1: Check if TP1 plan order has been filled ──
-        if not trail.get("tp1_taken") and trail.get("tp1_order_id"):
+        # Two entry points: (a) fresh TP1 fill detection, (b) pending transition retry
+        pending_transition = trail.get("tp1_transition_pending", False)
+        tp1_filled = False
+        if not trail.get("tp1_taken") and trail.get("tp1_order_id") and not pending_transition:
             tp1_filled = await self._is_plan_order_filled(symbol, trail["tp1_order_id"], pos)
 
+        if tp1_filled or pending_transition:
             if tp1_filled:
-                trail["tp1_taken"] = True
-                trail["be_moved"] = True
-                trail["breakeven_moved"] = True
                 actions_taken.append(f"TP1 plan filled (1/3 closed)")
-
-                # Cancel old SL plan order — MUST succeed before placing new one
-                old_sl_id = trail.get("sl_order_id", "")
-                sl_cancelled = False
-                if old_sl_id and hasattr(self.exchange, "cancel_plan_order"):
-                    for attempt in range(3):
-                        sl_cancelled = await self.exchange.cancel_plan_order(old_sl_id, symbol)
-                        if sl_cancelled:
-                            actions_taken.append(f"Old SL cancelled ({old_sl_id[:8]})")
-                            break
-                        logger.warning("SL cancel attempt %d failed for %s", attempt + 1, symbol)
-                        if attempt < 2:
-                            await asyncio.sleep(1)
-
-                    if not sl_cancelled:
-                        logger.error("OLD SL CANCEL FAILED for %s — NOT placing new SL (would be double)", symbol)
-                        await self._notify(f"🚨 Eski SL iptal edilemedi: {symbol} — Yeni SL ATILMADI, manuel kontrol et!")
-                        self._save_trail_state()
-                        # Skip BE SL + TP2 placement to avoid double orders
-                        return {
-                            "symbol": symbol, "side": pos.side, "entry": entry,
-                            "current_price": current_price, "pnl": current_pnl,
-                            "r_multiple": round(r_multiple, 2),
-                            "tp1_taken": True, "be_moved": False,
-                            "trail_active": False, "actions": actions_taken,
-                        }
-                else:
-                    sl_cancelled = True  # No old SL to cancel
-
-                # Place new SL @ entry (BE) for remaining 2/3
-                remaining_amount = trail.get("original_amount", pos.amount) * 2.0 / 3.0
-                close_side = "sell" if trail.get("direction", pos.side) == "long" else "buy"
-                be_price = trail.get("entry_price", entry)
-
-                if hasattr(self.exchange, "create_plan_order"):
-                    await asyncio.sleep(0.5)  # Rate limit: 2 req/s
-                    try:
-                        be_sl = await self.exchange.create_plan_order(
-                            symbol=symbol,
-                            side=close_side,
-                            amount=remaining_amount,
-                            trigger_price=be_price,
-                            plan_type="loss_plan",
-                        )
-                        if be_sl.order_id and be_sl.status != "failed":
-                            trail["sl_order_id"] = be_sl.order_id
-                            actions_taken.append(f"BE SL @ {be_price:.4f} ({be_sl.order_id[:8]})")
-                        else:
-                            logger.error("BE SL plan failed for %s", symbol)
-                            await self._notify(f"⚠️ BE SL BAŞARISIZ: {symbol} — Manuel SL koy!")
-                    except Exception as e:
-                        logger.error("BE SL plan order failed for %s: %s", symbol, e)
-                        await self._notify(f"⚠️ BE SL BAŞARISIZ: {symbol} — Manuel SL koy! {e}")
-
-                # Place TP2 plan order for remaining 2/3
-                tp2 = trail.get("tp2")
-                if tp2 and hasattr(self.exchange, "create_plan_order"):
-                    await asyncio.sleep(0.5)  # Rate limit
-                    try:
-                        tp2_result = await self.exchange.create_plan_order(
-                            symbol=symbol,
-                            side=close_side,
-                            amount=remaining_amount,
-                            trigger_price=tp2,
-                            plan_type="profit_plan",
-                        )
-                        trail["tp2_order_id"] = tp2_result.order_id
-                        actions_taken.append(f"TP2 plan @ {tp2:.4f} ({tp2_result.order_id[:8]})")
-                    except Exception as e:
-                        logger.warning("TP2 plan order failed for %s: %s", symbol, e)
-
-                await self._notify(
-                    f"✅ TP1 Hit: {symbol} | 1/3 kapatıldı | R: {r_multiple:.1f}\n"
-                    f"SL → entry ({be_price:.4f}) BE\n"
-                    f"TP2 plan {'✅' if trail.get('tp2_order_id') else '❌'}"
-                )
-                logger.info(
-                    "TP1 plan filled for %s | BE SL=%s | TP2=%s",
-                    symbol, trail.get("sl_order_id", ""), trail.get("tp2_order_id", ""),
-                )
+                trail["tp1_transition_pending"] = True
                 self._save_trail_state()
+
+            # Cancel old SL plan order — MUST succeed before placing new one
+            old_sl_id = trail.get("sl_order_id", "")
+            sl_cancelled = False
+            if old_sl_id and hasattr(self.exchange, "cancel_plan_order"):
+                for attempt in range(3):
+                    sl_cancelled = await self.exchange.cancel_plan_order(old_sl_id, symbol)
+                    if sl_cancelled:
+                        actions_taken.append(f"Old SL cancelled ({old_sl_id[:8]})")
+                        trail["sl_order_id"] = ""  # Clear so we don't try cancelling again
+                        break
+                    logger.warning("SL cancel attempt %d failed for %s", attempt + 1, symbol)
+                    if attempt < 2:
+                        await asyncio.sleep(1)
+
+                if not sl_cancelled:
+                    logger.error("OLD SL CANCEL FAILED for %s — will retry next cycle", symbol)
+                    await self._notify(f"⚠️ Eski SL iptal edilemedi: {symbol} — bir sonraki cycle'da tekrar denenecek")
+                    self._save_trail_state()
+                    # Keep pending_transition flag so we retry next cycle
+                    return {
+                        "symbol": symbol, "side": pos.side, "entry": entry,
+                        "current_price": current_price, "pnl": current_pnl,
+                        "r_multiple": round(r_multiple, 2),
+                        "tp1_taken": False, "be_moved": False,
+                        "trail_active": False, "actions": actions_taken,
+                    }
+            else:
+                sl_cancelled = True  # No old SL to cancel
+
+            # SL cancelled successfully — now commit TP1 transition
+            trail["tp1_taken"] = True
+            trail["be_moved"] = True
+            trail["breakeven_moved"] = True
+            trail["tp1_transition_pending"] = False
+
+            # Place new SL @ entry (BE) for remaining 2/3
+            remaining_amount = trail.get("original_amount", pos.amount) * 2.0 / 3.0
+            close_side = "sell" if trail.get("direction", pos.side) == "long" else "buy"
+            be_price = trail.get("entry_price", entry)
+
+            if hasattr(self.exchange, "create_plan_order"):
+                await asyncio.sleep(0.5)  # Rate limit: 2 req/s
+                try:
+                    be_sl = await self.exchange.create_plan_order(
+                        symbol=symbol,
+                        side=close_side,
+                        amount=remaining_amount,
+                        trigger_price=be_price,
+                        plan_type="loss_plan",
+                    )
+                    if be_sl.order_id and be_sl.status != "failed":
+                        trail["sl_order_id"] = be_sl.order_id
+                        actions_taken.append(f"BE SL @ {be_price:.4f} ({be_sl.order_id[:8]})")
+                    else:
+                        logger.error("BE SL plan failed for %s", symbol)
+                        await self._notify(f"⚠️ BE SL BAŞARISIZ: {symbol} — Manuel SL koy!")
+                except Exception as e:
+                    logger.error("BE SL plan order failed for %s: %s", symbol, e)
+                    await self._notify(f"⚠️ BE SL BAŞARISIZ: {symbol} — Manuel SL koy! {e}")
+
+            # Place TP2 plan order for remaining 2/3
+            tp2 = trail.get("tp2")
+            if tp2 and hasattr(self.exchange, "create_plan_order"):
+                await asyncio.sleep(0.5)  # Rate limit
+                try:
+                    tp2_result = await self.exchange.create_plan_order(
+                        symbol=symbol,
+                        side=close_side,
+                        amount=remaining_amount,
+                        trigger_price=tp2,
+                        plan_type="profit_plan",
+                    )
+                    trail["tp2_order_id"] = tp2_result.order_id
+                    actions_taken.append(f"TP2 plan @ {tp2:.4f} ({tp2_result.order_id[:8]})")
+                except Exception as e:
+                    logger.warning("TP2 plan order failed for %s: %s", symbol, e)
+
+            await self._notify(
+                f"✅ TP1 Hit: {symbol} | 1/3 kapatıldı | R: {r_multiple:.1f}\n"
+                f"SL → entry ({be_price:.4f}) BE\n"
+                f"TP2 plan {'✅' if trail.get('tp2_order_id') else '❌'}"
+            )
+            logger.info(
+                "TP1 plan filled for %s | BE SL=%s | TP2=%s",
+                symbol, trail.get("sl_order_id", ""), trail.get("tp2_order_id", ""),
+            )
+            self._save_trail_state()
 
         # ── Phase 2: TP2 / SL handled by exchange plan orders ──
         # No polling needed — exchange executes them automatically.
@@ -373,43 +419,56 @@ class PositionManager:
     async def _is_plan_order_filled(self, symbol: str, order_id: str, pos: Position) -> bool:
         """Check if a TP1 plan order has been filled.
 
-        Strategy: if order_id is NOT in open plan orders AND position size
-        decreased to ~2/3 of original, TP1 was truly filled.
-        This prevents false positives when SL fills and exchange auto-cancels TP1.
+        Strategy: requires BOTH (a) order_id not in open plan orders
+        AND (b) position size ≈ 2/3 of original. If fetch fails or
+        size is inconclusive, returns False (retry next cycle).
+        This prevents false positives when SL fills or API errors occur.
         """
         if not order_id or not hasattr(self.exchange, "get_plan_orders"):
             return False
 
         try:
             open_plans = await self.exchange.get_plan_orders(symbol)
+            # None = fetch failed, unknown state → wait for next cycle
+            if open_plans is None:
+                logger.info(
+                    "Plan order fetch failed for %s — deferring TP1 check",
+                    symbol,
+                )
+                return False
+
             # If order_id is still in open orders → not filled yet
             for order in open_plans:
                 if str(order.get("id", "")) == order_id:
                     return False
 
-            # Order gone — verify it was a fill (not cancel) by checking position size
+            # Order gone — REQUIRE position size verification (no fallback)
             trail = self._trail_state.get(symbol, {})
             original_amount = trail.get("original_amount", 0)
-            if original_amount > 0:
-                # TP1 closes 1/3 → remaining should be ~2/3 of original
-                expected_remaining = original_amount * 2.0 / 3.0
-                tolerance = original_amount * 0.1  # 10% tolerance
-                if abs(pos.amount - expected_remaining) <= tolerance:
-                    return True
-                # Position still full size → SL/cancel, not TP1 fill
-                if abs(pos.amount - original_amount) <= tolerance:
-                    logger.info(
-                        "TP1 order %s gone but position full size for %s — likely cancelled (SL hit?)",
-                        order_id[:8], symbol,
-                    )
-                    return False
+            if original_amount <= 0:
+                logger.warning(
+                    "TP1 order %s gone but original_amount unknown for %s — cannot verify",
+                    order_id[:8], symbol,
+                )
+                return False
 
-            # Can't verify size — fallback to True (order gone = likely filled)
-            logger.warning(
-                "TP1 order %s gone, can't verify size for %s — assuming filled",
-                order_id[:8], symbol,
+            # TP1 closes 1/3 → remaining should be ~2/3 of original
+            expected_remaining = original_amount * 2.0 / 3.0
+            tolerance = original_amount * 0.1  # 10% tolerance
+            if abs(pos.amount - expected_remaining) <= tolerance:
+                logger.info(
+                    "TP1 fill confirmed for %s: remaining=%.4f ≈ expected=%.4f",
+                    symbol, pos.amount, expected_remaining,
+                )
+                return True
+
+            # Position size doesn't match 2/3 — either SL hit (full close)
+            # or manual intervention. Do NOT trigger BE/TP2 flow.
+            logger.info(
+                "TP1 order %s gone but position=%.4f (expected %.4f) for %s — not TP1 fill",
+                order_id[:8], pos.amount, expected_remaining, symbol,
             )
-            return True
+            return False
         except Exception as e:
             logger.warning("Could not check plan order %s for %s: %s", order_id, symbol, e)
             return False
