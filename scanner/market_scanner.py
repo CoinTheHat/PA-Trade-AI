@@ -2876,8 +2876,9 @@ class MarketScanner:
                         direction=signal.direction,
                     )
 
-                # FYI Telegram notification
+                # Send normal signal notification first, then auto-trade FYI
                 if self.telegram:
+                    await self.telegram.send_signal(signal)
                     await self._send_auto_trade_fyi(signal, result, risk_r, leverage)
 
             except Exception as e:
