@@ -550,12 +550,18 @@ class DashboardServer:
         for pos in raw_positions:
             symbol = pos.symbol
             base_symbol = symbol.split(":")[0] if ":" in symbol else symbol
+            swap_symbol = symbol if ":" in symbol else f"{symbol}:USDT"
 
-            # Match trail_state (could be keyed by either format)
-            trail = trail_state.get(symbol) or trail_state.get(base_symbol) or {}
+            # Match trail_state — try all formats (clean, swap, exact)
+            trail = (
+                trail_state.get(symbol)
+                or trail_state.get(base_symbol)
+                or trail_state.get(swap_symbol)
+                or {}
+            )
 
             # Only show bot-managed positions (registered via register_trade)
-            # Legacy/manual positions get auto-created trail_state but lack tp1/tp2/initial_sl
+            # Legacy/manual positions lack tp1/tp2/initial_sl
             if not trail or (not trail.get("tp1") and not trail.get("initial_sl")):
                 continue
 

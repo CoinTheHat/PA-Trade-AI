@@ -848,7 +848,18 @@ class TelegramBot:
             direction=direction,
         )
 
-        _fmt = lambda p: f"${p:.6f}" if p < 0.01 else f"${p:.4f}" if p < 1 else f"${p:.2f}"
+        def _fmt(p):
+            if p is None:
+                return "-"
+            if p < 0.001:
+                return f"${p:.8f}"
+            if p < 0.01:
+                return f"${p:.6f}"
+            if p < 1:
+                return f"${p:.5f}"
+            if p < 100:
+                return f"${p:.4f}"
+            return f"${p:.2f}"
         msg = (
             f"✅ <b>Pozisyon takibe alındı</b>\n\n"
             f"Pair: {pair}\n"
@@ -856,8 +867,8 @@ class TelegramBot:
             f"Giriş: {_fmt(entry)}\n"
             f"Miktar: {amount:.4f}\n"
             f"SL: {_fmt(sl)}\n"
-            f"TP1: {_fmt(tp1) if tp1 else '-'}\n"
-            f"TP2: {_fmt(tp2) if tp2 else '-'}\n\n"
+            f"TP1: {_fmt(tp1)}\n"
+            f"TP2: {_fmt(tp2)}\n\n"
             f"⏳ Bir sonraki cycle'da SL + TP1 plan order'ları atılacak"
         )
         await update.message.reply_text(msg, parse_mode="HTML")
