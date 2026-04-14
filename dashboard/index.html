@@ -1573,6 +1573,7 @@
 
         // Category → reason keyword mapping (for filtering items)
         const CAT_KEYWORDS = {
+            'non_wl_volume': 'non_wl_volume',
             'counter_trend': 'counter_trend', 'btc_conflict': 'btc_conflict',
             'zone_touch': 'zone_touch_no_confirm', '1h_obs': '1h_observation',
             '4h_obs': '4h_observation', 'nearmiss_pair': 'nearmiss_pair',
@@ -1583,6 +1584,7 @@
             'tier_filtered': 'nearmiss_tier',
         };
         const CAT_LABELS = {
+            'non_wl_volume': 'Non-WL 10M+',
             'counter_trend': 'Counter Trend', 'btc_conflict': 'BTC Conflict',
             'zone_touch': 'Zone Touch', '1h_obs': '1H Observation',
             '4h_obs': '4H Observation', 'nearmiss_pair': 'NM Pair',
@@ -1592,6 +1594,8 @@
             'reanalysis_fail': 'Re-analysis Fail', 'tier_filtered': 'Tier Filtered',
             'other': 'Di\u011fer',
         };
+        // Reverse lookup: reason keywords used by other categories (for 'other' exclusion)
+        const _ALL_CAT_KEYWORDS = Object.values(CAT_KEYWORDS);
 
         // Store all items for filtering
         window._nmAllItems = data.items || [];
@@ -1631,8 +1635,16 @@
         // Table — filter by category if active
         let items;
         if (window._nmActiveFilter) {
-            const kw = CAT_KEYWORDS[window._nmActiveFilter] || window._nmActiveFilter;
-            items = (data.items || []).filter(i => (i.reason || '').includes(kw));
+            if (window._nmActiveFilter === 'other') {
+                // "Other" = reason doesn't match ANY known category keyword
+                items = (data.items || []).filter(i => {
+                    const r = i.reason || '';
+                    return !_ALL_CAT_KEYWORDS.some(kw => r.includes(kw));
+                });
+            } else {
+                const kw = CAT_KEYWORDS[window._nmActiveFilter] || window._nmActiveFilter;
+                items = (data.items || []).filter(i => (i.reason || '').includes(kw));
+            }
         } else {
             items = (data.items || []).filter(i => i.outcome && i.outcome !== 'pending');
         }
@@ -1718,6 +1730,7 @@
         if (!data || !data.items) return;
 
         const CAT_KW = {
+            'non_wl_volume': 'non_wl_volume',
             'counter_trend': 'counter_trend', 'btc_conflict': 'btc_conflict',
             'zone_touch': 'zone_touch_no_confirm', '1h_obs': '1h_observation',
             '4h_obs': '4h_observation', 'nearmiss_pair': 'nearmiss_pair',
@@ -1728,6 +1741,7 @@
             'tier_filtered': 'nearmiss_tier',
         };
         const CAT_LBL = {
+            'non_wl_volume': 'Non-WL 10M+',
             'counter_trend': 'Counter Trend', 'btc_conflict': 'BTC Conflict',
             'zone_touch': 'Zone Touch', '1h_obs': '1H Observation',
             '4h_obs': '4H Observation', 'nearmiss_pair': 'NM Pair',
@@ -1738,9 +1752,18 @@
             'other': 'Di\u011fer',
         };
 
-        const kw = CAT_KW[cat] || cat;
         const label = CAT_LBL[cat] || cat;
-        const items = data.items.filter(i => (i.reason || '').includes(kw));
+        let items;
+        if (cat === 'other') {
+            const ALL_KW = Object.values(CAT_KW);
+            items = data.items.filter(i => {
+                const r = i.reason || '';
+                return !ALL_KW.some(kw => r.includes(kw));
+            });
+        } else {
+            const kw = CAT_KW[cat] || cat;
+            items = data.items.filter(i => (i.reason || '').includes(kw));
+        }
 
         // Stats
         const tp2 = items.filter(i => i.outcome === 'tp2_hit').length;

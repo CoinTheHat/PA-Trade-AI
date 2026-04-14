@@ -268,6 +268,7 @@ class DashboardServer:
             reason_perf_rows = await self.db.fetch(
                 """SELECT
                     CASE
+                        WHEN reason LIKE '%non_wl_volume%' THEN 'non_wl_volume'
                         WHEN reason LIKE '%counter_trend%' THEN 'counter_trend'
                         WHEN reason LIKE '%btc_conflict%' THEN 'btc_conflict'
                         WHEN reason LIKE '%zone_touch_no_confirm%' THEN 'zone_touch'

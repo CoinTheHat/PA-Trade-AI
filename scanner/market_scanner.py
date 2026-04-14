@@ -2754,7 +2754,7 @@ class MarketScanner:
                 entry_price=signal.entry_price,
                 stop_loss=signal.stop_loss,
                 take_profit=tp_list,
-                reason="nearmiss_pair_observation",
+                reason="non_wl_volume_observation",
                 confirmation=(signal.metadata or {}).get("confirmation", ""),
                 timeframe=(signal.metadata or {}).get("zone_tf", ""),
             )
