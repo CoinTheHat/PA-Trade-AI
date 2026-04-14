@@ -78,6 +78,7 @@ class CCXTExchange(BaseExchange):
         self._funding_cache: dict[str, tuple[float, dict]] = {}
         self._oi_cache: dict[str, tuple[float, pd.DataFrame]] = {}
         self._cache_lock = asyncio.Lock()
+        self._position_mode_set = False  # Bitget one-way mode init flag
 
     def _load_config(self) -> dict:
         """Load exchange-specific config from exchanges.json (env vars override)."""
@@ -325,17 +326,22 @@ class CCXTExchange(BaseExchange):
         resolved = self._resolve_symbol(symbol)
         params = params or {}
 
-        # Bitget one-way mode requires buy_single/sell_single side param
-        # unless this is a reduceOnly/trigger order (which uses different path)
-        if (
-            self.exchange_id == "bitget"
-            and "stopLossPrice" not in params
-            and "takeProfitPrice" not in params
-            and "triggerPrice" not in params
-            and not params.get("reduceOnly")
-            and "side" not in params
-        ):
-            params = {**params, "side": f"{side}_single"}
+        # Bitget one-way mode: set posMode to one_way on first use per session
+        # to tell CCXT account is unilateral (prevents 40774 error)
+        if self.exchange_id == "bitget" and not self._position_mode_set:
+            try:
+                # Try set_position_mode API first
+                await self.exchange.set_position_mode(False, resolved)
+                self._position_mode_set = True
+                logger.info("Bitget position mode set to one-way")
+            except Exception as e:
+                err = str(e).lower()
+                if "already" in err or "same" in err or "not need" in err or "not modified" in err:
+                    self._position_mode_set = True
+                    logger.info("Bitget position mode already one-way")
+                else:
+                    logger.warning("set_position_mode failed (continuing): %s", e)
+                    self._position_mode_set = True  # Don't retry every order
 
         if self._rate_limiter:
             await self._rate_limiter.acquire()
