@@ -549,8 +549,10 @@ class CCXTExchange(BaseExchange):
             logger.info("Margin mode set: %s = %s", resolved, margin_mode)
             return True
         except Exception as e:
+            err = str(e).lower()
             # Already set to this mode — Bitget returns error, safe to ignore
-            if "already" in str(e).lower() or "same" in str(e).lower():
+            if "already" in err or "same" in err or "not need" in err:
+                logger.info("Margin mode already %s for %s", margin_mode, resolved)
                 return True
             logger.error("Failed to set margin mode %s %s: %s", resolved, margin_mode, e)
             return False
@@ -564,7 +566,12 @@ class CCXTExchange(BaseExchange):
             logger.info("Leverage set: %s = %dx", resolved, leverage)
             return True
         except Exception as e:
-            logger.error("Failed to set leverage %s %dx: %s", symbol, leverage, e)
+            err = str(e).lower()
+            # Already set to this leverage — safe to ignore
+            if "already" in err or "same" in err or "not need" in err:
+                logger.info("Leverage already %dx for %s", leverage, resolved)
+                return True
+            logger.error("Failed to set leverage %s %dx: %s", resolved, leverage, e)
             return False
 
     async def get_ticker(self, symbol: str) -> Ticker:
