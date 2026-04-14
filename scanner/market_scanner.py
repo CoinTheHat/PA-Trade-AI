@@ -2852,6 +2852,14 @@ class MarketScanner:
                 risk_distance, amount_coin, amount_usdt, amount_usdt / leverage, leverage, margin_mode,
             )
 
+            # Send signal notification + chart BEFORE auto-trade attempt
+            # This guarantees the chart is saved to DB even if the trade fails
+            if self.telegram:
+                try:
+                    await self.telegram.send_signal(signal)
+                except Exception as e:
+                    logger.error("send_signal failed for %s: %s", signal.pair, e)
+
             try:
                 # Set margin mode (isolated) before leverage — must succeed
                 if hasattr(self.exchange, "set_margin_mode"):
@@ -2859,7 +2867,6 @@ class MarketScanner:
                     if not mm_ok:
                         logger.error("Margin mode failed for %s — aborting auto-trade", signal.pair)
                         if self.telegram:
-                            await self.telegram.send_signal(signal)
                             await self.telegram.send_message(
                                 f"\u274c <b>Margin mode HATA</b>\n{signal.pair} — {margin_mode} ayarlanamadı"
                             )
@@ -2884,9 +2891,8 @@ class MarketScanner:
                         direction=signal.direction,
                     )
 
-                # Send normal signal notification first, then auto-trade FYI
+                # Auto-trade FYI (signal notification already sent above)
                 if self.telegram:
-                    await self.telegram.send_signal(signal)
                     await self._send_auto_trade_fyi(signal, result, risk_r, leverage)
 
             except Exception as e:
