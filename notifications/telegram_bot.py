@@ -112,6 +112,7 @@ class TelegramBot:
         self.app.add_handler(CommandHandler("settings", self._cmd_settings))
         self.app.add_handler(CommandHandler("analyze", self._cmd_analyze))
         self.app.add_handler(CommandHandler("autotrade", self._cmd_autotrade))
+        self.app.add_handler(CommandHandler("track", self._cmd_track))
         self.app.add_handler(CommandHandler("help", self._cmd_help))
 
         # Callback query handler for inline buttons
@@ -761,6 +762,105 @@ class TelegramBot:
                 f"/autotrade off — Pasifleştir\n"
             )
             await update.message.reply_text(text, parse_mode="HTML")
+
+    async def _cmd_track(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Register an existing exchange position with PositionManager.
+
+        Usage: /track NEAR  (uses latest active signal from DB for entry/SL/TP)
+        """
+        if not self._is_authorized(update):
+            return
+
+        if not context.args:
+            await update.message.reply_text(
+                "Kullanım: /track SYMBOL\nÖrnek: /track NEAR\n\n"
+                "Bu komut, botun hata verdiği ama senin manuel açtığın pozisyonları "
+                "bot takibine alır. DB'deki aktif sinyali kullanır."
+            )
+            return
+
+        if not self.scanner or not self.scanner.position_manager:
+            await update.message.reply_text("⚠️ PositionManager mevcut değil")
+            return
+
+        # Normalize symbol
+        raw = context.args[0].upper().replace(":USDT", "").replace("USDT", "")
+        pair = f"{raw}/USDT" if "/" not in raw else raw
+
+        # Fetch latest active signal from DB
+        db = getattr(self.scanner, "db", None)
+        if not db or not db.is_connected:
+            await update.message.reply_text("⚠️ DB bağlantısı yok")
+            return
+
+        try:
+            row = await db.fetch_one(
+                """SELECT entry_price, stop_loss, take_profit, direction, strategy_name
+                   FROM tracked_signals
+                   WHERE pair = $1 AND status IN ('active', 'signal')
+                   ORDER BY signal_time DESC LIMIT 1""",
+                pair,
+            )
+        except Exception as e:
+            await update.message.reply_text(f"⚠️ DB sorgu hatası: {e}")
+            return
+
+        if not row:
+            await update.message.reply_text(
+                f"❌ {pair} için aktif sinyal bulunamadı"
+            )
+            return
+
+        entry = float(row["entry_price"])
+        sl = float(row["stop_loss"])
+        tp_list = row["take_profit"]
+        if isinstance(tp_list, str):
+            import json as _json
+            tp_list = _json.loads(tp_list)
+        tp1 = float(tp_list[0]) if tp_list and len(tp_list) >= 1 else None
+        tp2 = float(tp_list[1]) if tp_list and len(tp_list) >= 2 else None
+        direction = row["direction"]
+
+        # Fetch exchange position to get actual amount
+        try:
+            positions = await self.scanner.exchange.get_open_positions(pair)
+            if not positions:
+                await update.message.reply_text(
+                    f"❌ {pair} için exchange'de açık pozisyon bulunamadı"
+                )
+                return
+            pos = positions[0]
+            amount = pos.amount
+        except Exception as e:
+            await update.message.reply_text(f"⚠️ Pozisyon alınamadı: {e}")
+            return
+
+        # Register with PositionManager — Phase 0 will place SL + TP1 plan orders
+        self.scanner.position_manager.register_trade(
+            symbol=pair,
+            tp1=tp1,
+            tp2=tp2,
+            original_amount=amount,
+            initial_sl=sl,
+            sl_order_id="",  # Empty → Phase 0 will place
+            tp1_order_id="",  # Empty → Phase 0 will place
+            entry_price=entry,
+            direction=direction,
+        )
+
+        _fmt = lambda p: f"${p:.6f}" if p < 0.01 else f"${p:.4f}" if p < 1 else f"${p:.2f}"
+        msg = (
+            f"✅ <b>Pozisyon takibe alındı</b>\n\n"
+            f"Pair: {pair}\n"
+            f"Yön: {direction.upper()}\n"
+            f"Giriş: {_fmt(entry)}\n"
+            f"Miktar: {amount:.4f}\n"
+            f"SL: {_fmt(sl)}\n"
+            f"TP1: {_fmt(tp1) if tp1 else '-'}\n"
+            f"TP2: {_fmt(tp2) if tp2 else '-'}\n\n"
+            f"⏳ Bir sonraki cycle'da SL + TP1 plan order'ları atılacak"
+        )
+        await update.message.reply_text(msg, parse_mode="HTML")
 
     async def _cmd_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await self._cmd_start(update, context)
