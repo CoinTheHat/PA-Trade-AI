@@ -325,6 +325,18 @@ class CCXTExchange(BaseExchange):
         resolved = self._resolve_symbol(symbol)
         params = params or {}
 
+        # Bitget one-way mode requires buy_single/sell_single side param
+        # unless this is a reduceOnly/trigger order (which uses different path)
+        if (
+            self.exchange_id == "bitget"
+            and "stopLossPrice" not in params
+            and "takeProfitPrice" not in params
+            and "triggerPrice" not in params
+            and not params.get("reduceOnly")
+            and "side" not in params
+        ):
+            params = {**params, "side": f"{side}_single"}
+
         if self._rate_limiter:
             await self._rate_limiter.acquire()
 
