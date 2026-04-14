@@ -2853,9 +2853,17 @@ class MarketScanner:
             )
 
             try:
-                # Set margin mode (isolated) before leverage
+                # Set margin mode (isolated) before leverage — must succeed
                 if hasattr(self.exchange, "set_margin_mode"):
-                    await self.exchange.set_margin_mode(signal.pair, margin_mode)
+                    mm_ok = await self.exchange.set_margin_mode(signal.pair, margin_mode)
+                    if not mm_ok:
+                        logger.error("Margin mode failed for %s — aborting auto-trade", signal.pair)
+                        if self.telegram:
+                            await self.telegram.send_signal(signal)
+                            await self.telegram.send_message(
+                                f"\u274c <b>Margin mode HATA</b>\n{signal.pair} — {margin_mode} ayarlanamadı"
+                            )
+                        return
 
                 result = await self.order_manager.execute_signal(
                     signal=signal,

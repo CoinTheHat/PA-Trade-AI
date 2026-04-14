@@ -67,9 +67,13 @@ class OrderManager:
         tp1 = signal.take_profit[0] if signal.take_profit else None
         tp2 = signal.take_profit[1] if signal.take_profit and len(signal.take_profit) > 1 else None
 
-        # 1. Set leverage
+        # 1. Set leverage — MUST succeed before placing order
         try:
-            await self.exchange.set_leverage(pair, leverage)
+            lev_ok = await self.exchange.set_leverage(pair, leverage)
+            if not lev_ok:
+                logger.error("Leverage failed for %s %dx — aborting", pair, leverage)
+                await self._notify(f"Leverage ayarlanamadı: {pair} {leverage}x — order iptal")
+                return None
         except Exception as e:
             logger.error("Failed to set leverage for %s: %s", pair, e)
             await self._notify(f"Leverage ayarlanamadı: {pair} {leverage}x — {e}")

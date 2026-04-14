@@ -431,9 +431,9 @@ class CCXTExchange(BaseExchange):
     async def cancel_order(self, order_id: str, symbol: str) -> bool:
         """Cancel an open order."""
         self._ensure_connected()
-
+        resolved = self._resolve_symbol(symbol)
         try:
-            await self.exchange.cancel_order(order_id, symbol)
+            await self.exchange.cancel_order(order_id, resolved)
             logger.info("Order cancelled: %s %s", order_id, symbol)
             return True
         except Exception as e:
