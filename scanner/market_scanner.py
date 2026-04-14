@@ -2734,26 +2734,9 @@ class MarketScanner:
         """Handle a generated signal based on operating mode."""
         is_shadow = signal.metadata.get("shadow") if signal.metadata else None
 
-        # Record for dashboard tracking — returns False if dedup skipped
-        if self.signal_tracker:
-            try:
-                recorded = await self.signal_tracker.record_signal(signal, shadow=is_shadow)
-                if not recorded:
-                    logger.info("_handle_signal: %s %s skipped (dedup) — no Telegram", signal.pair, signal.direction)
-                    return
-            except Exception as e:
-                logger.error("Signal tracking failed: %s", e)
-
-        if is_shadow:
-            logger.info(
-                "SHADOW signal recorded: %s %s (conf=%d, reason=%s)",
-                signal.pair, signal.direction, signal.confidence_score, is_shadow,
-            )
-            return  # No Telegram, no auto-trade
-
-        # ── Whitelist check: non-WL pairs → near-miss observation only ──
+        # ── Whitelist check: non-WL pairs → near-miss ONLY (skip tracked_signals) ──
         wl = self.pair_fetcher.whitelist if self.pair_fetcher else set()
-        if wl and signal.pair not in wl:
+        if not is_shadow and wl and signal.pair not in wl:
             logger.info(
                 "NON-WL pair → near-miss: %s %s (conf=%d)",
                 signal.pair, signal.direction, signal.confidence_score,
@@ -2773,7 +2756,24 @@ class MarketScanner:
                 confirmation=(signal.metadata or {}).get("confirmation", ""),
                 timeframe=(signal.metadata or {}).get("zone_tf", ""),
             )
-            return  # No auto-trade, no Telegram
+            return  # No tracked_signals, no Telegram, no auto-trade
+
+        # Record for dashboard tracking — returns False if dedup skipped
+        if self.signal_tracker:
+            try:
+                recorded = await self.signal_tracker.record_signal(signal, shadow=is_shadow)
+                if not recorded:
+                    logger.info("_handle_signal: %s %s skipped (dedup) — no Telegram", signal.pair, signal.direction)
+                    return
+            except Exception as e:
+                logger.error("Signal tracking failed: %s", e)
+
+        if is_shadow:
+            logger.info(
+                "SHADOW signal recorded: %s %s (conf=%d, reason=%s)",
+                signal.pair, signal.direction, signal.confidence_score, is_shadow,
+            )
+            return  # No Telegram, no auto-trade
 
         auto_config = self.config.get("auto_trade", {})
         auto_enabled = auto_config.get("enabled", False)
