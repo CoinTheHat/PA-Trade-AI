@@ -322,6 +322,7 @@ class CCXTExchange(BaseExchange):
         """Place an order on the exchange."""
         self._ensure_connected()
 
+        resolved = self._resolve_symbol(symbol)
         params = params or {}
 
         if self._rate_limiter:
@@ -329,7 +330,7 @@ class CCXTExchange(BaseExchange):
 
         try:
             result = await self.exchange.create_order(
-                symbol=symbol,
+                symbol=resolved,
                 type=order_type,
                 side=side,
                 amount=amount,
@@ -457,7 +458,8 @@ class CCXTExchange(BaseExchange):
 
         try:
             if symbol:
-                positions = await self.exchange.fetch_positions([symbol])
+                resolved = self._resolve_symbol(symbol)
+                positions = await self.exchange.fetch_positions([resolved])
             else:
                 positions = await self.exchange.fetch_positions()
         except Exception as e:
@@ -541,24 +543,25 @@ class CCXTExchange(BaseExchange):
     async def set_margin_mode(self, symbol: str, margin_mode: str = "isolated") -> bool:
         """Set margin mode (isolated/cross) for a symbol."""
         self._ensure_connected()
+        resolved = self._resolve_symbol(symbol)
         try:
-            await self.exchange.set_margin_mode(margin_mode, symbol)
-            logger.info("Margin mode set: %s = %s", symbol, margin_mode)
+            await self.exchange.set_margin_mode(margin_mode, resolved)
+            logger.info("Margin mode set: %s = %s", resolved, margin_mode)
             return True
         except Exception as e:
             # Already set to this mode — Bitget returns error, safe to ignore
             if "already" in str(e).lower() or "same" in str(e).lower():
                 return True
-            logger.error("Failed to set margin mode %s %s: %s", symbol, margin_mode, e)
+            logger.error("Failed to set margin mode %s %s: %s", resolved, margin_mode, e)
             return False
 
     async def set_leverage(self, symbol: str, leverage: int) -> bool:
         """Set leverage for a symbol."""
         self._ensure_connected()
-
+        resolved = self._resolve_symbol(symbol)
         try:
-            await self.exchange.set_leverage(leverage, symbol)
-            logger.info("Leverage set: %s = %dx", symbol, leverage)
+            await self.exchange.set_leverage(leverage, resolved)
+            logger.info("Leverage set: %s = %dx", resolved, leverage)
             return True
         except Exception as e:
             logger.error("Failed to set leverage %s %dx: %s", symbol, leverage, e)
