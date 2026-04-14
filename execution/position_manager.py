@@ -316,7 +316,7 @@ class PositionManager:
             sl_cancelled = False
             if old_sl_id and hasattr(self.exchange, "cancel_plan_order"):
                 for attempt in range(3):
-                    sl_cancelled = await self.exchange.cancel_plan_order(old_sl_id, symbol)
+                    sl_cancelled = await self.exchange.cancel_plan_order(old_sl_id, symbol, plan_type="loss_plan")
                     if sl_cancelled:
                         actions_taken.append(f"Old SL cancelled ({old_sl_id[:8]})")
                         trail["sl_order_id"] = ""  # Clear so we don't try cancelling again
@@ -347,9 +347,14 @@ class PositionManager:
             trail["tp1_transition_pending"] = False
 
             # Place new SL @ entry (BE) for remaining 2/3
+            # Bitget rejects SL exactly at mark price — offset by 0.01%
             remaining_amount = trail.get("original_amount", pos.amount) * 2.0 / 3.0
-            close_side = "sell" if trail.get("direction", pos.side) == "long" else "buy"
-            be_price = trail.get("entry_price", entry)
+            direction = trail.get("direction", pos.side)
+            close_side = "sell" if direction == "long" else "buy"
+            entry_price = trail.get("entry_price", entry)
+            # Long: SL must be below mark → entry * 0.9999
+            # Short: SL must be above mark → entry * 1.0001
+            be_price = entry_price * 0.9999 if direction == "long" else entry_price * 1.0001
 
             if hasattr(self.exchange, "create_plan_order"):
                 await asyncio.sleep(0.5)  # Rate limit: 2 req/s

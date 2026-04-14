@@ -930,10 +930,11 @@ class CCXTExchange(BaseExchange):
             raw=result,
         )
 
-    async def cancel_plan_order(self, order_id: str, symbol: str) -> bool:
+    async def cancel_plan_order(self, order_id: str, symbol: str, plan_type: str = "loss_plan") -> bool:
         """Cancel a plan order (TP/SL trigger order).
 
-        Bitget plan orders require params={'trigger': True} for cancellation.
+        Bitget requires both 'trigger=True' and the exact 'planType' to cancel
+        TPSL orders. plan_type: 'loss_plan' (maps to pos_loss) or 'profit_plan' (pos_profit).
         """
         self._ensure_connected()
 
@@ -941,12 +942,14 @@ class CCXTExchange(BaseExchange):
             await self._rate_limiter.acquire()
 
         resolved = self._resolve_symbol(symbol)
+        # Map our internal plan_type to Bitget's internal CCXT planType
+        bitget_plan = "pos_loss" if plan_type == "loss_plan" else "pos_profit"
 
         try:
             await self.exchange.cancel_order(
-                order_id, resolved, params={"trigger": True}
+                order_id, resolved, params={"trigger": True, "planType": bitget_plan}
             )
-            logger.info("Plan order cancelled: %s %s", order_id, symbol)
+            logger.info("Plan order cancelled: %s %s (%s)", order_id, symbol, bitget_plan)
             return True
         except Exception as e:
             # Order already filled or cancelled — not a real error
