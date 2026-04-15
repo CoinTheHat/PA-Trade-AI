@@ -301,10 +301,11 @@ class CCXTExchange(BaseExchange):
 
             usdt = balance.get("USDT", balance.get("total", {}))
 
+            _safe = lambda v: float(v or 0)
             result = {
-                "total": float(usdt.get("total", 0) if isinstance(usdt, dict) else 0),
-                "free": float(usdt.get("free", 0) if isinstance(usdt, dict) else 0),
-                "used": float(usdt.get("used", 0) if isinstance(usdt, dict) else 0),
+                "total": _safe(usdt.get("total") if isinstance(usdt, dict) else 0),
+                "free": _safe(usdt.get("free") if isinstance(usdt, dict) else 0),
+                "used": _safe(usdt.get("used") if isinstance(usdt, dict) else 0),
                 "currency": "USDT",
             }
 
@@ -836,7 +837,7 @@ class CCXTExchange(BaseExchange):
             # 4. Free balance check (required margin + 20% buffer for fees)
             try:
                 balance = await self.get_balance()
-                free_usdt = float(balance.get("free", 0))
+                free_usdt = float(balance.get("free") or 0)
                 required = notional / leverage * 1.2  # 20% safety buffer
                 if free_usdt < required:
                     return False, f"insufficient free balance: ${free_usdt:.2f} < ${required:.2f} required"
