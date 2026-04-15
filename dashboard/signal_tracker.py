@@ -163,6 +163,47 @@ class SignalTracker:
             logger.error("Failed to record tracked signal: %s", e)
             return False
 
+    async def mark_auto_trade_failed(self, pair: str, direction: str, reason: str) -> bool:
+        """Mark the most recent active tracked signal as cancelled due to auto-trade failure.
+
+        Called when entry filled but SL placement failed and emergency close ran,
+        or when entry order itself failed. Sets status='cancelled' and stores
+        the reason in ai_analysis JSON for dashboard visibility.
+
+        Returns True if a record was updated.
+        """
+        if not self.db or not self.db.is_connected:
+            return False
+        try:
+            row = await self.db.fetch_one(
+                """SELECT id FROM tracked_signals
+                   WHERE pair = $1 AND direction = $2 AND status = 'active'
+                   ORDER BY signal_time DESC LIMIT 1""",
+                pair, direction,
+            )
+            if not row:
+                logger.warning(
+                    "mark_auto_trade_failed: no active signal for %s %s", pair, direction,
+                )
+                return False
+            await self.db.execute(
+                """UPDATE tracked_signals
+                   SET status = 'cancelled',
+                       ai_analysis = COALESCE(ai_analysis, '{}'::jsonb) ||
+                                     jsonb_build_object('auto_trade_error', $1::text,
+                                                        'cancelled_at', NOW()::text)
+                   WHERE id = $2""",
+                reason, row["id"],
+            )
+            logger.info(
+                "Signal CANCELLED (auto-trade failed): #%s %s %s — %s",
+                row["id"], pair, direction, reason,
+            )
+            return True
+        except Exception as e:
+            logger.error("mark_auto_trade_failed error: %s", e)
+            return False
+
     async def check_outcomes(self) -> None:
         """Check all active signals against candle data for TP/SL hits."""
         if not self.db or not self.db.is_connected:
@@ -754,7 +795,12 @@ class SignalTracker:
                 f"SELECT COUNT(*) FROM tracked_signals WHERE status = 'expired'{tf}", *tp
             ) or 0
 
-            resolved = total - active
+            cancelled = await self.db.fetch_val(
+                f"SELECT COUNT(*) FROM tracked_signals WHERE status = 'cancelled'{tf}", *tp
+            ) or 0
+
+            # Resolved excludes active and cancelled (auto-trade failures)
+            resolved = total - active - cancelled
             win_rate = round((tp2 + be) / resolved * 100, 1) if resolved > 0 else 0
             sl_rate = round(sl / resolved * 100, 1) if resolved > 0 else 0
             be_rate = round(be / resolved * 100, 1) if resolved > 0 else 0
@@ -792,6 +838,7 @@ class SignalTracker:
             return {
                 "total": total,
                 "active": active,
+                "cancelled": cancelled,
                 "tp1_hits": tp1,
                 "tp2_hits": tp2,
                 "sl_hits": sl,

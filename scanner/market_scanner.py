@@ -2926,6 +2926,17 @@ class MarketScanner:
                             entry_price=signal.entry_price,
                             direction=signal.direction,
                         )
+                    elif result and result.status == "failed":
+                        # Auto-trade failed (emergency close ran or order rejected)
+                        # Mark tracked_signal as cancelled so dashboard reflects reality
+                        err_reason = str(result.raw.get("error", "unknown")) if result.raw else "unknown"
+                        if self.signal_tracker:
+                            try:
+                                await self.signal_tracker.mark_auto_trade_failed(
+                                    signal.pair, signal.direction, err_reason,
+                                )
+                            except Exception as _mark_e:
+                                logger.error("mark_auto_trade_failed error: %s", _mark_e)
 
                     # Auto-trade FYI (signal notification already sent above)
                     if self.telegram:
@@ -2933,6 +2944,14 @@ class MarketScanner:
 
                 except Exception as e:
                     logger.error("Auto-trade FAILED for %s: %s", signal.pair, e, exc_info=True)
+                    # Mark tracked_signal as cancelled
+                    if self.signal_tracker:
+                        try:
+                            await self.signal_tracker.mark_auto_trade_failed(
+                                signal.pair, signal.direction, f"exception: {e}",
+                            )
+                        except Exception as _mark_e:
+                            logger.error("mark_auto_trade_failed error: %s", _mark_e)
                     if self.telegram:
                         await self.telegram.send_message(
                             f"\u274c <b>Auto-trade HATA</b>\n{signal.pair} {signal.direction}\n{e}"
