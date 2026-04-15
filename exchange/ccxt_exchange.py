@@ -370,15 +370,18 @@ class CCXTExchange(BaseExchange):
                 raw={"error": str(e)},
             )
 
+        # Safe float conversion — CCXT may return None for pending limit orders
+        _fee_obj = result.get("fee") or {}
+        _fee_cost = _fee_obj.get("cost") if isinstance(_fee_obj, dict) else None
         order_result = OrderResult(
             order_id=str(result.get("id", "")),
             symbol=symbol,
             side=side,
             order_type=order_type,
-            price=float(result.get("price", 0) or price or 0),
-            amount=float(result.get("amount", amount)),
+            price=float(result.get("price") or price or 0),
+            amount=float(result.get("amount") or amount or 0),
             status=result.get("status", "open"),
-            fee=float(result.get("fee", {}).get("cost", 0) if result.get("fee") else 0),
+            fee=float(_fee_cost or 0),
             timestamp=result.get("datetime", ""),
             raw=result,
         )
