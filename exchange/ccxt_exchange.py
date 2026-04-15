@@ -28,6 +28,16 @@ _OHLCV_CACHE_TTL_BY_TF = {
     "5m": 60,
 }
 ACCOUNT_CACHE_TTL = 15  # 15 seconds
+
+
+def _sf(v, default=0.0) -> float:
+    """Safe float conversion — handles None, dict, list, and bad strings."""
+    try:
+        if v is None:
+            return default
+        return float(v)
+    except (TypeError, ValueError):
+        return default
 FUNDING_CACHE_TTL = 60  # 1 minute
 OI_CACHE_TTL = 300  # 5 minutes
 
@@ -301,11 +311,10 @@ class CCXTExchange(BaseExchange):
 
             usdt = balance.get("USDT", balance.get("total", {}))
 
-            _safe = lambda v: float(v or 0)
             result = {
-                "total": _safe(usdt.get("total") if isinstance(usdt, dict) else 0),
-                "free": _safe(usdt.get("free") if isinstance(usdt, dict) else 0),
-                "used": _safe(usdt.get("used") if isinstance(usdt, dict) else 0),
+                "total": _sf(usdt.get("total") if isinstance(usdt, dict) else None),
+                "free": _sf(usdt.get("free") if isinstance(usdt, dict) else None),
+                "used": _sf(usdt.get("used") if isinstance(usdt, dict) else None),
                 "currency": "USDT",
             }
 
@@ -371,7 +380,7 @@ class CCXTExchange(BaseExchange):
                 raw={"error": str(e)},
             )
 
-        # Safe float conversion — CCXT may return None for pending limit orders
+        # Safe float conversion — CCXT may return None/dict/str for any field
         _fee_obj = result.get("fee") or {}
         _fee_cost = _fee_obj.get("cost") if isinstance(_fee_obj, dict) else None
         order_result = OrderResult(
@@ -379,10 +388,10 @@ class CCXTExchange(BaseExchange):
             symbol=symbol,
             side=side,
             order_type=order_type,
-            price=float(result.get("price") or price or 0),
-            amount=float(result.get("amount") or amount or 0),
+            price=_sf(result.get("price")) or _sf(price),
+            amount=_sf(result.get("amount")) or _sf(amount),
             status=result.get("status", "open"),
-            fee=float(_fee_cost or 0),
+            fee=_sf(_fee_cost),
             timestamp=result.get("datetime", ""),
             raw=result,
         )
@@ -495,14 +504,19 @@ class CCXTExchange(BaseExchange):
         result = []
         for pos in positions:
             # Skip positions with zero size
-            contracts = float(pos.get("contracts", 0) or 0)
-            notional = float(pos.get("notional", 0) or 0)
+            contracts = _sf(pos.get("contracts"))
+            notional = _sf(pos.get("notional"))
             if contracts == 0 and notional == 0:
                 continue
 
             side = pos.get("side", "long")
-            entry = float(pos.get("entryPrice", 0) or 0)
+            entry = _sf(pos.get("entryPrice"))
             amount = contracts if contracts > 0 else abs(notional)
+
+            try:
+                lev = int(_sf(pos.get("leverage"), 1))
+            except Exception:
+                lev = 1
 
             result.append(
                 Position(
@@ -510,11 +524,11 @@ class CCXTExchange(BaseExchange):
                     side=side,
                     entry_price=entry,
                     amount=amount,
-                    unrealized_pnl=float(pos.get("unrealizedPnl", 0) or 0),
-                    leverage=int(pos.get("leverage", 1) or 1),
-                    liquidation_price=float(pos.get("liquidationPrice", 0) or 0),
-                    stop_loss=float(pos.get("stopLossPrice", 0) or 0) or None,
-                    take_profit=float(pos.get("takeProfitPrice", 0) or 0) or None,
+                    unrealized_pnl=_sf(pos.get("unrealizedPnl")),
+                    leverage=lev if lev > 0 else 1,
+                    liquidation_price=_sf(pos.get("liquidationPrice")),
+                    stop_loss=_sf(pos.get("stopLossPrice")) or None,
+                    take_profit=_sf(pos.get("takeProfitPrice")) or None,
                     timestamp=pos.get("datetime", ""),
                     raw=pos,
                 )
@@ -658,12 +672,12 @@ class CCXTExchange(BaseExchange):
 
         return Ticker(
             symbol=symbol,
-            last=float(ticker.get("last", 0) or 0),
-            bid=float(ticker.get("bid", 0) or 0),
-            ask=float(ticker.get("ask", 0) or 0),
-            high=float(ticker.get("high", 0) or 0),
-            low=float(ticker.get("low", 0) or 0),
-            volume=float(ticker.get("baseVolume", 0) or 0),
+            last=_sf(ticker.get("last")),
+            bid=_sf(ticker.get("bid")),
+            ask=_sf(ticker.get("ask")),
+            high=_sf(ticker.get("high")),
+            low=_sf(ticker.get("low")),
+            volume=_sf(ticker.get("baseVolume")),
             timestamp=ticker.get("datetime", ""),
         )
 
@@ -692,9 +706,9 @@ class CCXTExchange(BaseExchange):
 
         data = {
             "symbol": symbol,
-            "funding_rate": float(result.get("fundingRate", 0) or 0),
+            "funding_rate": _sf(result.get("fundingRate")),
             "funding_timestamp": result.get("fundingDatetime", ""),
-            "estimated_rate": float(result.get("fundingRate", 0) or 0),
+            "estimated_rate": _sf(result.get("fundingRate")),
         }
 
         self._funding_cache[cache_key] = (now, data)
@@ -724,7 +738,7 @@ class CCXTExchange(BaseExchange):
         rows = []
         for item in history:
             ts = item.get("timestamp", 0)
-            rate = float(item.get("fundingRate", 0) or 0)
+            rate = _sf(item.get("fundingRate"))
             rows.append({"timestamp": ts, "funding_rate": rate})
 
         df = pd.DataFrame(rows)
@@ -837,7 +851,7 @@ class CCXTExchange(BaseExchange):
             # 4. Free balance check (required margin + 20% buffer for fees)
             try:
                 balance = await self.get_balance()
-                free_usdt = float(balance.get("free") or 0)
+                free_usdt = _sf(balance.get("free"))
                 required = notional / leverage * 1.2  # 20% safety buffer
                 if free_usdt < required:
                     return False, f"insufficient free balance: ${free_usdt:.2f} < ${required:.2f} required"

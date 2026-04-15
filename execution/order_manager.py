@@ -135,14 +135,22 @@ class OrderManager:
         tp1_order_id = ""
 
         # CCXT may return 'filled' OR 'closed' for a filled order depending on exchange
-        filled_amount = float(result.raw.get("filled", 0) or 0)
+        def _safe_float(v, default=0.0):
+            try:
+                if v is None:
+                    return default
+                return float(v)
+            except (TypeError, ValueError):
+                return default
+
+        filled_amount = _safe_float(result.raw.get("filled"), 0.0)
         entry_filled = (
             result.status in ("filled", "closed")
             or filled_amount > 0
         )
 
         # Use actual fill amount for plan order sizing (not requested amount)
-        actual_amount = filled_amount if filled_amount > 0 else float(result.amount or amount)
+        actual_amount = filled_amount if filled_amount > 0 else _safe_float(result.amount, amount)
         if actual_amount <= 0:
             actual_amount = amount  # Fallback
 
@@ -237,6 +245,8 @@ class OrderManager:
                 logger.error("Journal record failed: %s", e)
 
         # 6b. Store lifecycle data for PositionManager
+        if result.raw is None:
+            result.raw = {}
         result.raw["_tp1"] = tp1
         result.raw["_tp2"] = tp2
         result.raw["_original_amount"] = amount
@@ -294,9 +304,11 @@ class OrderManager:
         return success
 
     async def _notify(self, message: str) -> None:
-        """Send notification if notifier is available."""
+        """Send notification if notifier is available (with 5s timeout)."""
         if self.notifier:
             try:
-                await self.notifier(message)
+                await asyncio.wait_for(self.notifier(message), timeout=5.0)
+            except asyncio.TimeoutError:
+                logger.error("Notification timeout (5s): %s", message[:80])
             except Exception as e:
                 logger.error("Notification failed: %s", e)

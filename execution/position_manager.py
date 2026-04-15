@@ -346,15 +346,60 @@ class PositionManager:
             trail["breakeven_moved"] = True
             trail["tp1_transition_pending"] = False
 
+            # ── Race guard: verify position still exists before placing new orders ──
+            # SL could have triggered between TP1 fill and this point, closing the position
+            try:
+                fresh = await self.exchange.get_open_positions(symbol)
+                fresh_pos = fresh[0] if fresh else None
+            except Exception as _frpe:
+                logger.warning("Position refresh failed during TP1 transition for %s: %s", symbol, _frpe)
+                fresh_pos = pos  # Fall back to cached
+            if not fresh_pos or fresh_pos.amount <= 0:
+                logger.warning(
+                    "Position closed during TP1 transition for %s — skipping BE/TP2 placement",
+                    symbol,
+                )
+                actions_taken.append("Position closed mid-transition — skipped BE/TP2")
+                if symbol in self._trail_state:
+                    del self._trail_state[symbol]
+                self._save_trail_state()
+                return {
+                    "symbol": symbol, "side": pos.side, "entry": entry,
+                    "current_price": current_price, "pnl": current_pnl,
+                    "r_multiple": round(r_multiple, 2),
+                    "tp1_taken": True, "be_moved": False,
+                    "trail_active": False, "actions": actions_taken,
+                }
+
             # Place new SL @ entry (BE) for remaining 2/3
-            # Bitget rejects SL exactly at mark price — offset by 0.01%
-            remaining_amount = trail.get("original_amount", pos.amount) * 2.0 / 3.0
+            # Use ACTUAL position amount (post-TP1 fill) not cached estimate
+            remaining_amount = fresh_pos.amount
             direction = trail.get("direction", pos.side)
             close_side = "sell" if direction == "long" else "buy"
             entry_price = trail.get("entry_price", entry)
             # Long: SL must be below mark → entry * 0.9999
             # Short: SL must be above mark → entry * 1.0001
             be_price = entry_price * 0.9999 if direction == "long" else entry_price * 1.0001
+            # Safety: ensure offset is real (avoid float precision trap)
+            if abs(be_price - entry_price) < (entry_price * 1e-6):
+                tick = max(entry_price * 0.0001, 1e-8)
+                be_price = entry_price - tick if direction == "long" else entry_price + tick
+                logger.warning("BE price collapsed to entry for %s — using tick offset %.8f", symbol, tick)
+
+            # Min order size guard (prevents zero/dust plan orders)
+            if remaining_amount <= 0:
+                logger.error("Remaining amount is zero for %s — cannot place BE SL", symbol)
+                await self._notify(f"⚠️ {symbol}: Kalan miktar sıfır, BE SL atılamadı")
+                if symbol in self._trail_state:
+                    del self._trail_state[symbol]
+                self._save_trail_state()
+                return {
+                    "symbol": symbol, "side": pos.side, "entry": entry,
+                    "current_price": current_price, "pnl": current_pnl,
+                    "r_multiple": round(r_multiple, 2),
+                    "tp1_taken": True, "be_moved": False,
+                    "trail_active": False, "actions": actions_taken,
+                }
 
             if hasattr(self.exchange, "create_plan_order"):
                 await asyncio.sleep(0.5)  # Rate limit: 2 req/s
@@ -459,7 +504,7 @@ class PositionManager:
 
             # TP1 closes 1/3 → remaining should be ~2/3 of original
             expected_remaining = original_amount * 2.0 / 3.0
-            tolerance = original_amount * 0.1  # 10% tolerance
+            tolerance = original_amount * 0.03  # 3% — tight to avoid SL false positive
             if abs(pos.amount - expected_remaining) <= tolerance:
                 logger.info(
                     "TP1 fill confirmed for %s: remaining=%.4f ≈ expected=%.4f",
@@ -655,9 +700,11 @@ class PositionManager:
         }
 
     async def _notify(self, message: str) -> None:
-        """Send notification if notifier is available."""
+        """Send notification if notifier is available (with 5s timeout)."""
         if self.notifier:
             try:
-                await self.notifier(message)
+                await asyncio.wait_for(self.notifier(message), timeout=5.0)
+            except asyncio.TimeoutError:
+                logger.error("Notification timeout (5s): %s", message[:80])
             except Exception as e:
                 logger.error("Notification failed: %s", e)

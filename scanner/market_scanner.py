@@ -2837,8 +2837,18 @@ class MarketScanner:
                 entry = signal.entry_price
                 sl = signal.stop_loss
                 risk_distance = abs(entry - sl)
-                if risk_distance <= 0:
-                    logger.warning("Auto-trade SKIP: zero risk distance for %s", signal.pair)
+                # Enforce minimum risk distance (0.1% of entry) to prevent
+                # near-zero division blowing up position size
+                min_risk_distance = entry * 0.001
+                if risk_distance < min_risk_distance:
+                    logger.warning(
+                        "Auto-trade SKIP: risk_distance=%.8f < min=%.8f (0.1%% of entry) for %s",
+                        risk_distance, min_risk_distance, signal.pair,
+                    )
+                    if self.telegram:
+                        await self.telegram.send_message(
+                            f"\u26a0\ufe0f Auto-trade SKIP: {signal.pair} risk distance too small"
+                        )
                     return
 
                 amount_coin = risk_r / risk_distance
