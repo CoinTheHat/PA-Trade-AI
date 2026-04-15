@@ -245,11 +245,13 @@ class OrderManager:
                 logger.error("Journal record failed: %s", e)
 
         # 6b. Store lifecycle data for PositionManager
+        # Use actual_amount (real fill) not requested amount — keeps plan order
+        # sizes and TP1 fill verification in sync.
         if result.raw is None:
             result.raw = {}
         result.raw["_tp1"] = tp1
         result.raw["_tp2"] = tp2
-        result.raw["_original_amount"] = amount
+        result.raw["_original_amount"] = actual_amount if entry_filled else amount
         result.raw["_initial_sl"] = signal.stop_loss
         result.raw["_all_tps"] = list(signal.take_profit) if signal.take_profit else []
         result.raw["_sl_order_id"] = sl_order_id

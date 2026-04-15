@@ -111,9 +111,31 @@ class PositionManager:
             # Skip cleanup for trades with no plan orders yet (pending limit entry)
             if not trail.get("sl_order_id") and not trail.get("tp1_order_id"):
                 continue
-            # Position gone — SL or TP2 hit
-            outcome = "TP2" if trail.get("tp1_taken") else "SL"
-            logger.info("Position gone: %s (likely %s hit) — cleaning trail_state", sym, outcome)
+            # Position gone — infer outcome
+            if trail.get("tp1_taken"):
+                # Post-TP1: could be BE or TP2. Compare last known price vs entry+tp2.
+                entry_px = trail.get("entry_price", 0) or 0
+                tp2_px = trail.get("tp2", 0) or 0
+                direction = trail.get("direction", "long")
+                last_price = 0.0
+                try:
+                    tk = await self.exchange.get_ticker(sym)
+                    last_price = getattr(tk, "last", 0) or 0
+                except Exception:
+                    pass
+                if last_price > 0 and tp2_px > 0 and entry_px > 0:
+                    # Long: TP2 hit if last >= tp2. Short: last <= tp2.
+                    # BE if last is between entry and tp2 (unclear) or on the wrong side.
+                    if direction == "long":
+                        tp2_hit = last_price >= tp2_px * 0.999
+                    else:
+                        tp2_hit = last_price <= tp2_px * 1.001
+                    outcome = "TP2" if tp2_hit else "BE"
+                else:
+                    outcome = "TP2_or_BE"
+            else:
+                outcome = "SL"
+            logger.info("Position gone: %s (%s) — cleaning trail_state", sym, outcome)
             await self._notify(f"📊 Pozisyon kapandı: {sym} ({outcome})")
             del self._trail_state[sym]
             closed.append(sym)
@@ -222,7 +244,14 @@ class PositionManager:
         actions_taken = []
 
         # ── Phase 0: Place initial plan orders if deferred (limit entry just filled) ──
-        if not trail.get("sl_order_id") and trail.get("initial_sl") and hasattr(self.exchange, "create_plan_order"):
+        # Guard: skip if we're already past TP1 transition — a Phase 1 failure should
+        # NOT trigger Phase 0 (which uses full-size initial_sl, wrong after TP1 partial).
+        if (
+            not trail.get("sl_order_id")
+            and not trail.get("tp1_taken")
+            and trail.get("initial_sl")
+            and hasattr(self.exchange, "create_plan_order")
+        ):
             # Use REAL position amount from exchange (pos.amount), not stale trail state
             actual_amount = pos.amount
             # Update trail with real amount for later TP2 sizing
@@ -297,6 +326,57 @@ class PositionManager:
                     logger.warning("Deferred TP1 plan failed for %s: %s", symbol, e)
 
             self._save_trail_state()
+
+        # ── Phase 0.25: Detect position growth (limit order filled more after initial protection) ──
+        # If current position > stored original_amount by >5%, the limit order filled
+        # additional amount after we set up SL/TP1. Log warning so we notice; a full
+        # resize requires cancelling and re-placing both orders.
+        _orig = trail.get("original_amount", 0) or 0
+        if _orig > 0 and not trail.get("tp1_taken") and pos.amount > _orig * 1.05:
+            if not trail.get("_amount_drift_warned"):
+                drift_pct = (pos.amount - _orig) / _orig * 100
+                logger.error(
+                    "POSITION DRIFT for %s: pos=%.6f > original=%.6f (+%.1f%%) — "
+                    "extra amount NOT covered by SL/TP1",
+                    symbol, pos.amount, _orig, drift_pct,
+                )
+                await self._notify(
+                    f"⚠️ {symbol}: pozisyon büyüdü (%{drift_pct:.1f}) — SL/TP1 eski miktar için! Manuel kontrol et."
+                )
+                trail["_amount_drift_warned"] = True
+                self._save_trail_state()
+
+        # ── Phase 0.5: SL exists but TP1 missing → retry TP1 placement ──
+        # Covers the case where initial OrderManager placed SL ok but TP1 failed,
+        # OR where Phase 0 placed SL but TP1 exception raised.
+        if (
+            trail.get("sl_order_id")
+            and not trail.get("tp1_order_id")
+            and not trail.get("tp1_taken")
+            and trail.get("tp1")
+            and hasattr(self.exchange, "create_plan_order")
+        ):
+            close_side_r = "sell" if trail.get("direction", pos.side) == "long" else "buy"
+            original_amount_r = trail.get("original_amount") or pos.amount
+            if original_amount_r > 0:
+                tp1_amount_r = original_amount_r / 3.0
+                try:
+                    tp1_retry = await self.exchange.create_plan_order(
+                        symbol=symbol,
+                        side=close_side_r,
+                        amount=tp1_amount_r,
+                        trigger_price=trail["tp1"],
+                        plan_type="profit_plan",
+                    )
+                    if tp1_retry.order_id and tp1_retry.status != "failed":
+                        trail["tp1_order_id"] = tp1_retry.order_id
+                        actions_taken.append(f"TP1 retry placed ({tp1_retry.order_id[:8]})")
+                        logger.info("TP1 retry placed for %s: %s", symbol, tp1_retry.order_id)
+                        self._save_trail_state()
+                    else:
+                        logger.warning("TP1 retry failed for %s — will retry next cycle", symbol)
+                except Exception as _tp1re:
+                    logger.warning("TP1 retry exception for %s: %s", symbol, _tp1re)
 
         # ── Phase 1: Check if TP1 plan order has been filled ──
         # Two entry points: (a) fresh TP1 fill detection, (b) pending transition retry
@@ -401,42 +481,79 @@ class PositionManager:
                     "trail_active": False, "actions": actions_taken,
                 }
 
+            # BE SL: 3 attempts, fallback to original initial_sl if BE fails
+            be_sl_ok = False
             if hasattr(self.exchange, "create_plan_order"):
-                await asyncio.sleep(0.5)  # Rate limit: 2 req/s
-                try:
-                    be_sl = await self.exchange.create_plan_order(
-                        symbol=symbol,
-                        side=close_side,
-                        amount=remaining_amount,
-                        trigger_price=be_price,
-                        plan_type="loss_plan",
-                    )
-                    if be_sl.order_id and be_sl.status != "failed":
-                        trail["sl_order_id"] = be_sl.order_id
-                        actions_taken.append(f"BE SL @ {be_price:.4f} ({be_sl.order_id[:8]})")
-                    else:
-                        logger.error("BE SL plan failed for %s", symbol)
-                        await self._notify(f"⚠️ BE SL BAŞARISIZ: {symbol} — Manuel SL koy!")
-                except Exception as e:
-                    logger.error("BE SL plan order failed for %s: %s", symbol, e)
-                    await self._notify(f"⚠️ BE SL BAŞARISIZ: {symbol} — Manuel SL koy! {e}")
+                for be_attempt in range(3):
+                    await asyncio.sleep(0.5)  # Rate limit: 2 req/s
+                    try:
+                        be_sl = await self.exchange.create_plan_order(
+                            symbol=symbol,
+                            side=close_side,
+                            amount=remaining_amount,
+                            trigger_price=be_price,
+                            plan_type="loss_plan",
+                        )
+                        if be_sl.order_id and be_sl.status != "failed":
+                            trail["sl_order_id"] = be_sl.order_id
+                            actions_taken.append(f"BE SL @ {be_price:.4f} ({be_sl.order_id[:8]})")
+                            be_sl_ok = True
+                            break
+                        logger.warning("BE SL attempt %d failed for %s", be_attempt + 1, symbol)
+                    except Exception as e:
+                        logger.warning("BE SL attempt %d error for %s: %s", be_attempt + 1, symbol, e)
 
-            # Place TP2 plan order for remaining 2/3
+                if not be_sl_ok:
+                    # CRITICAL: fallback to original initial SL to at least keep position protected
+                    logger.error("BE SL FAILED 3x for %s — falling back to initial SL", symbol)
+                    fallback_sl = trail.get("initial_sl")
+                    if fallback_sl:
+                        try:
+                            await asyncio.sleep(0.5)
+                            fb = await self.exchange.create_plan_order(
+                                symbol=symbol,
+                                side=close_side,
+                                amount=remaining_amount,
+                                trigger_price=fallback_sl,
+                                plan_type="loss_plan",
+                            )
+                            if fb.order_id and fb.status != "failed":
+                                trail["sl_order_id"] = fb.order_id
+                                actions_taken.append(f"BE fallback: initial SL {fallback_sl:.4f} ({fb.order_id[:8]})")
+                                await self._notify(f"⚠️ {symbol}: BE SL fail → initial SL'ye fallback")
+                            else:
+                                await self._notify(f"🚨 {symbol}: BE SL VE fallback SL başarısız — MANUEL KORU!")
+                        except Exception as _fbe:
+                            logger.error("Fallback SL exception for %s: %s", symbol, _fbe)
+                            await self._notify(f"🚨 {symbol}: BE SL + fallback HATA — MANUEL KORU! {_fbe}")
+                    else:
+                        await self._notify(f"🚨 {symbol}: BE SL fail, initial_sl YOK — MANUEL KORU!")
+
+            # Place TP2 plan order for remaining 2/3 — 3 retries
             tp2 = trail.get("tp2")
             if tp2 and hasattr(self.exchange, "create_plan_order"):
-                await asyncio.sleep(0.5)  # Rate limit
-                try:
-                    tp2_result = await self.exchange.create_plan_order(
-                        symbol=symbol,
-                        side=close_side,
-                        amount=remaining_amount,
-                        trigger_price=tp2,
-                        plan_type="profit_plan",
-                    )
-                    trail["tp2_order_id"] = tp2_result.order_id
-                    actions_taken.append(f"TP2 plan @ {tp2:.4f} ({tp2_result.order_id[:8]})")
-                except Exception as e:
-                    logger.warning("TP2 plan order failed for %s: %s", symbol, e)
+                tp2_ok = False
+                for tp2_attempt in range(3):
+                    await asyncio.sleep(0.5)  # Rate limit
+                    try:
+                        tp2_result = await self.exchange.create_plan_order(
+                            symbol=symbol,
+                            side=close_side,
+                            amount=remaining_amount,
+                            trigger_price=tp2,
+                            plan_type="profit_plan",
+                        )
+                        if tp2_result.order_id and tp2_result.status != "failed":
+                            trail["tp2_order_id"] = tp2_result.order_id
+                            actions_taken.append(f"TP2 plan @ {tp2:.4f} ({tp2_result.order_id[:8]})")
+                            tp2_ok = True
+                            break
+                        logger.warning("TP2 plan attempt %d failed for %s", tp2_attempt + 1, symbol)
+                    except Exception as e:
+                        logger.warning("TP2 plan attempt %d error for %s: %s", tp2_attempt + 1, symbol, e)
+                if not tp2_ok:
+                    logger.error("TP2 plan FAILED 3x for %s — will retry next cycle", symbol)
+                    await self._notify(f"⚠️ {symbol}: TP2 emri başarısız — sonraki cycle'da tekrar denenecek")
 
             await self._notify(
                 f"✅ TP1 Hit: {symbol} | 1/3 kapatıldı | R: {r_multiple:.1f}\n"
@@ -448,6 +565,34 @@ class PositionManager:
                 symbol, trail.get("sl_order_id", ""), trail.get("tp2_order_id", ""),
             )
             self._save_trail_state()
+
+        # ── Phase 1.5: TP2 retry — after TP1 taken but TP2 order missing ──
+        if (
+            trail.get("tp1_taken")
+            and not trail.get("tp2_order_id")
+            and trail.get("tp2")
+            and hasattr(self.exchange, "create_plan_order")
+        ):
+            close_side_t = "sell" if trail.get("direction", pos.side) == "long" else "buy"
+            remaining_t = pos.amount
+            if remaining_t > 0:
+                try:
+                    tp2_retry = await self.exchange.create_plan_order(
+                        symbol=symbol,
+                        side=close_side_t,
+                        amount=remaining_t,
+                        trigger_price=trail["tp2"],
+                        plan_type="profit_plan",
+                    )
+                    if tp2_retry.order_id and tp2_retry.status != "failed":
+                        trail["tp2_order_id"] = tp2_retry.order_id
+                        actions_taken.append(f"TP2 retry placed ({tp2_retry.order_id[:8]})")
+                        logger.info("TP2 retry placed for %s: %s", symbol, tp2_retry.order_id)
+                        self._save_trail_state()
+                    else:
+                        logger.warning("TP2 retry failed for %s — will retry next cycle", symbol)
+                except Exception as _tp2re:
+                    logger.warning("TP2 retry exception for %s: %s", symbol, _tp2re)
 
         # ── Phase 2: TP2 / SL handled by exchange plan orders ──
         # No polling needed — exchange executes them automatically.
