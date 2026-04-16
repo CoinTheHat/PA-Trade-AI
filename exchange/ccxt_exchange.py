@@ -1020,10 +1020,11 @@ class CCXTExchange(BaseExchange):
                 return False
 
     async def get_plan_orders(self, symbol: str) -> Optional[list[dict]]:
-        """Fetch open TPSL plan orders for a symbol.
+        """Fetch open trigger/plan orders for a symbol.
 
-        Uses planType='profit_loss' to get TP/SL orders specifically.
-        Returns None on error (caller must distinguish from empty list).
+        Fetches ALL trigger-based orders (both triggerPrice plan orders
+        and pos-level TPSL). Returns None on error so caller can
+        distinguish from empty list.
         """
         self._ensure_connected()
 
@@ -1033,13 +1034,21 @@ class CCXTExchange(BaseExchange):
         resolved = self._resolve_symbol(symbol)
 
         try:
+            # Fetch trigger orders (covers triggerPrice-based plan orders)
             orders = await self.exchange.fetch_open_orders(
-                resolved, params={"trigger": True, "planType": "profit_loss"}
+                resolved, params={"stop": True}
             )
             return orders or []
         except Exception as e:
-            logger.error("Failed to fetch plan orders %s: %s", symbol, e)
-            return None  # None = unknown state, caller should NOT assume filled
+            # Fallback: try legacy planType approach
+            try:
+                orders = await self.exchange.fetch_open_orders(
+                    resolved, params={"trigger": True, "planType": "profit_loss"}
+                )
+                return orders or []
+            except Exception as e2:
+                logger.error("Failed to fetch plan orders %s: %s / %s", symbol, e, e2)
+                return None  # None = unknown state, caller should NOT assume filled
 
     # ── Health ─────────────────────────────────────────────────────
 
