@@ -896,12 +896,11 @@ class CCXTExchange(BaseExchange):
         plan_type: str = "loss_plan",
         trigger_type: str = "mark_price",
     ) -> OrderResult:
-        """Place a TP/SL plan order via CCXT (routes to Bitget place-tpsl-order).
+        """Place a partial TP/SL plan order via triggerPrice routing.
 
-        CCXT routing:
-          - stopLossPrice  → place-tpsl-order (pos_loss)
-          - takeProfitPrice → place-tpsl-order (pos_profit)
-          - holdSide is auto-computed by CCXT for one-way mode
+        Uses triggerPrice (not stopLossPrice/takeProfitPrice) so Bitget
+        routes to place-plan-order which respects the amount parameter
+        for partial close (1/3 TP1, 2/3 TP2).
 
         Args:
             symbol: Trading pair (e.g., 'SOL/USDT')
