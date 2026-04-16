@@ -607,7 +607,12 @@ class CCXTExchange(BaseExchange):
         return False
 
     async def set_margin_mode(self, symbol: str, margin_mode: str = "isolated") -> bool:
-        """Set margin mode (isolated/cross) for a symbol."""
+        """Set margin mode (isolated/cross) for a symbol.
+
+        IMPORTANT: Bitget won't change margin mode if position/order exists on that pair.
+        We must verify the current mode, not just accept 'already set' errors — because
+        'already set to CROSS' looks the same as 'already set to ISOLATED'.
+        """
         self._ensure_connected()
         resolved = self._resolve_symbol(symbol)
         try:
@@ -615,7 +620,23 @@ class CCXTExchange(BaseExchange):
             logger.info("Margin mode set: %s = %s", resolved, margin_mode)
             return True
         except Exception as e:
-            if self._is_already_set_error(str(e), self._MARGIN_ALREADY_CODES):
+            err_str = str(e).lower()
+            # "Already set" could mean already isolated OR already cross — must verify
+            if "already" in err_str or "same" in err_str or "not need" in err_str or "not modified" in err_str:
+                # Verify current margin mode from exchange
+                try:
+                    positions = await self.exchange.fetch_positions([resolved])
+                    for p in positions:
+                        current_mode = str(p.get("marginMode", "")).lower()
+                        if current_mode and current_mode != margin_mode:
+                            logger.error(
+                                "Margin mode MISMATCH for %s: wanted %s but exchange says %s "
+                                "(existing position/order prevents change)",
+                                resolved, margin_mode, current_mode,
+                            )
+                            return False
+                except Exception as _ve:
+                    logger.warning("Could not verify margin mode for %s: %s", resolved, _ve)
                 logger.info("Margin mode already %s for %s", margin_mode, resolved)
                 return True
             logger.error("Failed to set margin mode %s %s: %s", resolved, margin_mode, e)
@@ -900,12 +921,19 @@ class CCXTExchange(BaseExchange):
 
         resolved = self._resolve_symbol(symbol)
 
-        # CCXT routes based on param name, NOT planType value
-        params = {"triggerType": trigger_type}
-        if plan_type == "loss_plan":
-            params["stopLossPrice"] = trigger_price
-        else:
-            params["takeProfitPrice"] = trigger_price
+        # For PARTIAL TP/SL, we must use triggerPrice (not stopLossPrice/takeProfitPrice).
+        # CCXT Bitget routing:
+        #   stopLossPrice/takeProfitPrice → place-pos-tpsl (FULL position, ignores amount)
+        #   triggerPrice → place-plan-order (respects amount, allows partial close)
+        params = {
+            "triggerPrice": trigger_price,
+            "triggerType": trigger_type,
+            "reduceOnly": True,
+        }
+        # Bitget needs the "last" executePrice for market execution at trigger
+        # Setting executePrice=0 means market order when triggered
+        if self.exchange_id == "bitget":
+            params["executePrice"] = "0"
 
         try:
             result = await self.exchange.create_order(
@@ -949,10 +977,11 @@ class CCXTExchange(BaseExchange):
         )
 
     async def cancel_plan_order(self, order_id: str, symbol: str, plan_type: str = "loss_plan") -> bool:
-        """Cancel a plan order (TP/SL trigger order).
+        """Cancel a plan/trigger order (TP/SL).
 
-        Bitget requires both 'trigger=True' and the exact 'planType' to cancel
-        TPSL orders. plan_type: 'loss_plan' (maps to pos_loss) or 'profit_plan' (pos_profit).
+        Tries multiple cancel approaches since order type determines required params:
+        1. trigger=True (for triggerPrice-based plan orders)
+        2. planType mapping (for pos-level TPSL orders, legacy)
         """
         self._ensure_connected()
 
@@ -960,23 +989,35 @@ class CCXTExchange(BaseExchange):
             await self._rate_limiter.acquire()
 
         resolved = self._resolve_symbol(symbol)
-        # Map our internal plan_type to Bitget's internal CCXT planType
-        bitget_plan = "pos_loss" if plan_type == "loss_plan" else "pos_profit"
 
+        # Try trigger-based cancel first (matches triggerPrice plan orders)
         try:
             await self.exchange.cancel_order(
-                order_id, resolved, params={"trigger": True, "planType": bitget_plan}
+                order_id, resolved, params={"stop": True}
             )
-            logger.info("Plan order cancelled: %s %s (%s)", order_id, symbol, bitget_plan)
+            logger.info("Plan order cancelled (trigger): %s %s", order_id, symbol)
             return True
-        except Exception as e:
-            # Order already filled or cancelled — not a real error
-            err_str = str(e).lower()
-            if "not exist" in err_str or "already" in err_str or "filled" in err_str:
-                logger.info("Plan order %s already gone (filled/cancelled): %s", order_id, e)
+        except Exception as e1:
+            err1 = str(e1).lower()
+            if "not exist" in err1 or "already" in err1 or "filled" in err1:
+                logger.info("Plan order %s already gone: %s", order_id, e1)
                 return True
-            logger.error("Failed to cancel plan order %s %s: %s", order_id, symbol, e)
-            return False
+
+            # Fallback: try with planType (legacy pos-level TPSL)
+            bitget_plan = "pos_loss" if plan_type == "loss_plan" else "pos_profit"
+            try:
+                await self.exchange.cancel_order(
+                    order_id, resolved, params={"trigger": True, "planType": bitget_plan}
+                )
+                logger.info("Plan order cancelled (planType): %s %s (%s)", order_id, symbol, bitget_plan)
+                return True
+            except Exception as e2:
+                err2 = str(e2).lower()
+                if "not exist" in err2 or "already" in err2 or "filled" in err2:
+                    logger.info("Plan order %s already gone: %s", order_id, e2)
+                    return True
+                logger.error("Failed to cancel plan order %s %s: %s / %s", order_id, symbol, e1, e2)
+                return False
 
     async def get_plan_orders(self, symbol: str) -> Optional[list[dict]]:
         """Fetch open TPSL plan orders for a symbol.
