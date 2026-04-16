@@ -336,6 +336,13 @@ class CCXTExchange(BaseExchange):
         resolved = self._resolve_symbol(symbol)
         params = params or {}
 
+        # Bitget: CCXT defaults marginMode=crossed per-order if not set, which
+        # OVERRIDES the account-level set_margin_mode. Force isolated here so
+        # every order opens in isolated mode regardless of account default.
+        # See: github.com/ccxt/ccxt PR #21517, issue #21435.
+        if self.exchange_id == "bitget":
+            params.setdefault("marginMode", "isolated")
+
         # Bitget one-way mode: set posMode to one_way on first use per session
         # to tell CCXT account is unilateral (prevents 40774 error)
         if self.exchange_id == "bitget" and not self._position_mode_set:
@@ -929,10 +936,14 @@ class CCXTExchange(BaseExchange):
             "triggerType": trigger_type,
             "reduceOnly": True,
         }
-        # Bitget needs the "last" executePrice for market execution at trigger
-        # Setting executePrice=0 means market order when triggered
+        # NOTE: DO NOT set executePrice="0" — Bitget v2 rejects with error 43011
+        # ("executePrice <= 0"). For market execution on trigger, simply omit the
+        # field and pass type="market" — CCXT handles this correctly.
+
+        # Match entry margin mode (isolated) so plan order attaches to the
+        # isolated position correctly. CCXT forces marginMode on trigger path.
         if self.exchange_id == "bitget":
-            params["executePrice"] = "0"
+            params.setdefault("marginMode", "isolated")
 
         try:
             result = await self.exchange.create_order(
@@ -944,8 +955,8 @@ class CCXTExchange(BaseExchange):
             )
         except Exception as e:
             logger.error(
-                "Failed to create plan order %s %s %s @ %.4f: %s",
-                symbol, plan_type, side, trigger_price, e,
+                "Failed to create plan order %s %s %s @ %.4f: %s (%s)",
+                symbol, plan_type, side, trigger_price, e, type(e).__name__,
             )
             return OrderResult(
                 order_id="",
@@ -955,7 +966,7 @@ class CCXTExchange(BaseExchange):
                 price=trigger_price,
                 amount=amount,
                 status="failed",
-                raw={"error": str(e)},
+                raw={"error": str(e), "error_type": type(e).__name__},
             )
 
         order_id = str(result.get("id", ""))

@@ -275,6 +275,13 @@ class PositionManager:
                         actions_taken.append(f"Deferred SL plan placed ({sl_result.order_id[:8]})")
                         logger.info("Deferred SL plan placed for %s: %s", symbol, sl_result.order_id)
                         sl_ok = True
+                        # If software SL was active from previous failed attempts, clear it
+                        if trail.get("software_sl_active"):
+                            trail["software_sl_active"] = False
+                            trail["software_sl_warned"] = False
+                            await self._notify(
+                                f"✅ {symbol}: Exchange SL yerleşti — software SL devre dışı."
+                            )
                         break
                 except Exception as e:
                     last_err = e
@@ -283,33 +290,36 @@ class PositionManager:
                     await asyncio.sleep(1)
 
             if not sl_ok:
-                # CRITICAL: position exists without SL — close it immediately
-                logger.error("DEFERRED SL FAILED for %s — EMERGENCY CLOSE", symbol)
-                await self._notify(f"🚨 Deferred SL BAŞARISIZ: {symbol} — Pozisyon KAPATILIYOR! {last_err}")
-                try:
-                    close_result = await self.exchange.close_position(symbol, 100.0)
-                    if close_result.status == "failed":
-                        logger.error("EMERGENCY CLOSE FAILED for %s: %s", symbol, close_result.raw)
-                        await self._notify(f"🚨🚨 ACİL KAPANIŞ BAŞARISIZ: {symbol} — MANUEL KAPAT!")
-                    else:
-                        await self._notify(f"✅ Pozisyon acil kapatıldı: {symbol}")
-                        # Clean trail_state
-                        if symbol in self._trail_state:
-                            del self._trail_state[symbol]
-                        self._save_trail_state()
-                except Exception as e:
-                    logger.error("Emergency close exception for %s: %s", symbol, e)
-                    await self._notify(f"🚨🚨 ACİL KAPANIŞ HATA: {symbol} — MANUEL KAPAT! {e}")
-                return {
-                    "symbol": symbol, "side": pos.side, "entry": entry,
-                    "current_price": current_price, "pnl": current_pnl,
-                    "r_multiple": 0, "tp1_taken": False, "be_moved": False,
-                    "trail_active": False, "actions": actions_taken,
-                }
+                # Exchange SL placement failed 3× — instead of emergency-closing a
+                # potentially profitable position, activate SOFTWARE SL fallback.
+                # Next ticks will (a) retry Phase 0 SL placement and (b) check if
+                # price has crossed initial_sl and market-close if so.
+                # Extract real error (raw["error"]) since create_plan_order swallows exceptions
+                err_msg = last_err
+                if err_msg is None and 'sl_result' in locals():
+                    try:
+                        err_msg = sl_result.raw.get("error", "unknown")
+                    except Exception:
+                        err_msg = "unknown"
+                logger.error(
+                    "DEFERRED SL FAILED for %s — activating SOFTWARE SL fallback (err=%s)",
+                    symbol, err_msg,
+                )
+                if not trail.get("software_sl_warned"):
+                    await self._notify(
+                        f"⚠️ {symbol}: Exchange SL konulamadı — SOFTWARE SL aktif. "
+                        f"Pozisyon açık, bot fiyat takibi yapıyor. Sebep: {err_msg}"
+                    )
+                    trail["software_sl_warned"] = True
+                trail["software_sl_active"] = True
+                self._save_trail_state()
+                # Do NOT return — fall through so software SL check runs this tick too
+                # (in case price already crossed SL during the failed retry window)
 
-            # TP1 plan order (1/3 size)
+            # TP1 plan order (1/3 size) — only place once, guard against duplicates
+            # across Phase 0 retries when SL repeatedly fails.
             tp1_price = trail.get("tp1")
-            if tp1_price:
+            if tp1_price and not trail.get("tp1_order_id"):
                 await asyncio.sleep(0.5)  # Rate limit
                 tp1_amount = actual_amount / 3.0
                 try:
@@ -320,12 +330,53 @@ class PositionManager:
                         trigger_price=tp1_price,
                         plan_type="profit_plan",
                     )
-                    trail["tp1_order_id"] = tp1_result.order_id
-                    actions_taken.append(f"Deferred TP1 plan placed ({tp1_result.order_id[:8]})")
+                    if tp1_result.order_id and tp1_result.status != "failed":
+                        trail["tp1_order_id"] = tp1_result.order_id
+                        actions_taken.append(f"Deferred TP1 plan placed ({tp1_result.order_id[:8]})")
                 except Exception as e:
                     logger.warning("Deferred TP1 plan failed for %s: %s", symbol, e)
 
             self._save_trail_state()
+
+        # ── Software SL fallback check ──
+        # If exchange SL placement failed and software_sl_active is set, monitor
+        # price every tick and market-close if SL level is crossed. This prevents
+        # closing potentially profitable positions just because plan orders fail.
+        if trail.get("software_sl_active") and not trail.get("sl_order_id"):
+            sw_sl = trail.get("initial_sl")
+            direction = trail.get("direction", pos.side)
+            sl_hit = False
+            if sw_sl and direction == "long" and current_price <= sw_sl:
+                sl_hit = True
+            elif sw_sl and direction == "short" and current_price >= sw_sl:
+                sl_hit = True
+            if sl_hit:
+                logger.error(
+                    "SOFTWARE SL triggered for %s: price=%.6f crossed sl=%.6f",
+                    symbol, current_price, sw_sl,
+                )
+                await self._notify(
+                    f"🛑 {symbol}: Software SL tetiklendi @ {current_price:.4f} "
+                    f"(SL {sw_sl:.4f}) — market close"
+                )
+                try:
+                    close_result = await self.exchange.close_position(symbol, 100.0)
+                    if close_result.status == "failed":
+                        logger.error("Software SL close FAILED for %s: %s", symbol, close_result.raw)
+                        await self._notify(f"🚨🚨 Software SL kapatma başarısız: {symbol} — MANUEL KAPAT!")
+                    else:
+                        if symbol in self._trail_state:
+                            del self._trail_state[symbol]
+                        self._save_trail_state()
+                except Exception as e:
+                    logger.error("Software SL close exception for %s: %s", symbol, e)
+                    await self._notify(f"🚨🚨 Software SL exception: {symbol} — MANUEL KAPAT! {e}")
+                return {
+                    "symbol": symbol, "side": pos.side, "entry": entry,
+                    "current_price": current_price, "pnl": current_pnl,
+                    "r_multiple": r_multiple, "tp1_taken": False, "be_moved": False,
+                    "trail_active": False, "actions": actions_taken + ["software_sl_triggered"],
+                }
 
         # ── Phase 0.25: Detect position growth (limit order filled more after initial protection) ──
         # If current position > stored original_amount by >5%, the limit order filled
@@ -727,6 +778,8 @@ class PositionManager:
 
                 # Place new SL order
                 side = "sell" if pos.side == "long" else "buy"
+                # Force isolated marginMode on raw CCXT calls (wrapper bypassed here)
+                _extra = {"marginMode": "isolated"} if exchange_id == "bitget" else {}
                 try:
                     await ccxt_exchange.create_order(
                         symbol, "market", side, pos.amount,
@@ -734,6 +787,7 @@ class PositionManager:
                             "stopPrice": new_sl,
                             "triggerPrice": new_sl,
                             "reduceOnly": True,
+                            **_extra,
                             **params,
                         }
                     )
@@ -741,7 +795,7 @@ class PositionManager:
                     # Fallback: try exchange-specific position SL endpoint
                     await ccxt_exchange.create_order(
                         symbol, "market", side, pos.amount,
-                        params={"stopLossPrice": new_sl, "reduceOnly": True}
+                        params={"stopLossPrice": new_sl, "reduceOnly": True, **_extra}
                     )
 
             logger.info("SL updated successfully for %s: %.4f", symbol, new_sl)
