@@ -149,83 +149,108 @@ class OrderManager:
             or filled_amount > 0
         )
 
+        # Market order fill-detection fix (Bitget async settle):
+        # For market orders, Bitget often returns status=None and filled=None
+        # IMMEDIATELY after order creation — even though the order is already
+        # settled on their side. Re-fetch the order to get the settled state
+        # before deciding to skip plan orders.
+        if not entry_filled and order_type == "market" and result.order_id:
+            for verify_attempt in range(4):  # ~2s total
+                await asyncio.sleep(0.5)
+                try:
+                    fresh = await self.exchange.exchange.fetch_order(result.order_id, pair)
+                    fresh_status = fresh.get("status", "")
+                    fresh_filled = _safe_float(fresh.get("filled"), 0.0)
+                    if fresh_status in ("filled", "closed") or fresh_filled > 0:
+                        # Merge fresh data into result
+                        result.raw.update(fresh)
+                        result.status = fresh_status or result.status
+                        filled_amount = fresh_filled
+                        entry_filled = True
+                        logger.info(
+                            "Market order fill verified on attempt %d for %s: status=%s filled=%.6f",
+                            verify_attempt + 1, pair, fresh_status, fresh_filled,
+                        )
+                        break
+                except Exception as e:
+                    logger.debug("Fill verify attempt %d failed for %s: %s", verify_attempt + 1, pair, e)
+
         # Use actual fill amount for plan order sizing (not requested amount)
         actual_amount = filled_amount if filled_amount > 0 else _safe_float(result.amount, amount)
         if actual_amount <= 0:
             actual_amount = amount  # Fallback
 
         if entry_filled and hasattr(self.exchange, "create_plan_order"):
-            # 4. SL plan order (full size) — MUST succeed, else close position
-            sl_ok = False
-            if stop_loss:
-                for sl_attempt in range(3):
+            # 4 + 5. Place SL and TP1 IN PARALLEL — minimize time between entry and protection.
+            # SL is critical (3 retry with fallback); TP1 is best-effort (PositionManager fallback).
+            tp1_amount = actual_amount / 3.0 if tp1 else 0.0
+
+            async def _place_sl():
+                if not stop_loss:
+                    return None
+                last_err = None
+                for attempt in range(3):
                     try:
-                        sl_result = await self.exchange.create_plan_order(
+                        r = await self.exchange.create_plan_order(
                             symbol=pair,
                             side=close_side,
                             amount=actual_amount,
                             trigger_price=stop_loss,
                             plan_type="loss_plan",
                         )
-                        if sl_result.order_id and sl_result.status != "failed":
-                            sl_order_id = sl_result.order_id
-                            sl_ok = True
-                            break
-                        logger.warning("SL plan attempt %d failed for %s", sl_attempt + 1, pair)
+                        if r.order_id and r.status != "failed":
+                            return r
+                        last_err = r.raw.get("error", "unknown") if r.raw else "unknown"
+                        logger.warning("SL plan attempt %d failed for %s: %s", attempt + 1, pair, last_err)
                     except Exception as e:
-                        logger.warning("SL plan attempt %d error for %s: %s", sl_attempt + 1, pair, e)
-                    if sl_attempt < 2:
+                        last_err = str(e)
+                        logger.warning("SL plan attempt %d error for %s: %s", attempt + 1, pair, e)
+                    if attempt < 2:
                         await asyncio.sleep(1)
+                return None
 
-                if not sl_ok:
-                    # CRITICAL: Close position immediately — cannot trade without SL
-                    logger.error("SL FAILED after 3 attempts for %s — CLOSING POSITION", pair)
-                    await self._notify(f"🚨 SL ATILAMADI — pozisyon kapatılıyor: {pair}")
-                    close_ok = False
-                    for close_attempt in range(3):
-                        try:
-                            close_result = await self.exchange.close_position(pair, 100.0)
-                            if close_result and close_result.status != "failed":
-                                close_ok = True
-                                logger.info("Emergency close succeeded for %s on attempt %d", pair, close_attempt + 1)
-                                break
-                            logger.warning(
-                                "Emergency close attempt %d failed for %s: %s",
-                                close_attempt + 1, pair, close_result.raw if close_result else "unknown",
-                            )
-                        except Exception as e:
-                            logger.warning("Emergency close attempt %d exception for %s: %s", close_attempt + 1, pair, e)
-                        if close_attempt < 2:
-                            await asyncio.sleep(1)
-
-                    if not close_ok:
-                        logger.error("EMERGENCY CLOSE FAILED for %s after 3 attempts — MANUAL INTERVENTION!", pair)
-                        await self._notify(f"🚨🚨 ACİL KAPANIŞ BAŞARISIZ: {pair} — MANUEL KAPAT!")
-                    else:
-                        await self._notify(f"✅ Pozisyon acil kapatıldı: {pair}")
-
-                    result.status = "failed"
-                    result.raw["error"] = "SL placement failed, position closed" if close_ok else "SL failed AND close failed"
-                    return result
-
-            # 5. TP1 plan order (1/3 size) — non-critical, PositionManager fallback
-            if tp1:
-                await asyncio.sleep(0.5)  # Rate limit: 2 req/s
-                tp1_amount = actual_amount / 3.0
+            async def _place_tp1():
+                if not tp1 or tp1_amount <= 0:
+                    return None
                 try:
-                    tp1_result = await self.exchange.create_plan_order(
+                    r = await self.exchange.create_plan_order(
                         symbol=pair,
                         side=close_side,
                         amount=tp1_amount,
                         trigger_price=tp1,
                         plan_type="profit_plan",
                     )
-                    if tp1_result.order_id and tp1_result.status != "failed":
-                        tp1_order_id = tp1_result.order_id
-                    else:
-                        logger.warning("TP1 plan order failed for %s — PositionManager will handle", pair)
+                    if r.order_id and r.status != "failed":
+                        return r
+                    logger.warning("TP1 plan order failed for %s — PositionManager will handle", pair)
+                    return None
                 except Exception as e:
                     logger.warning("TP1 plan order error for %s: %s — PositionManager will handle", pair, e)
+                    return None
+
+            # Parallel placement — SL and TP1 fire simultaneously
+            sl_result, tp1_result = await asyncio.gather(
+                _place_sl(),
+                _place_tp1(),
+                return_exceptions=False,
+            )
+
+            if sl_result and sl_result.order_id:
+                sl_order_id = sl_result.order_id
+            if tp1_result and tp1_result.order_id:
+                tp1_order_id = tp1_result.order_id
+
+            # SL failed — activate SOFTWARE SL fallback (no emergency close).
+            # PositionManager will monitor price and market-close if SL level hit.
+            if stop_loss and not sl_order_id:
+                logger.error(
+                    "SL PLACEMENT FAILED for %s — SOFTWARE SL fallback will activate in PositionManager",
+                    pair,
+                )
+                await self._notify(
+                    f"⚠️ {pair}: Exchange SL konulamadı — SOFTWARE SL aktif. Pozisyon açık, bot izliyor."
+                )
+                # Don't return — let lifecycle data be stored so PositionManager picks up
         elif not entry_filled:
             logger.info(
                 "Entry pending (limit) for %s — plan orders deferred to PositionManager",

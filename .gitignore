@@ -39,3 +39,4 @@ nul
 
 # Claude
 .claude/
+scripts/_test_bitget_*.py
