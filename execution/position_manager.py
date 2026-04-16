@@ -516,6 +516,11 @@ class PositionManager:
                 tick = max(entry_price * 0.0001, 1e-8)
                 be_price = entry_price - tick if direction == "long" else entry_price + tick
                 logger.warning("BE price collapsed to entry for %s — using tick offset %.8f", symbol, tick)
+            # Round to market price precision (Bitget rejects extra decimals — error 40808)
+            try:
+                be_price = float(self.exchange.exchange.price_to_precision(symbol, be_price))
+            except Exception as _pe:
+                logger.warning("price_to_precision failed for %s: %s — using raw be_price", symbol, _pe)
 
             # Min order size guard (prevents zero/dust plan orders)
             if remaining_amount <= 0:
