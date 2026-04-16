@@ -3713,8 +3713,14 @@ class MarketScanner:
             init_fail = 0
             for pair in crypto_pairs:
                 try:
+                    mm_ok = True
                     if hasattr(self.exchange, "set_margin_mode"):
-                        await self.exchange.set_margin_mode(pair, at_margin)
+                        mm_ok = await self.exchange.set_margin_mode(pair, at_margin)
+                    if not mm_ok:
+                        init_fail += 1
+                        logger.warning("Auto-trade init: margin mode failed for %s — skipping leverage", pair)
+                        await asyncio.sleep(0.1)
+                        continue
                     await self.exchange.set_leverage(pair, at_leverage)
                     init_ok += 1
                 except Exception as _ie:
