@@ -3698,6 +3698,37 @@ class MarketScanner:
         else:
             logger.warning("AI devre disi — sadece rule-based stratejiler calisacak")
 
+        # 4e. Auto-trade initialization — set margin mode + leverage for all pairs
+        auto_cfg = self.config.get("auto_trade", {})
+        if auto_cfg.get("enabled") and self.exchange:
+            at_leverage = auto_cfg.get("leverage", 20)
+            at_margin = auto_cfg.get("margin_mode", "isolated")
+            pairs = self._get_pairs()
+            crypto_pairs = [p for p, t in pairs if t in ("crypto", "stocks")]
+            logger.info(
+                "Auto-trade init: setting %s %dx for %d pairs",
+                at_margin, at_leverage, len(crypto_pairs),
+            )
+            init_ok = 0
+            init_fail = 0
+            for pair in crypto_pairs:
+                try:
+                    if hasattr(self.exchange, "set_margin_mode"):
+                        await self.exchange.set_margin_mode(pair, at_margin)
+                    await self.exchange.set_leverage(pair, at_leverage)
+                    init_ok += 1
+                except Exception as _ie:
+                    init_fail += 1
+                    logger.warning("Auto-trade init failed for %s: %s", pair, _ie)
+                await asyncio.sleep(0.1)  # Rate limit
+            logger.info(
+                "Auto-trade init complete: %d ok, %d failed", init_ok, init_fail,
+            )
+            if self.telegram and init_fail > 0:
+                await self.telegram.send_message(
+                    f"\u26a0\ufe0f Auto-trade init: {init_ok} ok, {init_fail} failed ({at_margin} {at_leverage}x)"
+                )
+
         self._running = True
 
         # 5. Warm up
