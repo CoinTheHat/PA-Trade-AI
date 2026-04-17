@@ -902,6 +902,7 @@ class CCXTExchange(BaseExchange):
         trigger_price: float,
         plan_type: str = "loss_plan",
         trigger_type: str = "mark_price",
+        execute_price: Optional[float] = None,
     ) -> OrderResult:
         """Place a partial TP/SL plan order via triggerPrice routing.
 
@@ -948,6 +949,20 @@ class CCXTExchange(BaseExchange):
         # NOTE: DO NOT set executePrice="0" — Bitget v2 rejects with error 43011
         # ("executePrice <= 0"). For market execution on trigger, simply omit the
         # field and pass type="market" — CCXT handles this correctly.
+        #
+        # Stop-LIMIT mode: if execute_price provided, plan order becomes a
+        # trigger-limit (Bitget executes as a limit at execute_price when trigger
+        # fires, instead of market). Avoids SL slippage on fast moves.
+        order_type = "market"
+        order_price = None
+        if execute_price is not None:
+            try:
+                execute_price = float(self.exchange.price_to_precision(resolved, execute_price))
+            except Exception as _pe:
+                logger.warning("price_to_precision failed for %s execute_price=%s: %s", resolved, execute_price, _pe)
+            params["executePrice"] = execute_price
+            order_type = "limit"
+            order_price = execute_price
 
         # Match entry margin mode (isolated) so plan order attaches to the
         # isolated position correctly. CCXT forces marginMode on trigger path.
@@ -957,9 +972,10 @@ class CCXTExchange(BaseExchange):
         try:
             result = await self.exchange.create_order(
                 symbol=resolved,
-                type="market",
+                type=order_type,
                 side=side,
                 amount=amount,
+                price=order_price,
                 params=params,
             )
         except Exception as e:
@@ -1001,6 +1017,7 @@ class CCXTExchange(BaseExchange):
         side: str,
         trigger_price: float,
         trigger_type: str = "mark_price",
+        execute_price: Optional[float] = None,
     ) -> OrderResult:
         """Place a POSITION-LEVEL SL (planType=pos_loss) — attached to position.
 
@@ -1045,6 +1062,10 @@ class CCXTExchange(BaseExchange):
                 "triggerType": trigger_type,
                 "holdSide": hold_side,
             }
+            # Stop-LIMIT: when execute_price set, trigger fires → limit at executePrice
+            # (instead of market). Avoids slippage on BE SL fast moves.
+            if execute_price is not None:
+                req["executePrice"] = self.exchange.price_to_precision(resolved, execute_price)
             response = await self.exchange.privateMixPostV2MixOrderPlaceTpslOrder(req)
         except Exception as e:
             logger.error(

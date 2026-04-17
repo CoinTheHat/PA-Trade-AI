@@ -197,6 +197,7 @@ class OrderManager:
                             amount=actual_amount,
                             trigger_price=stop_loss,
                             plan_type="loss_plan",
+                            execute_price=stop_loss,  # stop-LIMIT: fills AT SL price, no slippage
                         )
                         if r.order_id and r.status != "failed":
                             return r

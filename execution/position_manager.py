@@ -358,6 +358,7 @@ class PositionManager:
                         amount=actual_amount,
                         trigger_price=trail["initial_sl"],
                         plan_type="loss_plan",
+                        execute_price=trail["initial_sl"],  # stop-LIMIT (no slippage)
                     )
                     if sl_result.order_id and sl_result.status != "failed":
                         trail["sl_order_id"] = sl_result.order_id
@@ -636,6 +637,7 @@ class PositionManager:
                             symbol=symbol,
                             side=close_side,
                             trigger_price=be_price,
+                            execute_price=be_price,  # stop-LIMIT: fills AT BE price, no slippage
                         )
                         if be_sl.order_id and be_sl.status != "failed":
                             trail["sl_order_id"] = be_sl.order_id
@@ -657,6 +659,7 @@ class PositionManager:
                                 symbol=symbol,
                                 side=close_side,
                                 trigger_price=fallback_sl,
+                                execute_price=fallback_sl,  # stop-LIMIT fallback
                             )
                             if fb.order_id and fb.status != "failed":
                                 trail["sl_order_id"] = fb.order_id
