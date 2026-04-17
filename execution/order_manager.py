@@ -213,19 +213,19 @@ class OrderManager:
                 if not tp1 or tp1_amount <= 0:
                     return None
                 try:
-                    r = await self.exchange.create_plan_order(
+                    # Limit reduceOnly + postOnly → maker fee (~%0.02 vs %0.06 taker on plan)
+                    r = await self.exchange.create_limit_reduce_order(
                         symbol=pair,
                         side=close_side,
                         amount=tp1_amount,
-                        trigger_price=tp1,
-                        plan_type="profit_plan",
+                        price=tp1,
                     )
                     if r.order_id and r.status != "failed":
                         return r
-                    logger.warning("TP1 plan order failed for %s — PositionManager will handle", pair)
+                    logger.warning("TP1 limit order failed for %s — PositionManager will handle", pair)
                     return None
                 except Exception as e:
-                    logger.warning("TP1 plan order error for %s: %s — PositionManager will handle", pair, e)
+                    logger.warning("TP1 limit order error for %s: %s — PositionManager will handle", pair, e)
                     return None
 
             # Parallel placement — SL and TP1 fire simultaneously

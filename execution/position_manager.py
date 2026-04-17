@@ -407,18 +407,17 @@ class PositionManager:
                 await asyncio.sleep(0.5)  # Rate limit
                 tp1_amount = actual_amount / 3.0
                 try:
-                    tp1_result = await self.exchange.create_plan_order(
+                    tp1_result = await self.exchange.create_limit_reduce_order(
                         symbol=symbol,
                         side=close_side,
                         amount=tp1_amount,
-                        trigger_price=tp1_price,
-                        plan_type="profit_plan",
+                        price=tp1_price,
                     )
                     if tp1_result.order_id and tp1_result.status != "failed":
                         trail["tp1_order_id"] = tp1_result.order_id
-                        actions_taken.append(f"Deferred TP1 plan placed ({tp1_result.order_id[:8]})")
+                        actions_taken.append(f"Deferred TP1 limit placed ({tp1_result.order_id[:8]})")
                 except Exception as e:
-                    logger.warning("Deferred TP1 plan failed for %s: %s", symbol, e)
+                    logger.warning("Deferred TP1 limit failed for %s: %s", symbol, e)
 
             self._save_trail_state()
 
@@ -496,12 +495,11 @@ class PositionManager:
             if original_amount_r > 0:
                 tp1_amount_r = original_amount_r / 3.0
                 try:
-                    tp1_retry = await self.exchange.create_plan_order(
+                    tp1_retry = await self.exchange.create_limit_reduce_order(
                         symbol=symbol,
                         side=close_side_r,
                         amount=tp1_amount_r,
-                        trigger_price=trail["tp1"],
-                        plan_type="profit_plan",
+                        price=trail["tp1"],
                     )
                     if tp1_retry.order_id and tp1_retry.status != "failed":
                         trail["tp1_order_id"] = tp1_retry.order_id
@@ -676,19 +674,18 @@ class PositionManager:
                 for tp2_attempt in range(3):
                     await asyncio.sleep(0.5)  # Rate limit
                     try:
-                        tp2_result = await self.exchange.create_plan_order(
+                        tp2_result = await self.exchange.create_limit_reduce_order(
                             symbol=symbol,
                             side=close_side,
                             amount=remaining_amount,
-                            trigger_price=tp2,
-                            plan_type="profit_plan",
+                            price=tp2,
                         )
                         if tp2_result.order_id and tp2_result.status != "failed":
                             trail["tp2_order_id"] = tp2_result.order_id
-                            actions_taken.append(f"TP2 plan @ {tp2:.4f} ({tp2_result.order_id[:8]})")
+                            actions_taken.append(f"TP2 limit @ {tp2:.4f} ({tp2_result.order_id[:8]})")
                             tp2_ok = True
                             break
-                        logger.warning("TP2 plan attempt %d failed for %s", tp2_attempt + 1, symbol)
+                        logger.warning("TP2 limit attempt %d failed for %s", tp2_attempt + 1, symbol)
                     except Exception as e:
                         logger.warning("TP2 plan attempt %d error for %s: %s", tp2_attempt + 1, symbol, e)
                 if not tp2_ok:
@@ -717,12 +714,11 @@ class PositionManager:
             remaining_t = pos.amount
             if remaining_t > 0:
                 try:
-                    tp2_retry = await self.exchange.create_plan_order(
+                    tp2_retry = await self.exchange.create_limit_reduce_order(
                         symbol=symbol,
                         side=close_side_t,
                         amount=remaining_t,
-                        trigger_price=trail["tp2"],
-                        plan_type="profit_plan",
+                        price=trail["tp2"],
                     )
                     if tp2_retry.order_id and tp2_retry.status != "failed":
                         trail["tp2_order_id"] = tp2_retry.order_id
@@ -752,31 +748,16 @@ class PositionManager:
         }
 
     async def _is_plan_order_filled(self, symbol: str, order_id: str, pos: Position) -> bool:
-        """Check if a TP1 plan order has been filled.
+        """Check if TP1 order has been filled.
 
-        Strategy: requires BOTH (a) order_id not in open plan orders
-        AND (b) position size ≈ 2/3 of original. If fetch fails or
-        size is inconclusive, returns False (retry next cycle).
-        This prevents false positives when SL fills or API errors occur.
+        TP1 is now a regular limit reduceOnly order (maker). Strategy:
+        verify position size ≈ 2/3 of original. If size doesn't match
+        (e.g. SL fill closed full position), returns False.
         """
-        if not order_id or not hasattr(self.exchange, "get_plan_orders"):
+        if not order_id:
             return False
 
         try:
-            open_plans = await self.exchange.get_plan_orders(symbol)
-            # None = fetch failed, unknown state → wait for next cycle
-            if open_plans is None:
-                logger.info(
-                    "Plan order fetch failed for %s — deferring TP1 check",
-                    symbol,
-                )
-                return False
-
-            # If order_id is still in open orders → not filled yet
-            for order in open_plans:
-                if str(order.get("id", "")) == order_id:
-                    return False
-
             # Order gone — REQUIRE position size verification (no fallback)
             trail = self._trail_state.get(symbol, {})
             original_amount = trail.get("original_amount", 0)

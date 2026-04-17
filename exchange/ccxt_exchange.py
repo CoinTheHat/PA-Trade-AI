@@ -995,6 +995,99 @@ class CCXTExchange(BaseExchange):
             raw=result,
         )
 
+    async def create_limit_reduce_order(
+        self,
+        symbol: str,
+        side: str,
+        amount: float,
+        price: float,
+        post_only: bool = True,
+    ) -> OrderResult:
+        """Place a resting limit reduceOnly order (maker TP).
+
+        Used for TP1/TP2 to save fees: maker %0.02 vs taker %0.06 on plan orders.
+        - LONG TP: side='sell', price above current → sits in asks as maker
+        - SHORT TP: side='buy', price below current → sits in bids as maker
+        - postOnly=True: exchange rejects if would cross spread (guarantees maker)
+        - reduceOnly=True: cannot open reverse position
+        """
+        self._ensure_connected()
+
+        if self._rate_limiter:
+            await self._rate_limiter.acquire()
+
+        resolved = self._resolve_symbol(symbol)
+
+        # Round to tick-size precision (avoid Bitget 40808)
+        try:
+            price = float(self.exchange.price_to_precision(resolved, price))
+        except Exception as _pe:
+            logger.warning("price_to_precision failed for %s price=%s: %s", resolved, price, _pe)
+
+        params: dict = {
+            "reduceOnly": True,
+        }
+        if post_only:
+            params["postOnly"] = True
+        if self.exchange_id == "bitget":
+            params.setdefault("marginMode", "isolated")
+
+        try:
+            result = await self.exchange.create_order(
+                symbol=resolved,
+                type="limit",
+                side=side,
+                amount=amount,
+                price=price,
+                params=params,
+            )
+        except Exception as e:
+            logger.error(
+                "Failed to create limit reduce order %s %s %.6f @ %.6f: %s (%s)",
+                symbol, side, amount, price, e, type(e).__name__,
+            )
+            return OrderResult(
+                order_id="",
+                symbol=symbol,
+                side=side,
+                order_type="limit_reduce",
+                price=price,
+                amount=amount,
+                status="failed",
+                raw={"error": str(e), "error_type": type(e).__name__},
+            )
+
+        order_id = str(result.get("id", ""))
+        logger.info(
+            "Limit reduce order placed: %s %s %.6f @ %.6f | id=%s",
+            symbol, side, amount, price, order_id,
+        )
+
+        return OrderResult(
+            order_id=order_id,
+            symbol=symbol,
+            side=side,
+            order_type="limit_reduce",
+            price=price,
+            amount=amount,
+            status=result.get("status", "open"),
+            raw=result,
+        )
+
+    async def cancel_limit_reduce_order(self, order_id: str, symbol: str) -> bool:
+        """Cancel a resting limit reduce order (regular order, NOT trigger)."""
+        self._ensure_connected()
+        if self._rate_limiter:
+            await self._rate_limiter.acquire()
+        resolved = self._resolve_symbol(symbol)
+        try:
+            await self.exchange.cancel_order(order_id, resolved)
+            logger.info("Limit reduce order cancelled: %s %s", order_id, symbol)
+            return True
+        except Exception as e:
+            logger.warning("cancel_limit_reduce_order failed for %s: %s", order_id, e)
+            return False
+
     async def cancel_plan_order(self, order_id: str, symbol: str, plan_type: str = "loss_plan") -> bool:
         """Cancel a plan/trigger order (TP/SL).
 
