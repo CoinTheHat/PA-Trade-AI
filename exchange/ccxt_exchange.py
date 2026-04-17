@@ -995,6 +995,93 @@ class CCXTExchange(BaseExchange):
             raw=result,
         )
 
+    async def create_position_sl(
+        self,
+        symbol: str,
+        side: str,
+        trigger_price: float,
+        trigger_type: str = "mark_price",
+    ) -> OrderResult:
+        """Place a POSITION-LEVEL SL (planType=pos_loss) — attached to position.
+
+        Unlike create_plan_order (loss_plan), pos_loss does NOT consume a
+        reduceOnly order slot. This avoids Bitget's "position is insufficient"
+        error when a limit reduceOnly TP (e.g. TP2) already occupies the slot.
+
+        On trigger → closes ENTIRE remaining position at market.
+
+        Args:
+            symbol: Trading pair (e.g. 'SOL/USDT')
+            side: Close side — 'sell' for long position, 'buy' for short
+            trigger_price: SL trigger price
+            trigger_type: 'mark_price' or 'fill_price'
+        """
+        self._ensure_connected()
+
+        if self._rate_limiter:
+            await self._rate_limiter.acquire()
+
+        resolved = self._resolve_symbol(symbol)
+
+        try:
+            trigger_price = float(self.exchange.price_to_precision(resolved, trigger_price))
+        except Exception as _pe:
+            logger.warning("price_to_precision failed for %s trigger=%s: %s", resolved, trigger_price, _pe)
+
+        # One-way mode: holdSide is the OPEN direction (buy/sell), not position side.
+        # side='sell' (close long) → position opened with 'buy' → holdSide='buy'
+        # side='buy'  (close short) → position opened with 'sell' → holdSide='sell'
+        hold_side = "buy" if side == "sell" else "sell"
+
+        try:
+            market = self.exchange.market(resolved)
+            req = {
+                "symbol": market["id"],
+                "productType": "USDT-FUTURES",
+                "marginMode": "isolated",
+                "marginCoin": "USDT",
+                "planType": "pos_loss",
+                "triggerPrice": self.exchange.price_to_precision(resolved, trigger_price),
+                "triggerType": trigger_type,
+                "holdSide": hold_side,
+            }
+            response = await self.exchange.privateMixPostV2MixOrderPlaceTpslOrder(req)
+        except Exception as e:
+            logger.error(
+                "Failed to create pos_loss SL %s %s @ %.4f: %s (%s)",
+                symbol, side, trigger_price, e, type(e).__name__,
+            )
+            return OrderResult(
+                order_id="",
+                symbol=symbol,
+                side=side,
+                order_type="pos_loss",
+                price=trigger_price,
+                amount=0.0,
+                status="failed",
+                raw={"error": str(e), "error_type": type(e).__name__},
+            )
+
+        # Bitget returns {code, msg, data: {orderId, clientOid}}
+        data = response.get("data", {}) if isinstance(response, dict) else {}
+        order_id = str(data.get("orderId", "") or data.get("orderID", ""))
+
+        logger.info(
+            "Position SL (pos_loss) placed: %s %s @ %.4f holdSide=%s | id=%s",
+            symbol, side, trigger_price, hold_side, order_id,
+        )
+
+        return OrderResult(
+            order_id=order_id,
+            symbol=symbol,
+            side=side,
+            order_type="pos_loss",
+            price=trigger_price,
+            amount=0.0,
+            status="open" if order_id else "failed",
+            raw=response if isinstance(response, dict) else {"response": response},
+        )
+
     async def create_limit_reduce_order(
         self,
         symbol: str,

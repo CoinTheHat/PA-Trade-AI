@@ -625,17 +625,17 @@ class PositionManager:
                 }
 
             # BE SL: 3 attempts, fallback to original initial_sl if BE fails
+            # Use pos_loss (position-attached SL) — does NOT consume reduceOnly slot,
+            # so it coexists with TP2 limit reduceOnly without "position is insufficient".
             be_sl_ok = False
-            if hasattr(self.exchange, "create_plan_order"):
+            if hasattr(self.exchange, "create_position_sl"):
                 for be_attempt in range(3):
                     await asyncio.sleep(0.5)  # Rate limit: 2 req/s
                     try:
-                        be_sl = await self.exchange.create_plan_order(
+                        be_sl = await self.exchange.create_position_sl(
                             symbol=symbol,
                             side=close_side,
-                            amount=remaining_amount,
                             trigger_price=be_price,
-                            plan_type="loss_plan",
                         )
                         if be_sl.order_id and be_sl.status != "failed":
                             trail["sl_order_id"] = be_sl.order_id
@@ -653,12 +653,10 @@ class PositionManager:
                     if fallback_sl:
                         try:
                             await asyncio.sleep(0.5)
-                            fb = await self.exchange.create_plan_order(
+                            fb = await self.exchange.create_position_sl(
                                 symbol=symbol,
                                 side=close_side,
-                                amount=remaining_amount,
                                 trigger_price=fallback_sl,
-                                plan_type="loss_plan",
                             )
                             if fb.order_id and fb.status != "failed":
                                 trail["sl_order_id"] = fb.order_id
@@ -675,6 +673,17 @@ class PositionManager:
             # Place TP2 plan order for remaining 2/3 — 3 retries
             tp2 = trail.get("tp2")
             if tp2 and hasattr(self.exchange, "create_plan_order"):
+                # Safety shave: reduce TP2 amount by 0.1% then round down to exchange
+                # precision. Avoids "position is insufficient" from rounding drift
+                # (e.g. exchange internal 8.59998 vs displayed 8.6000 → TP2 8.6 rejected).
+                # pos_loss BE SL already bypasses slot competition, this is belt-and-suspenders.
+                tp2_amount = remaining_amount * 0.999
+                try:
+                    tp2_amount = float(self.exchange.exchange.amount_to_precision(symbol, tp2_amount))
+                except Exception as _ae:
+                    logger.warning("amount_to_precision failed for %s: %s — using raw %.6f", symbol, _ae, tp2_amount)
+                if tp2_amount <= 0:
+                    tp2_amount = remaining_amount  # fallback if rounding wiped it
                 tp2_ok = False
                 for tp2_attempt in range(3):
                     await asyncio.sleep(0.5)  # Rate limit
@@ -682,7 +691,7 @@ class PositionManager:
                         tp2_result = await self.exchange.create_limit_reduce_order(
                             symbol=symbol,
                             side=close_side,
-                            amount=remaining_amount,
+                            amount=tp2_amount,
                             price=tp2,
                         )
                         if tp2_result.order_id and tp2_result.status != "failed":
@@ -1017,15 +1026,22 @@ class PositionManager:
         }
         exit_reason = exit_reason_map.get(outcome, outcome.lower())
 
+        # Normalize symbol — trail_state uses swap format (AAVE/USDT:USDT)
+        # but trades.pair is stored as signal.pair (AAVE/USDT). Match both.
+        base_symbol = symbol.split(":")[0] if ":" in symbol else symbol
+
         try:
-            # Find the open trade record for this pair
+            # Find the open trade record for this pair — try both formats
             row = await self.db.fetch_one(
-                "SELECT id FROM trades WHERE pair=$1 AND status IN ('open','signal') "
+                "SELECT id FROM trades WHERE pair IN ($1, $2) AND status IN ('open','signal') "
                 "ORDER BY created_at DESC LIMIT 1",
-                symbol,
+                symbol, base_symbol,
             )
             if not row:
-                logger.info("record_bot_exit: no open trade row for %s — skipping", symbol)
+                logger.info(
+                    "record_bot_exit: no open trade row for %s (or %s) — skipping",
+                    symbol, base_symbol,
+                )
                 return
 
             from datetime import datetime, timezone

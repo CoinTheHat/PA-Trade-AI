@@ -2592,13 +2592,13 @@ class MarketScanner:
                 logger.info("Monitored setup %s validation failed on trigger (SL too tight or invalid)", setup.pair)
                 continue
 
-            # LimitWatcher fired → price is IN the zone right now. Force market entry
-            # so the order fills immediately. Limit orders at zone edge often miss
-            # (price wicks through then reverses, leaving order unfilled — see DOGE
-            # 2026-04-17 case where limit @ 0.0978 never filled after zone touch).
+            # Entry = LIMIT order @ signal.entry_price (maker fee).
+            # Only SL fires at market (stop-market via plan order); TPs are maker limits.
+            # Tradeoff: if price wicks through zone and reverses without filling,
+            # the order sits unfilled until SETUP_EXPIRY_CRYPTO (8h) or cancel.
             if signal.metadata is None:
                 signal.metadata = {}
-            signal.metadata["entry_type"] = "market"
+            signal.metadata["entry_type"] = "limit"
 
             try:
                 await self._handle_signal(signal)
