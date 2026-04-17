@@ -927,6 +927,15 @@ class CCXTExchange(BaseExchange):
 
         resolved = self._resolve_symbol(symbol)
 
+        # Round trigger_price to market price precision (Bitget rejects extra
+        # decimals with error 40808 — e.g., 0.9747342857142857 for SUI with
+        # priceScale=4). Must be done BEFORE building params so every plan
+        # order (initial SL/TP, BE SL, TP2) gets the correct tick-size.
+        try:
+            trigger_price = float(self.exchange.price_to_precision(resolved, trigger_price))
+        except Exception as _pe:
+            logger.warning("price_to_precision failed for %s trigger=%s: %s", resolved, trigger_price, _pe)
+
         # For PARTIAL TP/SL, we must use triggerPrice (not stopLossPrice/takeProfitPrice).
         # CCXT Bitget routing:
         #   stopLossPrice/takeProfitPrice → place-pos-tpsl (FULL position, ignores amount)
