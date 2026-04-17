@@ -32,6 +32,7 @@ class PositionManager:
         risk_config: Optional[dict] = None,
         journal=None,
         notifier=None,
+        db=None,
     ):
         """
         Args:
@@ -39,11 +40,13 @@ class PositionManager:
             risk_config: Risk config with trailing_stop params
             journal: TradeJournal instance
             notifier: Notification callback async fn(message)
+            db: DatabaseManager for persistent trail_state (Railway ephemeral FS)
         """
         self.exchange = exchange
         self.risk_config = risk_config or {}
         self.journal = journal
         self.notifier = notifier
+        self.db = db
 
         # Per-symbol lifecycle state (aligned with backtest 3-phase logic):
         #   tp1_taken: bool — 1/3 partial close done
@@ -56,24 +59,105 @@ class PositionManager:
         self._load_trail_state()
 
     def _load_trail_state(self) -> None:
-        """Load trail state from disk (survives restarts)."""
+        """Load trail state from disk (fallback — DB is authoritative on Railway)."""
         if os.path.exists(TRAIL_STATE_FILE):
             try:
                 with open(TRAIL_STATE_FILE, "r") as f:
                     self._trail_state = json.load(f)
-                logger.info("Trail state loaded: %d positions", len(self._trail_state))
+                logger.info("Trail state loaded from file: %d positions", len(self._trail_state))
             except Exception as e:
-                logger.warning("Failed to load trail state: %s", e)
+                logger.warning("Failed to load trail state from file: %s", e)
                 self._trail_state = {}
 
+    async def initialize_from_db(self) -> None:
+        """Rehydrate trail_state from Postgres.
+
+        Called after bot startup. Railway's filesystem is ephemeral — every
+        deploy wipes data/trail_state.json. DB is the source of truth for
+        open-position lifecycle tracking across deploys.
+
+        Merge strategy: DB takes precedence over file. Any symbol present
+        in DB but not file is restored; file-only symbols (shouldn't happen
+        in production but possible in dev) are preserved.
+        """
+        if not self.db or not getattr(self.db, "is_configured", False):
+            logger.info("No DB configured — trail_state file-only mode")
+            return
+        try:
+            rows = await self.db.fetch(
+                "SELECT symbol, state FROM position_trail_state"
+            )
+            db_state: dict[str, dict] = {}
+            for r in rows:
+                raw = r["state"]
+                # asyncpg returns JSONB as str in some setups — normalize
+                if isinstance(raw, str):
+                    try:
+                        raw = json.loads(raw)
+                    except Exception:
+                        continue
+                if isinstance(raw, dict):
+                    db_state[r["symbol"]] = raw
+            # DB wins on conflict
+            merged = dict(self._trail_state)
+            merged.update(db_state)
+            if len(merged) != len(self._trail_state):
+                logger.info(
+                    "Trail state rehydrated from DB: file=%d, db=%d, merged=%d",
+                    len(self._trail_state), len(db_state), len(merged),
+                )
+            self._trail_state = merged
+            # Persist merged state back to file cache
+            self._save_trail_state()
+        except Exception as e:
+            logger.warning("Failed to load trail state from DB: %s", e)
+
     def _save_trail_state(self) -> None:
-        """Persist trail state to disk."""
+        """Persist trail state to disk AND fire async DB upsert."""
+        # 1. File (cache for next startup — also primary storage in dev)
         try:
             os.makedirs(os.path.dirname(TRAIL_STATE_FILE), exist_ok=True)
             with open(TRAIL_STATE_FILE, "w") as f:
                 json.dump(self._trail_state, f, indent=2)
         except Exception as e:
-            logger.warning("Failed to save trail state: %s", e)
+            logger.warning("Failed to save trail state to file: %s", e)
+
+        # 2. DB (authoritative across Railway deploys) — fire-and-forget
+        if self.db and getattr(self.db, "is_configured", False):
+            try:
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    asyncio.create_task(self._persist_to_db())
+            except Exception as e:
+                logger.debug("Skipping DB persist (no event loop): %s", e)
+
+    async def _persist_to_db(self) -> None:
+        """Upsert all current trail_state entries into Postgres.
+
+        Also deletes DB rows for symbols no longer in memory (closed trades).
+        """
+        if not self.db or not getattr(self.db, "is_configured", False):
+            return
+        try:
+            # Upsert current entries
+            for symbol, state in self._trail_state.items():
+                await self.db.execute(
+                    """INSERT INTO position_trail_state (symbol, state, updated_at)
+                       VALUES ($1, $2::jsonb, NOW())
+                       ON CONFLICT (symbol) DO UPDATE
+                       SET state = EXCLUDED.state, updated_at = NOW()""",
+                    symbol, json.dumps(state),
+                )
+            # Prune rows not in current memory state (closed trades)
+            if self._trail_state:
+                await self.db.execute(
+                    "DELETE FROM position_trail_state WHERE symbol != ALL($1::text[])",
+                    list(self._trail_state.keys()),
+                )
+            else:
+                await self.db.execute("DELETE FROM position_trail_state")
+        except Exception as e:
+            logger.warning("Failed to persist trail state to DB: %s", e)
 
     async def check_positions(self) -> list[dict]:
         """Check all open positions and apply management rules.

@@ -544,6 +544,7 @@ class MarketScanner:
                 risk_config=self.risk_config,
                 journal=self.journal,
                 notifier=_notify,
+                db=self.db,
             )
 
     def _get_pairs(self) -> list[tuple[str, str]]:
@@ -3326,6 +3327,14 @@ class MarketScanner:
                 logger.info("Found %d existing positions", len(positions))
             except Exception as e:
                 logger.error("Warm-up position fetch failed: %s", e)
+
+        # Rehydrate trail_state from Postgres — Railway wipes ephemeral FS on deploy.
+        # Must run BEFORE check_positions() touches trail state.
+        if self.position_manager:
+            try:
+                await self.position_manager.initialize_from_db()
+            except Exception as e:
+                logger.error("Trail state DB rehydrate failed: %s", e)
 
         # Auto-fetch pairs
         await self._init_pair_fetcher()

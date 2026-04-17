@@ -124,6 +124,13 @@ CREATE TABLE IF NOT EXISTS filtered_signals (
 CREATE INDEX IF NOT EXISTS idx_fs_created ON filtered_signals(created_at);
 CREATE INDEX IF NOT EXISTS idx_fs_concept ON filtered_signals(concept);
 CREATE INDEX IF NOT EXISTS idx_fs_outcome ON filtered_signals(outcome);
+
+CREATE TABLE IF NOT EXISTS position_trail_state (
+    symbol        TEXT PRIMARY KEY,
+    state         JSONB NOT NULL,
+    updated_at    TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_pts_updated ON position_trail_state(updated_at);
 """
 
 # Migration SQL for existing tables (safe to run multiple times)
