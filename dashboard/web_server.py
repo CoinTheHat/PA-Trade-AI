@@ -63,6 +63,7 @@ class DashboardServer:
         self.app.router.add_get("/api/shadow-positions", self._api_shadow_positions)
         self.app.router.add_get("/api/stats/pnl-history", self._api_pnl_history)
         self.app.router.add_get("/api/positions", self._api_positions)
+        self.app.router.add_get("/api/trades/history", self._api_trades_history)
 
     async def start(self):
         """Start the web server (non-blocking for asyncio.gather)."""
@@ -634,6 +635,111 @@ class DashboardServer:
                 "short_count": short_count,
             },
         })
+
+    async def _api_trades_history(self, request: web.Request) -> web.Response:
+        """GET /api/trades/history — bot-executed closed trades with real PnL.
+
+        Returns actual exchange-fill trades recorded from position lifecycle
+        (not signal_tracker price-cross outcomes). Shows tracking fidelity:
+        signal said TP2 → did bot really capture TP2 PnL?
+        """
+        if not self.db or not self.db.is_connected:
+            return web.json_response({"trades": [], "summary": {}})
+
+        try:
+            limit = int(request.query.get("limit", "200"))
+        except ValueError:
+            limit = 200
+
+        try:
+            rows = await self.db.fetch(
+                """SELECT id, pair, direction, entry_price, stop_loss, take_profit,
+                          exit_price, exit_reason, pnl, pnl_pct, fees,
+                          fill_time, exit_time, strategy_name, confidence,
+                          leverage, amount
+                   FROM trades
+                   WHERE status IN ('closed', 'partial_close')
+                   ORDER BY exit_time DESC NULLS LAST
+                   LIMIT $1""",
+                limit,
+            )
+
+            trades = []
+            total_pnl = 0.0
+            total_r = 0.0
+            wins = 0
+            losses = 0
+            be_count = 0
+
+            for r in rows:
+                entry = float(r["entry_price"] or 0)
+                sl = float(r["stop_loss"] or 0)
+                exit_px = float(r["exit_price"] or 0)
+                pnl = float(r["pnl"] or 0)
+                pnl_pct = float(r["pnl_pct"] or 0)
+                fees = float(r["fees"] or 0)
+                reason = r["exit_reason"] or ""
+
+                # R multiple based on risk distance
+                risk_distance = abs(entry - sl) if (entry and sl) else 0
+                amount = float(r["amount"] or 0)
+                r_mult = 0.0
+                if risk_distance > 0 and amount > 0:
+                    r_mult = round(pnl / (risk_distance * amount), 3)
+
+                total_pnl += pnl
+                total_r += r_mult
+
+                if reason in ("tp1_hit", "tp2_hit"):
+                    wins += 1
+                elif reason == "sl_hit":
+                    losses += 1
+                elif reason in ("be_exit", "tp2_or_be"):
+                    be_count += 1
+
+                trades.append({
+                    "id": r["id"],
+                    "pair": r["pair"],
+                    "direction": r["direction"],
+                    "entry_price": entry,
+                    "stop_loss": sl,
+                    "exit_price": exit_px,
+                    "exit_reason": reason,
+                    "pnl": round(pnl, 2),
+                    "pnl_pct": round(pnl_pct, 2),
+                    "r_multiple": r_mult,
+                    "fees": round(fees, 4),
+                    "fill_time": r["fill_time"].isoformat() if r["fill_time"] else None,
+                    "exit_time": r["exit_time"].isoformat() if r["exit_time"] else None,
+                    "strategy_name": r["strategy_name"],
+                    "confidence": r["confidence"],
+                    "leverage": r["leverage"],
+                    "amount": amount,
+                })
+
+            resolved = wins + losses + be_count
+            # WR: BE sayılmaz, sadece TP/SL
+            tp_sl_total = wins + losses
+            wr = round(wins / tp_sl_total * 100, 1) if tp_sl_total > 0 else 0.0
+            # WR dahil BE (BE=win sayılır gibi)
+            wr_with_be = round((wins + be_count) / resolved * 100, 1) if resolved > 0 else 0.0
+
+            return web.json_response({
+                "trades": trades,
+                "summary": {
+                    "total_trades": resolved,
+                    "total_pnl": round(total_pnl, 2),
+                    "total_r": round(total_r, 2),
+                    "wins": wins,
+                    "losses": losses,
+                    "be_count": be_count,
+                    "win_rate": wr,                  # TP/SL only
+                    "win_rate_with_be": wr_with_be,  # TP+BE / total
+                },
+            })
+        except Exception as e:
+            logger.error("trades/history API error: %s", e)
+            return web.json_response({"trades": [], "summary": {}, "error": str(e)})
 
     async def _api_status(self, request: web.Request) -> web.Response:
         """GET /api/status — bot health check with real connectivity info."""

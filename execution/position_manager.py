@@ -221,6 +221,11 @@ class PositionManager:
                 outcome = "SL"
             logger.info("Position gone: %s (%s) — cleaning trail_state", sym, outcome)
             await self._notify(f"📊 Pozisyon kapandı: {sym} ({outcome})")
+            # Persist real exit PnL to trades table for dashboard history
+            try:
+                await self._record_bot_exit(sym, trail, outcome)
+            except Exception as _e:
+                logger.warning("record_bot_exit failed for %s: %s", sym, _e)
             del self._trail_state[sym]
             closed.append(sym)
         if closed:
@@ -935,6 +940,111 @@ class PositionManager:
             symbol, amount_pct, result.price, reason,
         )
         return True
+
+    async def _record_bot_exit(self, symbol: str, trail: dict, outcome: str) -> None:
+        """Persist real bot-trade exit to `trades` table for dashboard history.
+
+        Called from update_all() when a tracked position disappears from exchange.
+        Computes blended avg exit (partial TP1 + final leg) and writes real PnL
+        so dashboard can show actual tracking fidelity vs signal outcome.
+
+        outcome: 'TP2' | 'BE' | 'SL' | 'TP2_or_BE'
+        """
+        if not self.db or not getattr(self.db, "is_connected", False):
+            return
+
+        entry = trail.get("entry_price", 0) or 0
+        if entry <= 0:
+            return  # Can't compute PnL without entry
+
+        tp1 = trail.get("tp1", 0) or 0
+        tp2 = trail.get("tp2", 0) or 0
+        initial_sl = trail.get("initial_sl", 0) or 0
+        direction = trail.get("direction", "long")
+        original_amount = trail.get("original_amount", 0) or 0
+        tp1_taken = bool(trail.get("tp1_taken"))
+
+        # Blended avg exit (1/3 at TP1 + 2/3 at final leg)
+        if outcome == "TP2" and tp1_taken and tp1 > 0 and tp2 > 0:
+            avg_exit = (tp1 * 1 + tp2 * 2) / 3
+        elif outcome == "BE" and tp1_taken and tp1 > 0:
+            avg_exit = (tp1 * 1 + entry * 2) / 3
+        elif outcome == "SL" and initial_sl > 0:
+            avg_exit = initial_sl  # TP1 öncesi full SL
+        elif outcome == "TP2_or_BE" and tp1_taken and tp1 > 0:
+            # Unknown final leg — conservative BE assumption
+            avg_exit = (tp1 * 1 + entry * 2) / 3
+        else:
+            logger.info("record_bot_exit: cannot determine avg_exit for %s (%s)", symbol, outcome)
+            return
+
+        # PnL
+        if direction == "long":
+            pnl_usd = (avg_exit - entry) * original_amount
+            pnl_pct = ((avg_exit - entry) / entry) * 100
+        else:
+            pnl_usd = (entry - avg_exit) * original_amount
+            pnl_pct = ((entry - avg_exit) / entry) * 100
+
+        # Fee approximation (maker TP %0.02, taker SL %0.06)
+        # Full size entry is taker; exit split by outcome.
+        notional_entry = entry * original_amount
+        fee_entry = notional_entry * 0.0006  # entry taker (limit watcher → market)
+
+        if outcome == "SL":
+            # Full SL — taker close
+            fee_exit = avg_exit * original_amount * 0.0006
+        elif tp1_taken:
+            # TP1 maker + final leg
+            fee_tp1 = tp1 * (original_amount / 3) * 0.0002
+            if outcome == "TP2":
+                fee_final = tp2 * (original_amount * 2 / 3) * 0.0002  # maker TP2
+            else:
+                # BE — stop-market taker
+                fee_final = entry * (original_amount * 2 / 3) * 0.0006
+            fee_exit = fee_tp1 + fee_final
+        else:
+            fee_exit = avg_exit * original_amount * 0.0002  # fallback maker
+
+        fees = round(fee_entry + fee_exit, 4)
+        net_pnl = round(pnl_usd - fees, 4)
+
+        exit_reason_map = {
+            "TP2": "tp2_hit",
+            "BE": "be_exit",
+            "SL": "sl_hit",
+            "TP2_or_BE": "tp2_or_be",
+        }
+        exit_reason = exit_reason_map.get(outcome, outcome.lower())
+
+        try:
+            # Find the open trade record for this pair
+            row = await self.db.fetch_one(
+                "SELECT id FROM trades WHERE pair=$1 AND status IN ('open','signal') "
+                "ORDER BY created_at DESC LIMIT 1",
+                symbol,
+            )
+            if not row:
+                logger.info("record_bot_exit: no open trade row for %s — skipping", symbol)
+                return
+
+            from datetime import datetime, timezone
+            now = datetime.now(timezone.utc)
+
+            await self.db.execute(
+                """UPDATE trades
+                   SET status='closed', exit_price=$1, exit_time=$2,
+                       exit_reason=$3, pnl=$4, pnl_pct=$5, fees=$6
+                   WHERE id=$7""",
+                round(avg_exit, 8), now, exit_reason,
+                net_pnl, round(pnl_pct, 4), fees, row["id"],
+            )
+            logger.info(
+                "Bot exit recorded: %s | %s @ %.6f | net PnL: $%.2f (%.2f%%) | fees: $%.2f",
+                symbol, exit_reason, avg_exit, net_pnl, pnl_pct, fees,
+            )
+        except Exception as e:
+            logger.error("record_bot_exit DB update failed for %s: %s", symbol, e)
 
     async def get_pnl_summary(self) -> dict:
         """Get P&L summary for all open positions.

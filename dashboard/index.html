@@ -445,6 +445,37 @@
                     </tbody>
                 </table>
             </div>
+
+            <!-- ─── İşlem Geçmişi (Bot fills) ─── -->
+            <section class="mt-6">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="text-sm font-bold text-white">İşlem Geçmişi</h3>
+                    <span class="text-[10px] text-gray-500">Gerçek bot fill'leri — sinyal outcome'dan bağımsız</span>
+                </div>
+                <div id="hist-stats" class="grid grid-cols-2 sm:grid-cols-6 gap-3 mb-3"></div>
+                <div class="glass rounded-xl border border-white/5 overflow-x-auto">
+                    <table class="w-full text-xs">
+                        <thead>
+                            <tr class="text-left text-gray-400 border-b border-white/5">
+                                <th class="px-3 py-2">Tarih</th>
+                                <th class="px-3 py-2">Pair</th>
+                                <th class="px-3 py-2">Yön</th>
+                                <th class="px-3 py-2 hidden sm:table-cell">Konsept</th>
+                                <th class="px-3 py-2">Giriş</th>
+                                <th class="px-3 py-2">Çıkış</th>
+                                <th class="px-3 py-2 hidden md:table-cell">SL</th>
+                                <th class="px-3 py-2">PnL $</th>
+                                <th class="px-3 py-2">R</th>
+                                <th class="px-3 py-2 hidden md:table-cell">Fee</th>
+                                <th class="px-3 py-2">Sebep</th>
+                            </tr>
+                        </thead>
+                        <tbody id="hist-table-body">
+                            <tr><td colspan="11" class="px-3 py-8 text-center text-gray-500">Yukleniyor...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
         </div><!-- /tab-positions -->
 
     </main>
@@ -1860,6 +1891,102 @@
         } catch (e) {
             console.warn('loadPositions failed:', e);
         }
+        // Load trade history in parallel
+        try {
+            const r2 = await apiFetch('/api/trades/history?limit=200');
+            const h = await r2.json();
+            renderTradeHistory(h);
+        } catch (e) {
+            console.warn('loadTradeHistory failed:', e);
+        }
+    }
+
+    function renderTradeHistory(data) {
+        const trades = data.trades || [];
+        const s = data.summary || {};
+        const statsEl = document.getElementById('hist-stats');
+        if (!statsEl) return;
+
+        const pnlCls = (s.total_pnl || 0) >= 0 ? 'text-emerald-400' : 'text-red-400';
+        const rCls = (s.total_r || 0) >= 0 ? 'text-emerald-400' : 'text-red-400';
+        const wrCls = (s.win_rate || 0) >= 50 ? 'text-emerald-400' : 'text-yellow-400';
+        statsEl.innerHTML = `
+            <div class="glass rounded-xl border border-white/5 p-3 text-center">
+                <div class="text-2xl font-bold text-white">${s.total_trades || 0}</div>
+                <div class="text-[10px] text-gray-400 mt-1">Trade</div>
+            </div>
+            <div class="glass rounded-xl border border-white/5 p-3 text-center">
+                <div class="text-2xl font-bold ${pnlCls}">${(s.total_pnl||0)>=0?'+':''}$${(s.total_pnl||0).toFixed(2)}</div>
+                <div class="text-[10px] text-gray-400 mt-1">Net PnL</div>
+            </div>
+            <div class="glass rounded-xl border border-white/5 p-3 text-center">
+                <div class="text-2xl font-bold ${rCls}">${(s.total_r||0)>=0?'+':''}${(s.total_r||0).toFixed(2)}R</div>
+                <div class="text-[10px] text-gray-400 mt-1">Toplam R</div>
+            </div>
+            <div class="glass rounded-xl border border-white/5 p-3 text-center">
+                <div class="text-2xl font-bold ${wrCls}">${(s.win_rate||0).toFixed(0)}%</div>
+                <div class="text-[10px] text-gray-400 mt-1">WR (TP/SL)</div>
+            </div>
+            <div class="glass rounded-xl border border-white/5 p-3 text-center">
+                <div class="text-2xl font-bold text-white">${s.wins||0}<span class="text-gray-500 text-sm">/${s.losses||0}</span></div>
+                <div class="text-[10px] text-gray-400 mt-1">Win / Loss</div>
+            </div>
+            <div class="glass rounded-xl border border-white/5 p-3 text-center">
+                <div class="text-2xl font-bold text-blue-400">${s.be_count||0}</div>
+                <div class="text-[10px] text-gray-400 mt-1">BE</div>
+            </div>
+        `;
+
+        const tbody = document.getElementById('hist-table-body');
+        if (!tbody) return;
+        if (!trades.length) {
+            tbody.innerHTML = '<tr><td colspan="11" class="px-3 py-8 text-center text-gray-500">Kapanmış bot işlemi yok</td></tr>';
+            return;
+        }
+
+        const fmt = (v) => {
+            if (!v && v !== 0) return '-';
+            if (v < 0.01) return '$' + v.toFixed(6);
+            if (v < 1) return '$' + v.toFixed(4);
+            return '$' + v.toFixed(2);
+        };
+        const fmtDate = (iso) => {
+            if (!iso) return '-';
+            const d = new Date(iso);
+            return d.toLocaleString('tr-TR', {month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'});
+        };
+        const reasonBadge = (r) => {
+            const map = {
+                'tp2_hit':   ['bg-emerald-500/20 text-emerald-300', 'TP2'],
+                'tp1_hit':   ['bg-emerald-500/20 text-emerald-300', 'TP1'],
+                'be_exit':   ['bg-blue-500/20 text-blue-300',       'BE'],
+                'sl_hit':    ['bg-red-500/20 text-red-300',         'SL'],
+                'tp2_or_be': ['bg-gray-500/20 text-gray-300',       'TP2/BE'],
+            };
+            const [cls, label] = map[r] || ['bg-gray-500/20 text-gray-300', r || '-'];
+            return `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${cls}">${label}</span>`;
+        };
+
+        tbody.innerHTML = trades.map(t => {
+            const dirCls = t.direction === 'long' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/20 text-red-400';
+            const dirTxt = t.direction === 'long' ? 'LONG' : 'SHORT';
+            const pnlCls2 = (t.pnl || 0) >= 0 ? 'text-emerald-400' : 'text-red-400';
+            const rCls2 = (t.r_multiple || 0) >= 0 ? 'text-emerald-400' : 'text-red-400';
+            const pair = (t.pair || '').replace('/USDT','');
+            return `<tr class="border-b border-white/5 hover:bg-white/[0.02]">
+                <td class="px-3 py-2 text-gray-400">${fmtDate(t.exit_time)}</td>
+                <td class="px-3 py-2 font-semibold text-white">${pair}</td>
+                <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${dirCls}">${dirTxt}</span></td>
+                <td class="px-3 py-2 text-gray-300 hidden sm:table-cell">${t.strategy_name || '-'}</td>
+                <td class="px-3 py-2 text-gray-300">${fmt(t.entry_price)}</td>
+                <td class="px-3 py-2 text-gray-300">${fmt(t.exit_price)}</td>
+                <td class="px-3 py-2 text-gray-500 hidden md:table-cell">${fmt(t.stop_loss)}</td>
+                <td class="px-3 py-2 font-semibold ${pnlCls2}">${(t.pnl||0)>=0?'+':''}$${(t.pnl||0).toFixed(2)}</td>
+                <td class="px-3 py-2 font-semibold ${rCls2}">${(t.r_multiple||0)>=0?'+':''}${(t.r_multiple||0).toFixed(2)}R</td>
+                <td class="px-3 py-2 text-gray-500 hidden md:table-cell">$${(t.fees||0).toFixed(3)}</td>
+                <td class="px-3 py-2">${reasonBadge(t.exit_reason)}</td>
+            </tr>`;
+        }).join('');
     }
 
     function renderPositions(data) {
