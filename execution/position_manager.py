@@ -281,12 +281,23 @@ class PositionManager:
         entry = pos.entry_price
         current_pnl = pos.unrealized_pnl
 
-        # Get current price
+        # Get mark price (preferred for TP/SL triggers — less manipulation-prone
+        # than last trade price, matches what Bitget's plan orders use).
+        # Falls back to ticker.last then entry if both unavailable.
+        current_price = 0.0
         try:
-            ticker = await self.exchange.get_ticker(symbol)
-            current_price = ticker.last
+            raw = getattr(pos, "raw", {}) or {}
+            mp = raw.get("markPrice") or raw.get("info", {}).get("markPrice")
+            if mp:
+                current_price = float(mp)
         except Exception:
-            current_price = entry  # Fallback
+            pass
+        if not current_price:
+            try:
+                ticker = await self.exchange.get_ticker(symbol)
+                current_price = ticker.last
+            except Exception:
+                current_price = entry  # Fallback
 
         # Calculate R multiple
         state = self._trail_state.get(symbol, {})
@@ -521,8 +532,39 @@ class PositionManager:
         # Two entry points: (a) fresh TP1 fill detection, (b) pending transition retry
         pending_transition = trail.get("tp1_transition_pending", False)
         tp1_filled = False
-        if not trail.get("tp1_taken") and trail.get("tp1_order_id") and not pending_transition:
-            tp1_filled = await self._is_plan_order_filled(symbol, trail["tp1_order_id"], pos)
+        if not trail.get("tp1_taken") and not pending_transition:
+            # Price-based gate: if mark price crossed TP1, trust it and move to BE.
+            # This is the source of truth — exchange order/position state can lag
+            # or hedge-mode report odd sizes, but a price crossing is unambiguous.
+            # Covers wick-through-TP1-without-fill too (we'd rather BE than -1R).
+            tp1_price = trail.get("tp1")
+            direction_p = trail.get("direction", pos.side)
+            if tp1_price and current_price > 0:
+                price_hit = (
+                    (direction_p == "long" and current_price >= tp1_price)
+                    or (direction_p == "short" and current_price <= tp1_price)
+                )
+                if price_hit:
+                    logger.info(
+                        "TP1 price hit for %s: mark=%.6f crossed tp1=%.6f (%s)",
+                        symbol, current_price, tp1_price, direction_p,
+                    )
+                    tp1_filled = True
+                    # Cancel any still-active TP1 limit so it doesn't race BE/TP2 placement.
+                    tp1_id = trail.get("tp1_order_id")
+                    if tp1_id:
+                        try:
+                            ccxt_ex = getattr(self.exchange, "exchange", None)
+                            if ccxt_ex is not None:
+                                await ccxt_ex.cancel_order(tp1_id, symbol)
+                                logger.debug("TP1 order %s cancelled after price gate", tp1_id[:8])
+                        except Exception as _ce:
+                            # Already filled/gone — fine
+                            logger.debug("TP1 cancel after price gate for %s: %s", symbol, _ce)
+
+            # Fallback: legacy order/size based detection (kept as safety net)
+            if not tp1_filled and trail.get("tp1_order_id"):
+                tp1_filled = await self._is_plan_order_filled(symbol, trail["tp1_order_id"], pos)
 
         if tp1_filled or pending_transition:
             if tp1_filled:
