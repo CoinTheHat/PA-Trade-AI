@@ -809,15 +809,49 @@ class PositionManager:
     async def _is_plan_order_filled(self, symbol: str, order_id: str, pos: Position) -> bool:
         """Check if TP1 order has been filled.
 
-        TP1 is now a regular limit reduceOnly order (maker). Strategy:
-        verify position size ≈ 2/3 of original. If size doesn't match
-        (e.g. SL fill closed full position), returns False.
+        Primary check: fetch_order → status == 'closed' with filled > 0.
+        This catches the case where a Post-Only maker limit got filled by
+        someone else's market order at the ask without the last-trade-price
+        (and thus candle high) ever reaching TP1 — a mark-price gate alone
+        would miss this. Fallback: legacy size-based verification.
         """
         if not order_id:
             return False
 
+        # ── Primary: ask the exchange directly ──
         try:
-            # Order gone — REQUIRE position size verification (no fallback)
+            ccxt_ex = getattr(self.exchange, "exchange", None)
+            if ccxt_ex is not None:
+                order = await ccxt_ex.fetch_order(order_id, symbol)
+                status = (order.get("status") or "").lower()
+                filled = float(order.get("filled") or 0)
+                amount = float(order.get("amount") or 0)
+                # 'closed' (CCXT unified) == fully filled. Partial maker fills
+                # on TP1 are unlikely given our sizing, but if >= 50% filled
+                # treat it as TP1 hit — we'd rather BE than eat -1R.
+                if status == "closed" and filled > 0:
+                    logger.info(
+                        "TP1 fill confirmed for %s via fetch_order: filled=%.4f/%.4f (status=%s)",
+                        symbol, filled, amount, status,
+                    )
+                    return True
+                if filled > 0 and amount > 0 and (filled / amount) >= 0.5:
+                    logger.info(
+                        "TP1 partial fill ≥50%% for %s: filled=%.4f/%.4f (status=%s) — treating as hit",
+                        symbol, filled, amount, status,
+                    )
+                    return True
+                if status in ("canceled", "rejected", "expired"):
+                    logger.info(
+                        "TP1 order %s %s for %s (filled=%.4f) — not a fill",
+                        order_id[:8], status, symbol, filled,
+                    )
+                    # Don't return here — fall through to size check as safety net
+        except Exception as _foe:
+            logger.debug("fetch_order failed for TP1 %s/%s: %s — falling back to size check", order_id, symbol, _foe)
+
+        try:
+            # Fallback: size-based verification
             trail = self._trail_state.get(symbol, {})
             original_amount = trail.get("original_amount", 0)
             if original_amount <= 0:
@@ -832,7 +866,7 @@ class PositionManager:
             tolerance = original_amount * 0.03  # 3% — tight to avoid SL false positive
             if abs(pos.amount - expected_remaining) <= tolerance:
                 logger.info(
-                    "TP1 fill confirmed for %s: remaining=%.4f ≈ expected=%.4f",
+                    "TP1 fill confirmed for %s via size: remaining=%.4f ≈ expected=%.4f",
                     symbol, pos.amount, expected_remaining,
                 )
                 return True
