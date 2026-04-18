@@ -26,6 +26,64 @@ from scanner.pair_fetcher import PairFetcher
 
 logger = get_logger(__name__)
 
+# ─── Parity logging (Bitget vs Lighter A/B diffing) ──────────────────────
+# Enabled via env var PARITY_LOG=1. Emits structured log lines that can be
+# diffed between the two bots to pinpoint where they diverge. Purely
+# additive — no side effects on signal flow. All helpers are try/except-
+# guarded so a log failure cannot break scanning.
+_PARITY_LOG_ENABLED = os.environ.get("PARITY_LOG", "0") in ("1", "true", "True", "yes", "on")
+
+
+def _parity_bar(pair: str, tf: str, df) -> None:
+    """Log a bar-fingerprint line for parity diffing. No-op if disabled."""
+    if not _PARITY_LOG_ENABLED:
+        return
+    try:
+        if df is None or len(df) == 0:
+            return
+        last_ts = int(df.index[-1].timestamp())
+        last_o = float(df["open"].iloc[-1])
+        last_h = float(df["high"].iloc[-1])
+        last_l = float(df["low"].iloc[-1])
+        last_c = float(df["close"].iloc[-1])
+        import hashlib
+        fp = hashlib.md5(df.tail(10).to_numpy().tobytes()).hexdigest()[:8]
+        logger.info(
+            "[PARITY-BAR] %s %s bars=%d last_ts=%d o=%.8g h=%.8g l=%.8g c=%.8g sha=%s",
+            pair, tf, len(df), last_ts, last_o, last_h, last_l, last_c, fp,
+        )
+    except Exception:
+        pass
+
+
+def _parity_sig(
+    pair: str,
+    hier: str,
+    concept: str,
+    direction: str,
+    score,
+    rr,
+    entry,
+    sl,
+    tps,
+    outcome: str,
+    reason: str = "",
+) -> None:
+    """Log a signal event for parity diffing. No-op if disabled."""
+    if not _PARITY_LOG_ENABLED:
+        return
+    try:
+        tp1 = float(tps[0]) if tps and len(tps) >= 1 else 0.0
+        tp2 = float(tps[1]) if tps and len(tps) >= 2 else 0.0
+        logger.info(
+            "[PARITY-SIG] %s %s concept=%s dir=%s score=%s rr=%s entry=%.8g sl=%.8g tp1=%.8g tp2=%.8g outcome=%s reason=%s",
+            pair, hier, concept, direction, score, rr,
+            float(entry), float(sl), tp1, tp2, outcome, reason,
+        )
+    except Exception:
+        pass
+
+
 # Scan loop: iterate these hierarchies per pair (order = priority)
 # Each hierarchy has a cooldown (seconds) based on LTF — no point rescanning
 # before a new candle forms.
@@ -903,6 +961,11 @@ class MarketScanner:
             if any(df_dict.get(tf) is None for tf in [htf, mtf, ltf]):
                 logger.debug("Missing TF data for %s hierarchy %s/%s/%s", pair, htf, mtf, ltf)
                 return None
+
+        # Parity fingerprint — one line per TF in this hierarchy, no-op unless PARITY_LOG=1
+        if _PARITY_LOG_ENABLED:
+            for _tf in (htf, mtf, ltf):
+                _parity_bar(pair, _tf, df_dict.get(_tf))
 
         # Get account state — use cached version from scan loop if available
         account_state = getattr(self, "_cached_account_state", None)
@@ -2698,6 +2761,22 @@ class MarketScanner:
 
         Returns True if saved, False if duplicate or error.
         """
+        # Parity log — every near-miss attempt (even duplicates emit the log)
+        if _PARITY_LOG_ENABLED:
+            _parity_sig(
+                pair=pair,
+                hier=timeframe or "?",
+                concept=concept,
+                direction=direction,
+                score=score,
+                rr=risk_reward,
+                entry=entry_price,
+                sl=stop_loss,
+                tps=take_profit or [],
+                outcome="near_miss",
+                reason=reason,
+            )
+
         if not self.db or not self.db.is_connected:
             return False
         try:
@@ -2744,6 +2823,27 @@ class MarketScanner:
     async def _handle_signal(self, signal: Signal) -> None:
         """Handle a generated signal based on operating mode."""
         is_shadow = signal.metadata.get("shadow") if signal.metadata else None
+
+        # Parity log — valid signal reaching _handle_signal (pre-WL check)
+        if _PARITY_LOG_ENABLED:
+            _md = signal.metadata or {}
+            _concept = _md.get("concept") or signal.strategy_name or ""
+            _hier = "%s/%s/%s" % (
+                _md.get("htf", "?"), _md.get("mtf", "?"), _md.get("ltf", "?"),
+            )
+            _parity_sig(
+                pair=signal.pair,
+                hier=_hier,
+                concept=_concept,
+                direction=signal.direction,
+                score=signal.confidence_score,
+                rr=signal.risk_reward,
+                entry=signal.entry_price,
+                sl=signal.stop_loss,
+                tps=signal.take_profit or [],
+                outcome="valid",
+                reason="",
+            )
 
         # ── Whitelist check: non-WL pairs → near-miss ONLY (skip tracked_signals) ──
         wl = self.pair_fetcher.whitelist if self.pair_fetcher else set()
