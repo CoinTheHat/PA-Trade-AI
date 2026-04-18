@@ -273,32 +273,38 @@ class SignalTracker:
                 tp_raw = sig["take_profit"]
                 tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
 
+                # NOTE: Ticker is a snapshot — it can't see intra-bar highs/lows.
+                # If price already raced past TP1 down to SL between two ticks,
+                # we'd miss TP1 and write SL. Mitigation: check TP1/TP2 FIRST,
+                # SL LAST. If the ticker currently shows SL territory but TP1
+                # was actually touched earlier, the candle-based check (primary
+                # path) will catch it on the next cycle when OHLCV is available.
                 if direction == "long":
-                    if status == "active" and price <= sl:
-                        logger.info("TICKER_SL #%s %s LONG: price=%.8f <= sl=%.8f", sig["id"], pair, price, sl)
-                        await self._mark_sl_hit(sig, datetime.now(timezone.utc), sl)
-                    elif status == "tp1_hit" and len(tp_list) >= 2 and price >= tp_list[1]:
+                    if status == "tp1_hit" and len(tp_list) >= 2 and price >= tp_list[1]:
                         logger.info("TICKER_TP2 #%s %s LONG: price=%.8f >= tp2=%.8f", sig["id"], pair, price, tp_list[1])
                         await self._mark_tp_hit(sig, 2, datetime.now(timezone.utc), tp_list[1])
-                    elif status == "tp1_hit" and price <= entry:
-                        logger.info("TICKER_BE #%s %s LONG: price=%.8f <= entry=%.8f", sig["id"], pair, price, entry)
-                        await self._mark_breakeven(sig, datetime.now(timezone.utc))
                     elif status == "active" and tp_list and price >= tp_list[0]:
                         logger.info("TICKER_TP1 #%s %s LONG: price=%.8f >= tp1=%.8f", sig["id"], pair, price, tp_list[0])
                         await self._mark_tp_hit(sig, 1, datetime.now(timezone.utc), tp_list[0])
-                else:
-                    if status == "active" and price >= sl:
-                        logger.info("TICKER_SL #%s %s SHORT: price=%.8f >= sl=%.8f", sig["id"], pair, price, sl)
+                    elif status == "tp1_hit" and price <= entry:
+                        logger.info("TICKER_BE #%s %s LONG: price=%.8f <= entry=%.8f", sig["id"], pair, price, entry)
+                        await self._mark_breakeven(sig, datetime.now(timezone.utc))
+                    elif status == "active" and price <= sl:
+                        logger.info("TICKER_SL #%s %s LONG: price=%.8f <= sl=%.8f", sig["id"], pair, price, sl)
                         await self._mark_sl_hit(sig, datetime.now(timezone.utc), sl)
-                    elif status == "tp1_hit" and len(tp_list) >= 2 and price <= tp_list[1]:
+                else:
+                    if status == "tp1_hit" and len(tp_list) >= 2 and price <= tp_list[1]:
                         logger.info("TICKER_TP2 #%s %s SHORT: price=%.8f <= tp2=%.8f", sig["id"], pair, price, tp_list[1])
                         await self._mark_tp_hit(sig, 2, datetime.now(timezone.utc), tp_list[1])
-                    elif status == "tp1_hit" and price >= entry:
-                        logger.info("TICKER_BE #%s %s SHORT: price=%.8f >= entry=%.8f", sig["id"], pair, price, entry)
-                        await self._mark_breakeven(sig, datetime.now(timezone.utc))
                     elif status == "active" and tp_list and price <= tp_list[0]:
                         logger.info("TICKER_TP1 #%s %s SHORT: price=%.8f <= tp1=%.8f", sig["id"], pair, price, tp_list[0])
                         await self._mark_tp_hit(sig, 1, datetime.now(timezone.utc), tp_list[0])
+                    elif status == "tp1_hit" and price >= entry:
+                        logger.info("TICKER_BE #%s %s SHORT: price=%.8f >= entry=%.8f", sig["id"], pair, price, entry)
+                        await self._mark_breakeven(sig, datetime.now(timezone.utc))
+                    elif status == "active" and price >= sl:
+                        logger.info("TICKER_SL #%s %s SHORT: price=%.8f >= sl=%.8f", sig["id"], pair, price, sl)
+                        await self._mark_sl_hit(sig, datetime.now(timezone.utc), sl)
         except Exception as e:
             logger.error("Ticker fallback failed for %s: %s", pair, e)
 
@@ -566,7 +572,19 @@ class SignalTracker:
             logger.error("Failed to mark breakeven: %s", e)
 
     async def _mark_sl_hit(self, sig: dict, hit_time, sl_price: float) -> None:
-        """Mark signal as stopped out. PnL = -1R always."""
+        """Mark signal as stopped out. PnL = -1R unless TP1 already hit (→ BE)."""
+        # If TP1 was already recorded, an "SL" event here is really a post-TP1
+        # retrace — in live trading SL would have moved to breakeven after TP1
+        # fill, so record it as BE (+tp1_r/3) instead of -1R. Prevents stats
+        # from double-penalizing partial winners that round-tripped.
+        if sig.get("tp1_hit_at"):
+            logger.info(
+                "SL after TP1 for #%s %s — recording as breakeven (not -1R)",
+                sig["id"], sig["pair"],
+            )
+            await self._mark_breakeven(sig, hit_time)
+            return
+
         pnl_pct = -1.0  # SL = -1R
 
         is_shadow = getattr(self, "_is_shadow", False)
