@@ -2891,7 +2891,7 @@ class MarketScanner:
 
         # ── Auto-trade: R-based sizing, all valid signals ──
         if auto_enabled and self.order_manager:
-            risk_r = auto_config.get("risk_r_usdt", 10.0)
+            risk_r = auto_config.get("risk_r_usdt", 20.0)
             leverage = auto_config.get("leverage", 20)
             margin_mode = auto_config.get("margin_mode", "isolated")
             max_pos = auto_config.get("max_concurrent_positions", 10)
@@ -2963,8 +2963,8 @@ class MarketScanner:
                 amount_coin = risk_r / risk_distance
                 amount_usdt = amount_coin * entry
 
-                # Safety caps: max notional $2000, max margin $200
-                max_notional = auto_config.get("max_notional_usdt", 2000.0)
+                # Safety caps: max notional $4000, max margin $400 (R=$20 tuned)
+                max_notional = auto_config.get("max_notional_usdt", 4000.0)
                 if amount_usdt > max_notional:
                     logger.warning(
                         "Auto-trade CAP: %s notional $%.0f > $%.0f cap — capping",
@@ -2974,7 +2974,7 @@ class MarketScanner:
                     amount_coin = amount_usdt / entry
 
                 margin_needed = amount_usdt / leverage
-                max_margin = auto_config.get("max_margin_usdt", 200.0)
+                max_margin = auto_config.get("max_margin_usdt", 400.0)
                 if margin_needed > max_margin:
                     logger.warning(
                         "Auto-trade CAP: %s margin $%.0f > $%.0f cap — capping",
