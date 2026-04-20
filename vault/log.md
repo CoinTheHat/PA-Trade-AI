@@ -11,6 +11,38 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-20] fix | Lighter parity fixes (1w tier, WL, BE, build opt)
+
+Parity audit sonrası Lighter'da 4 düzeltme (Pa-Lighter.git, commit `d8654fd`):
+
+1. **1w/1d/4h swing hierarchy geri açıldı** — `scanner/market_scanner.py`. Eski yorum: "anchor drift yüzünden devre dışı". Fix: 1w'yi her zaman 1d'den W-SAT ile resample et, Bitget Sat 16:00 UTC anchor'una <1 gün yakınlık.
+2. **`exchange/lighter_exchange.py` forced resample** — native 1w (Thu anchor) atlandı, W-SAT sabitlendi.
+3. **`scanner/pair_fetcher.py::_fetch_from_lighter` whitelist enforce** — SPY/QQQ/XAG/BRENTOIL/WTI leak kapandı. Eskiden NON_CRYPTO_BASES volume filtresini bypass ederdi, WL kontrolü yoktu.
+4. **`dashboard/signal_tracker.py` BE level** — Bitget'te düzelttiğimiz aynı bug (`entry + 0.2R` → `entry * 0.9999`/`1.0001`). 4 call site.
+
+**+ `.dockerignore`**: Railway build context 42MB → ~1-2MB. logs/, strategy_images/, scripts/, tests/, *.md/png/jpg exclude. backtest/ runtime'da import edildiği için KORUNDU.
+
+Bitget'e kasıtlı dokunulmadı (user talep). İleride gereken Bitget-side fix'ler (ifvg_entry config'e, explicit WL) erteli.
+
+Beklenen etki:
+- DOT/NEAR/APT near-miss sayıları Bitget'e yaklaşmalı (swing tier geri)
+- Stock pair'lerin scan log'ları kaybolmalı
+- Build süresi ~285s → ~200s (Railway overhead sabit)
+- Tracker BE outcome artık live ile uyumlu
+
+Doğrulama deploy sonrası ~5dk (1w cooldown 1h, ilk etki 4h/1h hierarchy'de görünür).
+
+Dokunulan dosyalar:
+- `TradeAI-lighter/.dockerignore` (new)
+- `TradeAI-lighter/scanner/market_scanner.py` (1 yer)
+- `TradeAI-lighter/scanner/pair_fetcher.py` (1 yer)
+- `TradeAI-lighter/exchange/lighter_exchange.py` (2 yer — _RESAMPLE_FALLBACK + get_ohlcv)
+- `TradeAI-lighter/dashboard/signal_tracker.py` (4 yer)
+- `TradeAI/vault/decisions/2026-04-20-lighter-parity-fixes.md` (new)
+- `TradeAI/vault/index.md` (güncelleme)
+
+---
+
 ## [2026-04-20] chore | R=$20 hardcoded default'ları da güncellendi
 
 Config (`config.json`) zaten runtime'ı yönetiyor ama kod fallback'leri eski değerde kalmıştı. Config eksik/silinse fallback yanlış değere dönerdi → tutarlılık için default'lar da bumped.

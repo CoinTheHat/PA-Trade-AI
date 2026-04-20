@@ -45,6 +45,7 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 ## 📌 Decisions (kronolojik, en yeni üstte)
 
 ### 2026-04
+- [[decisions/2026-04-20-lighter-parity-fixes]] — Lighter parity audit + 4 fix (1w tier, WL enforce, BE level, .dockerignore)
 - [[decisions/2026-04-20-r20-scale-up]] — R $10 → $20, cap'ler $2000/$200 → $4000/$400
 - [[decisions/2026-04-20-first-live-auto-trade-and-be-level-fix]] — İlk gerçek auto-trade (DOGE #294) + tracker BE level düzeltildi
 - [[decisions/2026-04-19-signal-only-mode-semantics]] — `mode: signal_only` auto-trade'i engellemiyor, kasıtlı risk-gate'siz live
