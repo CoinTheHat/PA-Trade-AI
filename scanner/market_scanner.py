@@ -1075,9 +1075,14 @@ class MarketScanner:
                 match = pa_result.best_match
 
                 # Route 1h/4h LTF signals to near-misses (observation only)
-                # Exception: 4h fvg_retrace is allowed through (62% TP2 rate, +18.6R)
+                # Exception 1: 4h concepts in _4h_trade_concepts allowed through (eg fvg_retrace: 62% TP2, +18.6R)
+                # Exception 2: specific pairs in _1h_trade_pairs allowed on 1h ltf
+                #              (CL/USDT: 10 near-miss 1h → 6 TP2, 0 SL, +12.72R avg +1.27R)
                 _4h_whitelist = self.config.get("_4h_trade_concepts", [])
-                if ltf in ("1h", "4h") and not (ltf == "4h" and match.concept_name in _4h_whitelist):
+                _1h_trade_pairs = self.config.get("_1h_trade_pairs", [])
+                _1h_trade_ok = (ltf == "1h" and pair in _1h_trade_pairs)
+                _4h_trade_ok = (ltf == "4h" and match.concept_name in _4h_whitelist)
+                if ltf in ("1h", "4h") and not (_4h_trade_ok or _1h_trade_ok):
                     _obs_meta = dict(match.metadata) if match.metadata else {}
                     _obs_meta.setdefault("scan_htf", htf)
                     _obs_meta.setdefault("scan_mtf", mtf)
