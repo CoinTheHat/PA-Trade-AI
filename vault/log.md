@@ -11,6 +11,22 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-20] chore | R=$20 hardcoded default'ları da güncellendi
+
+Config (`config.json`) zaten runtime'ı yönetiyor ama kod fallback'leri eski değerde kalmıştı. Config eksik/silinse fallback yanlış değere dönerdi → tutarlılık için default'lar da bumped.
+
+Değişiklikler (commit `c4216e7`):
+- `scanner/market_scanner.py:2894` risk_r_usdt default 10.0 → 20.0
+- `scanner/market_scanner.py:2967` max_notional_usdt default 2000 → 4000
+- `scanner/market_scanner.py:2977` max_margin_usdt default 200 → 400
+- `notifications/telegram_bot.py:751` /autotrade status display default 10.0 → 20.0
+
+Dokunulmadı (R ile ilgisi yok):
+- `market_scanner.py:1891` Telegram "Örnek Hesap ($100/3x)" — gösterim sabiti
+- `web_server.py:475` FEE_ROUND_TRIP=0.013% — ayrı bug (eski Bitget fee), equity curve endpoint'inde, dashboard stats etkilenmez
+
+---
+
 ## [2026-04-20] decision | R $10 → $20 + cap'ler 2x
 
 DOGE #294 ilk gerçek auto-trade başarıyla kapandı (BE). Bot davranışı sorunsuz. Kullanıcı R=$20'a çıkış onayladı.
