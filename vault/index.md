@@ -69,6 +69,9 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 - [[entities/exchanges/lighter]] — Derivative bot, DEX, yeni deploy
 - [[entities/exchanges/hyperliquid]] — Backlog, arka planda
 
+### Infrastructure
+- [[entities/databases]] — Bitget + Lighter ayrı PostgreSQL instance'ları (Railway)
+
 ### Core Files
 - [[entities/files/pa_engine]] — `core/pa_engine.py` — scoring, hard reject
 - [[entities/files/market_scanner]] — `scanner/market_scanner.py` — ana döngü
