@@ -1,0 +1,15 @@
+# Obsidian user-specific workspace state (window layout, recent files, etc.)
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
+.obsidian/graph.json
+
+# Local raw dumps — only raw/README.md + .gitkeep tracked
+raw/live-reports/*
+!raw/live-reports/.gitkeep
+raw/conversations/*
+!raw/conversations/.gitkeep
+raw/parity-logs/*
+!raw/parity-logs/.gitkeep
+
+# Lint reports (auto-generated)
+lint-report.md

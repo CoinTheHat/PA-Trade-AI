@@ -286,8 +286,9 @@ class SignalTracker:
                     elif status == "active" and tp_list and price >= tp_list[0]:
                         logger.info("TICKER_TP1 #%s %s LONG: price=%.8f >= tp1=%.8f", sig["id"], pair, price, tp_list[0])
                         await self._mark_tp_hit(sig, 1, datetime.now(timezone.utc), tp_list[0])
-                    elif status == "tp1_hit" and price <= entry:
-                        logger.info("TICKER_BE #%s %s LONG: price=%.8f <= entry=%.8f", sig["id"], pair, price, entry)
+                    elif status == "tp1_hit" and price <= entry * 0.9999:
+                        be_live = entry * 0.9999
+                        logger.info("TICKER_BE #%s %s LONG: price=%.8f <= be=%.8f (entry*0.9999, live mirror)", sig["id"], pair, price, be_live)
                         await self._mark_breakeven(sig, datetime.now(timezone.utc))
                     elif status == "active" and price <= sl:
                         logger.info("TICKER_SL #%s %s LONG: price=%.8f <= sl=%.8f", sig["id"], pair, price, sl)
@@ -299,8 +300,9 @@ class SignalTracker:
                     elif status == "active" and tp_list and price <= tp_list[0]:
                         logger.info("TICKER_TP1 #%s %s SHORT: price=%.8f <= tp1=%.8f", sig["id"], pair, price, tp_list[0])
                         await self._mark_tp_hit(sig, 1, datetime.now(timezone.utc), tp_list[0])
-                    elif status == "tp1_hit" and price >= entry:
-                        logger.info("TICKER_BE #%s %s SHORT: price=%.8f >= entry=%.8f", sig["id"], pair, price, entry)
+                    elif status == "tp1_hit" and price >= entry * 1.0001:
+                        be_live = entry * 1.0001
+                        logger.info("TICKER_BE #%s %s SHORT: price=%.8f >= be=%.8f (entry*1.0001, live mirror)", sig["id"], pair, price, be_live)
                         await self._mark_breakeven(sig, datetime.now(timezone.utc))
                     elif status == "active" and price >= sl:
                         logger.info("TICKER_SL #%s %s SHORT: price=%.8f >= sl=%.8f", sig["id"], pair, price, sl)
@@ -415,11 +417,13 @@ class SignalTracker:
                                and (tp1_hit_time is not None and candle_time > tp1_hit_time))
 
                 # ── SL / Breakeven checks AFTER ──
-                # BE level = entry + 0.2R (matches backtester, not exact entry)
-                be_level = entry + risk * 0.2
+                # BE level = entry * 0.9999 (live mirror — position_manager.py:643)
+                # Was entry+0.2R (backtester v1) but backtester changed to 0.0 offset on 2026-03-26
+                # and live was never entry+0.2R. Tracker kept stale value until 2026-04-20 fix.
+                be_level = entry * 0.9999
                 if be_eligible:
                     if low <= be_level:
-                        logger.info("BE_TRIGGER #%s %s LONG: candle=%s low=%.8f <= be_level=%.8f (entry+0.2R)",
+                        logger.info("BE_TRIGGER #%s %s LONG: candle=%s low=%.8f <= be_level=%.8f (entry*0.9999, live mirror)",
                                     sig["id"], sig["pair"], candle_time, low, be_level)
                         await self._mark_breakeven(sig, candle_time)
                         return
@@ -459,11 +463,13 @@ class SignalTracker:
                                and (tp1_hit_time is not None and candle_time > tp1_hit_time))
 
                 # ── SL / Breakeven checks AFTER ──
-                # BE level = entry - 0.2R (matches backtester, not exact entry)
-                be_level = entry - risk * 0.2
+                # BE level = entry * 1.0001 (live mirror — position_manager.py:643)
+                # Was entry-0.2R (backtester v1) but backtester changed to 0.0 offset on 2026-03-26
+                # and live was never entry-0.2R. Tracker kept stale value until 2026-04-20 fix.
+                be_level = entry * 1.0001
                 if be_eligible:
                     if high >= be_level:
-                        logger.info("BE_TRIGGER #%s %s SHORT: candle=%s high=%.8f >= be_level=%.8f (entry-0.2R)",
+                        logger.info("BE_TRIGGER #%s %s SHORT: candle=%s high=%.8f >= be_level=%.8f (entry*1.0001, live mirror)",
                                     sig["id"], sig["pair"], candle_time, high, be_level)
                         await self._mark_breakeven(sig, candle_time)
                         return

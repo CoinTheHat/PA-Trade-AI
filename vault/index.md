@@ -1,0 +1,122 @@
+---
+title: TradeAI Vault Index
+tags: [hub]
+date: 2026-04-18
+status: active
+---
+
+# TradeAI Vault — İçerik Kataloğu
+
+İki botun (Bitget + Lighter) ortak karar hafızası. Bu sayfa hub'dır — her şey buradan link alır.
+
+Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosyadan başlar.
+
+---
+
+## 🎯 Aktif Durum (2026-04-20)
+
+- **İlk gerçek auto-trade tetiklendi!** DOGE/USDT long (#294), 2026-04-20 08:48:50 UTC. $73 margin, 20x isolated, entry 0.0943. TP1 10:11 UTC hit, BE SL bekliyor. Bkz: [[decisions/2026-04-20-first-live-auto-trade-and-be-level-fix]].
+- **Auto-trade**: **AKTİF** her iki botta — `auto_trade.enabled: true`. Config'deki `mode: signal_only` auto-trade'i engellemiyor. Bkz: [[decisions/2026-04-19-signal-only-mode-semantics]].
+- **Score threshold**: 65 | **Min RR**: 2.0
+- **Aktif concept'ler**: [[concepts/fvg_retrace]], [[concepts/ifvg_entry]], [[concepts/breaker_block]], [[concepts/sweep_mss]]
+- **Near-miss only**: [[concepts/displacement_ob]]
+- **Live performans**: +56.7R+ net, WR %72+ (~150 trade)
+
+---
+
+## 📐 Concepts
+
+### Strategy/Entry
+- [[concepts/fvg_retrace]] — Fair Value Gap retrace (base 68)
+- [[concepts/ifvg_entry]] — Inverted FVG (base 75, depth 0.85)
+- [[concepts/breaker_block]] — Breaker block (base 70)
+- [[concepts/sweep_mss]] — Liquidity sweep + MSS (base 72)
+- [[concepts/displacement_ob]] — Near-miss only (deprecated as live concept)
+
+### System
+- [[concepts/tier_system]] — S/A/B/C classification
+- [[concepts/r_based_sizing]] — R=$10, lev=20x, formüller
+- [[concepts/tp_sl_caps]] — TP1=0.8R, TP2=2.5R, max SL%
+- [[concepts/pnl_accounting]] — R cinsinden kurallar, fee hesabı
+- [[concepts/forming_candle_parity]] — Bitget-Lighter bar alignment
+
+---
+
+## 📌 Decisions (kronolojik, en yeni üstte)
+
+### 2026-04
+- [[decisions/2026-04-19-signal-only-mode-semantics]] — `mode: signal_only` auto-trade'i engellemiyor, kasıtlı risk-gate'siz live
+- [[decisions/2026-04-18-lighter-positions-cache]] — WAF 405 fix, 15s cache + force_fresh
+- [[decisions/2026-04-18-parity-logs-added]] — Bitget+Lighter parity log instrumentation
+- [[decisions/2026-04-18-lighter-wl-18-pairs]] — Lighter whitelist 43→18+12 trim
+- [[decisions/2026-04-18-align-lighter-to-bitget]] — Forming-drop kaldırıldı
+- [[decisions/2026-04-14-auto-trade-r10-20x]] — Live auto-trade params
+
+### 2025 (reconstructed)
+- [[decisions/2025-XX-score-threshold-65]] — 70 → 65
+- [[decisions/2025-XX-ifvg-depth-085]] — depth 1.0 → 0.85
+- [[decisions/2025-XX-displacement-ob-nearmiss]] — Live'dan near-miss'e
+- [[decisions/2025-XX-4h-fvg-retrace-enabled]] — 4h TF'de fvg açık
+
+---
+
+## 🏢 Entities
+
+### Exchanges
+- [[entities/exchanges/bitget]] — Reference bot, CEX, stable
+- [[entities/exchanges/lighter]] — Derivative bot, DEX, yeni deploy
+- [[entities/exchanges/hyperliquid]] — Backlog, arka planda
+
+### Core Files
+- [[entities/files/pa_engine]] — `core/pa_engine.py` — scoring, hard reject
+- [[entities/files/market_scanner]] — `scanner/market_scanner.py` — ana döngü
+- [[entities/files/algola_entries]] — `strategies/algola_entries.py` — concept matcher'lar
+
+### Pairs
+(Boş — gerekirse per-pair sayfa açılır. `entities/pairs/BTC.md` gibi.)
+
+---
+
+## 📚 Sources
+
+(Henüz yok. Raw ingest olunca buraya dökülür.)
+
+---
+
+## 🔬 Syntheses
+
+(Henüz yok. QUERY cevaplarından doğan analizler buraya.)
+
+---
+
+## 📋 Raw (sadece oku)
+
+- `raw/live-reports/` — haftalık/aylık PnL dumpları
+- `raw/conversations/` — önemli Claude sohbet özetleri
+- `raw/parity-logs/` — Bitget vs Lighter diff dumpları
+
+---
+
+## 🚨 Open Issues (karar bekliyor)
+
+- **Bitget MYX/PIPPIN leverage fail** — code 40797, set_leverage exception swallow ediyor. Fix yaklaşımı seçilmedi (A/B/C).
+- **1h breaker_block açma** — veri biriksin (+5.1R/19t all-time)
+- **btc_conflict penalty** — veri biriksin
+- **Hetzner V-shape filtresi** — live kodla uyumsuz, geri alınmalı
+- **Auto-trade ilk gerçek işlem** — henüz tetiklenmedi (mode kararı çözüldü: [[decisions/2026-04-19-signal-only-mode-semantics]])
+
+---
+
+## 📖 Pattern Reference
+
+Orijinal pattern kaynağı (arşiv, runtime'da okunmaz):
+- [[_reference/index|_reference/]] — README + SKILL + PROMPTS (selmakcby/knowledge-pipeline repo'sundan)
+
+---
+
+## 🧭 Navigasyon İpuçları (Obsidian)
+
+- `Ctrl+O`: Quick switcher (dosya adıyla arama)
+- `Ctrl+Shift+F`: Full-text search
+- Sağ panel → "Linked mentions" → backlinks
+- `Ctrl+G`: Graph view

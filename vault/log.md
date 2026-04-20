@@ -1,0 +1,141 @@
+---
+title: TradeAI Vault Event Log
+tags: [log]
+status: active
+---
+
+# Event Log
+
+Kronolojik olay kaydı. Ingest, query, lint, önemli karar eventleri buraya girer.
+En yeni event üstte.
+
+---
+
+## [2026-04-20] milestone + fix | İlk gerçek auto-trade + tracker BE level düzeltildi
+
+**Milestone**: DOGE/USDT #294 long — Bitget'te ilk gerçek auto-trade pozisyonu 08:48:50 UTC'de açıldı. $73 margin, 20x isolated, entry 0.0943. TP1 10:11 UTC hit, BE SL 0.09424'te bekliyor (pozisyon hala açık).
+
+**Bug**: Dashboard #294'ü "BE +0.3R" olarak kapalı gösterdi ama Bitget'te pozisyon açık. Root cause: tracker `entry + 0.2R` kullanıyordu, live `entry * 0.9999` kullanıyor. Tracker 2026-03-24'ten beri yalnız başına sapmış, fark 27 gün unutulmuş.
+
+**Timeline** (commit arkeolojisi):
+- Live: `entry + 0.2R` hiç olmadı — 2026-04-14 `c1997aa` ile sadece 1 bps teknik offset (`entry * 0.9999`) eklendi (Bitget error 40917 yüzünden)
+- Tracker: 2026-03-24 `ddfbc90` — "matches backtester" iddiasıyla `entry + 0.2R` eklendi (o gün backtester'da vardı)
+- Backtester: 2026-03-26 `3616eec` — `be_offset_r 0.2 → 0.0` (live'a eşitlendi), tracker güncellenmedi
+
+**Fix**: `dashboard/signal_tracker.py` 4 satır — `entry + 0.2R` → `entry * 0.9999` (long), `entry - 0.2R` → `entry * 1.0001` (short). PnL formülü (`tp1_r / 3`) dokunulmadı — live 1/3 partial close ile zaten uyumlu.
+
+**DB**: `UPDATE tracked_signals SET status='tp1_hit', exit_price=NULL, pnl_pct=NULL WHERE id=294`. TP1_hit_at korundu.
+
+Dokunulan dosyalar:
+- `dashboard/signal_tracker.py` (4 yer + log mesajları)
+- `decisions/2026-04-20-first-live-auto-trade-and-be-level-fix.md` (new)
+- `index.md` (Aktif Durum başlığı + Decisions listesi)
+- DB `tracked_signals` id=294
+
+---
+
+## [2026-04-19] decision | signal_only + auto_trade.enabled semantiği netleşti
+
+Kullanıcı sordu: "signal only olsa bile oto trade çalışıyor değil mi". Kod okundu:
+
+- `auto_trade` gate'i [`market_scanner.py:2889`](../scanner/market_scanner.py) yalnızca `auto_trade.enabled`'a bakıyor — `mode` alanını hiç kontrol etmiyor
+- `mode == "signal_only"` yalnızca 4 noktada risk-gate atlıyor (validate_trade, per-pair cooldown, correlation/open risk, LimitWatcher cooldown)
+- Config: `mode: signal_only` + `auto_trade.enabled: true` → **auto-trade AKTİF, risk-gate'siz**
+- Kullanıcı bu kombinasyonu kasıtlı kullandığını onayladı (backtest-uyumlu live amacıyla)
+
+Düzeltilen yanlış iddia: "auto-trade için mode'u `auto_trade` yapmak gerek" (vault seed'inde yer alıyordu — kod hiçbir zaman böyle kontrol etmedi).
+
+Dokunulan dosyalar:
+- `decisions/2026-04-19-signal-only-mode-semantics.md` (new)
+- `decisions/2026-04-14-auto-trade-r10-20x.md` (fixed: Status bölümü + related)
+- `entities/exchanges/bitget.md` (fixed: Live Status + related)
+- `index.md` (fixed: Aktif Durum başlığı + Decisions listesi + Open Issues satırı)
+
+---
+
+## [2026-04-19 19:16] query | bitget 2. kontrol — sessiz pencere, market regime
+
+İlk kontrolden ~19 saat sonra ikinci log analizi (1002 event, 18:09 → 19:16, ~1s 7dk).
+
+Bulgu:
+- **0 SETUP STORED** (önceki: 1) | **0 Telegram send** | **0 ERROR**
+- **14 REJECT toplam** (önceki: 27, yarıya düştü):
+  - `nearmiss_concept_displacement_ob`: 6
+  - `counter_trend_reject`: 4
+  - `nearmiss_tier_fvg_retrace_B`: 4
+- **0 ifvg_entry setup** (önceki: 20 → btc_conflict + nearmiss A) — markette ifvg paterni oluşmuyor
+- **0 btc_conflict_reject** — BTC ile altcoin yönleri uyumlu (ya BTC'yi takip ya hep ranging)
+
+Yorum: kod değil, **market regime ranging/düşük volatilite**. NEAR/USDT setup'ı (önceki turdan) artık expire olmuş (4h expiry, 23:13→03:13).
+
+Karar: **0 değişiklik**, kullanıcı tekrar "kalsın" dedi. Sessiz pencere normal.
+
+Dokunulan dosyalar: yok
+
+---
+
+## [2026-04-19] query | bitget signal frequency check — normal, filtre stack'i kesiyor
+
+Kullanıcı: "bayadır sinyal gelmiyor normal mi". Railway log analizi (1037 event, ~1s 8dk pencere: 23:13 → 00:21).
+
+Bulgu:
+- **1 SETUP STORED** (NEAR/USDT short sweep_mss A-tier 75) — zone'a fiyat dönüş bekliyor (LimitWatcher)
+- **27 valid setup REJECT** → near-miss'e:
+  - `btc_conflict_reject`: 12 (ifvg_entry, en agresif kesici)
+  - `nearmiss_tier_ifvg_entry_A`: 8 (htf_trend≥2 → near-miss kuralı, tasarım gereği)
+  - `nearmiss_concept_displacement_ob`: 3 (zaten near-miss-only)
+  - `zone_touch_no_confirm`: 2 (fvg_retrace)
+  - `counter_trend_reject`: 2 (breaker_block)
+- **Telegram send: 0** | **ERROR: 0**
+
+Karar: **0 değişiklik**, kullanıcı "kalsın" dedi. Bot tasarım gereği agresif filtre. NEAR setup zone'a girerse Telegram'a düşer.
+
+Açık konular (vault'ta zaten kayıtlı, hatırlatma):
+- `btc_conflict` penalty — en agresif kesici, "veri biriksin" durumu
+- `1h breaker_block` aç — pending (+5.1R/19t all-time)
+- ifvg A-tier near-miss kuralı — backtest dayanıyor, gevşetme kararı yok
+
+Dokunulan dosyalar: yok (sadece bu log girişi)
+
+---
+
+## [2026-04-18] decision | lighter positions cache (WAF fix)
+
+Live log'da Lighter `Failed to fetch positions: (405)` + CloudFront CAPTCHA (5×/saat). Dashboard + position_manager bursty çağrıları WAF tetikliyor.
+
+Fix: `exchange/lighter_exchange.py::get_open_positions` Bitget ccxt_exchange pattern'ine aligned — 15s cache, `force_fresh=True` param, 405/CAPTCHA retry, stale cache fallback.
+
+Dosyalar: 
+- `exchange/lighter_exchange.py` (modified)
+- `decisions/2026-04-18-lighter-positions-cache.md` (new)
+
+Commit: `1984430` (Pa-Lighter.git/main)
+
+---
+
+## [2026-04-18] reference | pattern source archived
+
+selmakcby/knowledge-pipeline repo'sundan orijinal dosyalar `_reference/` altına çekildi:
+- `_reference/SKILL.md` (pattern tanımı, ground truth)
+- `_reference/PROMPTS.md` (5 prompt template, `{{PLACEHOLDER}}`'lı)
+- `_reference/README.md` (repo README)
+- `_reference/index.md` (bu klasörün kılavuzu)
+
+Runtime'da Claude hala `vault/CLAUDE.md` okur — bu klasör sadece arşiv/referans.
+
+---
+
+## [2026-04-18] init | vault seed
+
+Vault ilk kurulum. Seed content:
+- `CLAUDE.md` (schema)
+- `index.md` (hub)
+- `log.md` (bu dosya)
+- 10 concept sayfası (`concepts/*.md`)
+- 8 decision sayfası (`decisions/*.md`)
+- 6 entity sayfası (`entities/{exchanges,files}/*.md`)
+- `raw/` iskelet (live-reports, conversations, parity-logs)
+
+Kaynak: mevcut `C:\Users\atknl\.claude\CLAUDE.md` + `.../memory/MEMORY.md` + bugünkü sohbet + `config/config.json`.
+
+Dokunulan dosyalar: tüm yeni vault içeriği (~25 dosya).
