@@ -45,6 +45,8 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 ## 📌 Decisions (kronolojik, en yeni üstte)
 
 ### 2026-04
+- [[decisions/2026-04-20-r20-scale-up]] — R $10 → $20, cap'ler $2000/$200 → $4000/$400
+- [[decisions/2026-04-20-first-live-auto-trade-and-be-level-fix]] — İlk gerçek auto-trade (DOGE #294) + tracker BE level düzeltildi
 - [[decisions/2026-04-19-signal-only-mode-semantics]] — `mode: signal_only` auto-trade'i engellemiyor, kasıtlı risk-gate'siz live
 - [[decisions/2026-04-18-lighter-positions-cache]] — WAF 405 fix, 15s cache + force_fresh
 - [[decisions/2026-04-18-parity-logs-added]] — Bitget+Lighter parity log instrumentation

@@ -38,10 +38,12 @@
     "entry_zone_buffer_pct_forex": 0.05,
     "auto_trade": {
         "enabled": true,
-        "risk_r_usdt": 10.0,
+        "risk_r_usdt": 20.0,
         "leverage": 20,
         "margin_mode": "isolated",
-        "max_concurrent_positions": 10
+        "max_concurrent_positions": 10,
+        "max_notional_usdt": 4000.0,
+        "max_margin_usdt": 400.0
     },
     "markets": {
         "crypto": {

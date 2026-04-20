@@ -11,6 +11,26 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-20] decision | R $10 → $20 + cap'ler 2x
+
+DOGE #294 ilk gerçek auto-trade başarıyla kapandı (BE). Bot davranışı sorunsuz. Kullanıcı R=$20'a çıkış onayladı.
+
+Config değişiklik (`auto_trade`):
+- `risk_r_usdt`: 10.0 → **20.0**
+- `max_notional_usdt`: default 2000 → **4000.0** (yeni explicit)
+- `max_margin_usdt`: default 200 → **400.0** (yeni explicit)
+
+Cap'ler de 2x yapıldı çünkü tight-SL trade'lerde $2000 cap efektif R'yi düşürüyordu (DOGE örneğin %0.69 SL'de $2900 notional gerekirdi). Kullanıcı "B" seçti: tutarlı efektif R.
+
+Max günlük worst case: 10 pozisyon × R$20 = $200 kayıp (~%2 10k hesapta).
+
+Dokunulan dosyalar:
+- `config/config.json` (auto_trade bloku)
+- `decisions/2026-04-20-r20-scale-up.md` (new)
+- `index.md` (Decisions listesi)
+
+---
+
 ## [2026-04-20] milestone + fix | İlk gerçek auto-trade + tracker BE level düzeltildi
 
 **Milestone**: DOGE/USDT #294 long — Bitget'te ilk gerçek auto-trade pozisyonu 08:48:50 UTC'de açıldı. $73 margin, 20x isolated, entry 0.0943. TP1 10:11 UTC hit, BE SL 0.09424'te bekliyor (pozisyon hala açık).
