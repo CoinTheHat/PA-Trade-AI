@@ -35,7 +35,10 @@ Derin teknik fark DEĞİL, **konfigürasyon drift**:
 2. **Lighter pair_fetcher stock/metal pair'lerini whitelist'e rağmen tarıyordu** (SPY, QQQ, XAG, BRENTOIL, WTI leak)
 3. **Lighter signal_tracker BE level** Bitget'te düzelttiğimiz bug'ın aynısı (`entry + 0.2R`) hâlâ vardı
 
-## Fix (Commit `d8654fd` — Pa-Lighter.git/lighter-integration)
+## Fix (Commit `d8654fd` — Pa-Lighter.git/main)
+
+**Not**: İlk push `lighter-integration` branch'ine gitti (yerel default), ardından Railway'in deploy branch'i olan `main`'e fast-forward edildi (`1984430..d8654fd`). Artık her iki branch de aynı HEAD'de.
+
 
 ### 1. 1w/1d/4h hierarchy geri açıldı
 

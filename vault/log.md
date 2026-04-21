@@ -11,6 +11,70 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-21] todo | Hyperliquid A/B diagnostic test (koşullu)
+
+Lighter 48h tracked=0 sorunu üzerine, **Hyperliquid'i ikinci DEX olarak deploy edip A/B test** fikri gündeme geldi. Amaç: sorunun Lighter-spesifik mi yoksa DEX mimarisi genelinde mi olduğunu anlamak.
+
+**Şart**: Önce Lighter localde diagnoz ([[entities/exchanges/lighter]] open issue). Sonuca göre:
+- Lighter deploy/config sorunu → HL gereksiz
+- Lighter adapter bug → fix et, HL gereksiz
+- **DEX mimari problemi (OHLC wick diff, orderbook depth)** → HL doğrulama için değerli, 2-3 gün yatırım
+
+**HL kurulum scope'u** (onay gelirse):
+1. `exchange/hyperliquid_exchange.py` adapter yaz (ccxt yok, native HL SDK kullan)
+2. HL API credentials + account
+3. Pair mapping (HL'de hangi pair'ler tradable)
+4. Railway service + DB
+5. Lighter'daki parity fix'leri HL'ye port et (BE level, 1w resample, vs)
+
+Vault backlog'da `[[entities/exchanges/hyperliquid]]` var, bu issue ile birleşecek.
+
+---
+
+## [2026-04-21] todo | Lighter localde test — 4h tier fix doğrulanmalı
+
+Parity fix'ler deploy edildikten sonra (commit `d8654fd`, Pa-Lighter main) Lighter DB kontrolü:
+- **Son 48h tracked_signals: 0** (hiç gerçek sinyal değil)
+- Son 24h near-miss: 87 (scanner çalışıyor ama hepsi reject)
+- TF dağılımı (24h): 15m=56, 1h=31, **4h=0** ← benim 1w/1d/4h fix'im çalışmamış
+
+Hipotezler:
+1. Deploy olmadı (Railway webhook / cache sorunu — önceki Bitget deploy'da da yaşadık)
+2. Deploy oldu ama `_RESAMPLE_FALLBACK` "1w" → W-SAT resample bar üretemedi (Lighter 1d'den W-SAT'a agg çalışmıyor olabilir)
+3. Fix'te test edilmeyen bir bug var (prod'da görünüyor)
+
+Ayrıca:
+- WL parity: Bitget 20 pair (18 crypto + TSLA+NVDA), Lighter 30 pair (+10 ekstra stock/metal). Parity tam değil — belki Bitget `auto_fetch: true` dinamik top-40 tarafından başka pair'ler geliyor, Lighter static WL.
+
+**Plan (2026-04-21 yarın)**:
+1. Lighter repo'yu localde çalıştır (`python main.py` veya Docker)
+2. Log'a bak:
+   - `Scanning N crypto pairs (M hierarchies)` → M=3 olmalı
+   - `1w forced-resample ... W-SAT` satırı var mı
+   - `PA_DBG` breakdown'lar 4h TF için geliyor mu
+3. Olmazsa:
+   - `exchange/lighter_exchange.py::get_ohlcv` 1w path'i direkt test et (unit call)
+   - `_RESAMPLE_FALLBACK` dict değeri doğru mu, `W-SAT` pandas'ta geçerli mi
+4. Bulguyu vault'a ekle, gerektiği aksiyonu al
+
+---
+
+## [2026-04-20] note | Lighter Railway deploy branch = `main` (NOT lighter-integration)
+
+İlk push `lighter-integration`'a gitti (yerel çalışma branch'i, Pa-Lighter.git'te o branch yoktu, remote'ta yeni oluştu). Railway autodeploy hedefi `main` → fast-forward edildi:
+
+```
+git checkout main
+git merge --ff-only lighter-integration  # 1984430..d8654fd
+git push lighter-repo main  # → Railway deploy tetiklendi
+```
+
+Her iki branch artık `d8654fd` HEAD'inde. Lighter için gelecekteki push'larda direkt `main`'e veya `lighter-integration`'dan fast-forward ile `main`'e push'lanmalı.
+
+CLAUDE.md vault dosyasında güncelleme yapıldı: "Lighter branch: main (Railway target) + lighter-integration (yerel)".
+
+---
+
 ## [2026-04-20] fix | Lighter parity fixes (1w tier, WL, BE, build opt)
 
 Parity audit sonrası Lighter'da 4 düzeltme (Pa-Lighter.git, commit `d8654fd`):

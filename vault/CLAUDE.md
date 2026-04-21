@@ -9,7 +9,7 @@ Bu dosya vault'un schema'sıdır. Claude Code bu dosyayı okuyup vault'u bu kura
 - **Proje**: TradeAI — ICT/SMC Trading Bot (Python, asyncio, PostgreSQL)
 - **İki bot**:
   - **Bitget bot** (reference): `C:\Users\atknl\Desktop\TradeAI\`, repo `PA-Trade-AI`, branch `master`
-  - **Lighter bot** (derivative): `C:\Users\atknl\Desktop\TradeAI-lighter\`, repo `Pa-Lighter`, branch `lighter-integration`
+  - **Lighter bot** (derivative): `C:\Users\atknl\Desktop\TradeAI-lighter\`, repo `Pa-Lighter`, branch `main` (Railway deploy target) + `lighter-integration` (yerel çalışma branch'i, main'e fast-forward edilir)
 - **Deploy**: Railway (iki bot ayrı service). `git push` autodeploy tetikler.
 - **Vault konumu**: Bitget repo içinde (`TradeAI/vault/`) — iki bot ortak karar hafızası.
 
