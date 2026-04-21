@@ -2931,9 +2931,31 @@ class MarketScanner:
                             s = s[:-4] + "/USDT"  # SOLUSDT -> SOL/USDT
                         return s
 
+                    # Dust filter: TP2 placement shaves 0.1% (position_manager.py:725) to
+                    # avoid Bitget "position is insufficient" errors on precision drift.
+                    # That leaves a tiny residual (~0.1% of original size) after TP2 fills.
+                    # Without this filter, the residual counts as "open position" and
+                    # locks the pair from new trades until manually cleaned up.
+                    # Threshold $5: well below any real R=$20 notional ($50+ even at 10x lev)
+                    # but clearly above any possible dust leftover.
+                    MIN_POSITION_USDT = 5.0
                     pos_bases = set()
                     for p in open_positions:
-                        sym = p.get("symbol", "") if isinstance(p, dict) else getattr(p, "symbol", "")
+                        if isinstance(p, dict):
+                            sym = p.get("symbol", "")
+                            amt = float(p.get("contracts") or p.get("amount") or 0)
+                            price = float(p.get("entryPrice") or p.get("markPrice") or 0)
+                        else:
+                            sym = getattr(p, "symbol", "")
+                            amt = float(getattr(p, "amount", 0) or 0)
+                            price = float(getattr(p, "entry_price", 0) or 0)
+                        notional = abs(amt) * price
+                        if notional < MIN_POSITION_USDT:
+                            logger.debug(
+                                "Dust ignored for duplicate check: %s amount=%.6f notional=$%.2f < $%.0f",
+                                sym, amt, notional, MIN_POSITION_USDT,
+                            )
+                            continue
                         pos_bases.add(_base_symbol(sym))
                     signal_base = _base_symbol(signal.pair)
                     if signal_base in pos_bases:
