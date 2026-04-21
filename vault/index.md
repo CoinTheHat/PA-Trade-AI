@@ -45,6 +45,8 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 ## 📌 Decisions (kronolojik, en yeni üstte)
 
 ### 2026-04
+- [[decisions/2026-04-20-dust-filter]] — Duplicate check $5 dust threshold (TAO 21h locked bug'ı düzelt)
+- [[decisions/2026-04-20-cl-1h-trade-eligibility]] — CL/USDT 1h ltf trade eligible (`_1h_trade_pairs` whitelist)
 - [[decisions/2026-04-20-lighter-parity-fixes]] — Lighter parity audit + 4 fix (1w tier, WL enforce, BE level, .dockerignore)
 - [[decisions/2026-04-20-r20-scale-up]] — R $10 → $20, cap'ler $2000/$200 → $4000/$400
 - [[decisions/2026-04-20-first-live-auto-trade-and-be-level-fix]] — İlk gerçek auto-trade (DOGE #294) + tracker BE level düzeltildi
@@ -91,7 +93,7 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 
 ## 🔬 Syntheses
 
-(Henüz yok. QUERY cevaplarından doğan analizler buraya.)
+- [[syntheses/2026-04-20-bitget-nearmiss-performance-analysis]] — 2032 closed sample near-miss analizi: concept/direction/confirmation/TF/score bands, yüksek-R slice'lar, aksiyonable bulgular
 
 ---
 

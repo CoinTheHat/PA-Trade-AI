@@ -11,6 +11,57 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-20] fix | Dust filter duplicate check (TAO 21h lock bug)
+
+TAO trade sonrası 0.010 TAO (~$2.50) dust 21 saat kaldı, bu süreçte bot yeni TAO sinyallerini SKIP etti. Root cause: `position_manager.py:725` TP2 amount'ta `* 0.999` safety shave (Bitget precision drift önlemek için bilerek konmuş).
+
+Fix (`scanner/market_scanner.py:2934+`, commit `d45cf04`): duplicate pair check'te `notional < $5 USDT` olanları ignore et. Dust sayılmaz, gerçek pozisyon ($50+) her zaman sayılır. 8 edge case test 8/8 pass.
+
+Detay: [[decisions/2026-04-20-dust-filter]]
+
+---
+
+## [2026-04-20] feat | CL/USDT 1h trade eligibility (_1h_trade_pairs whitelist)
+
+Bitget near-miss analizi CL/USDT 1h slice'ında 10 closed, 6 TP2, 0 SL, +12.72R total buldu — ama 1h hierarchy tüm sinyalleri observation'a yönlendiriyordu. Bu kural pair-spesifik gevşetildi.
+
+Değişiklik (commit `63af8d2`):
+- `config/config.json`: `"_1h_trade_pairs": ["CL/USDT"]`
+- `scanner/market_scanner.py:1077-1088`: `_4h_trade_ok` yanına `_1h_trade_ok` check eklendi
+- 4h + 1h dışı davranış (15m) değişmedi
+
+Detay: [[decisions/2026-04-20-cl-1h-trade-eligibility]]
+
+---
+
+## [2026-04-20] synthesis | Bitget near-miss performance analizi (2032 sample)
+
+Bitget filtered_signals 2217 record, 2032 closed outcome analiz edildi. Script'ler: `scripts/_analyze_bitget_nearmiss_detail.py`, `_find_high_r_slices.py`, `_slices_1h.py`.
+
+Ana bulgular:
+- **breaker_block tek pozitif concept** (+18.52R near-miss total)
+- **ifvg_entry short en kötü** (-76.96R)
+- **pinbar confirmation** -130R (en kötü pattern)
+- **15m TF** -147R (en kötü TF), **4h TF** +0.65R (tek pozitif)
+- **Short yönü** 2x daha kötü (-170 vs -87)
+- **75-85 score band** (-47R) en iyi, 65-75 (-95R) en kötü
+
+Aksiyona alındı:
+- CL/USDT WL'ye eklendi (Railway env)
+- CL/USDT 1h trade eligibility (commit `63af8d2`)
+
+Aksiyona alınmadı (örneklem/risk):
+- ifvg_entry short kısıtı
+- pinbar penalty artışı
+- 15m elemesi
+- Score threshold 65→75
+
+BE kuralı ayrı retroactive analiz (58 closed BE trade): A-tier +0.09R marjinal avantaj fee eriyor → **BE kalsın kararı**.
+
+Detay: [[syntheses/2026-04-20-bitget-nearmiss-performance-analysis]]
+
+---
+
 ## [2026-04-21] todo | Hyperliquid A/B diagnostic test (koşullu)
 
 Lighter 48h tracked=0 sorunu üzerine, **Hyperliquid'i ikinci DEX olarak deploy edip A/B test** fikri gündeme geldi. Amaç: sorunun Lighter-spesifik mi yoksa DEX mimarisi genelinde mi olduğunu anlamak.
