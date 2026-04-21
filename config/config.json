@@ -21,6 +21,10 @@
     "_1h_trade_pairs": [
         "CL/USDT"
     ],
+    "_1h_trade_combos": {
+        "TSLA/USDT": ["sweep_mss"],
+        "NVDA/USDT": ["ifvg_entry"]
+    },
     "_nearmiss_pairs": [
         "PEPE/USDT"
     ],

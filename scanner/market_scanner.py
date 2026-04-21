@@ -1076,11 +1076,20 @@ class MarketScanner:
 
                 # Route 1h/4h LTF signals to near-misses (observation only)
                 # Exception 1: 4h concepts in _4h_trade_concepts allowed through (eg fvg_retrace: 62% TP2, +18.6R)
-                # Exception 2: specific pairs in _1h_trade_pairs allowed on 1h ltf
+                # Exception 2: pair in _1h_trade_pairs → ALL concepts allowed on 1h ltf
                 #              (CL/USDT: 10 near-miss 1h → 6 TP2, 0 SL, +12.72R avg +1.27R)
+                # Exception 3: pair+concept in _1h_trade_combos → specific concept on 1h ltf
+                #              (TSLA/USDT: sweep_mss 4/4 TP2 +7.72R; NVDA/USDT: ifvg_entry 3/6 TP2 +5.36R)
                 _4h_whitelist = self.config.get("_4h_trade_concepts", [])
                 _1h_trade_pairs = self.config.get("_1h_trade_pairs", [])
-                _1h_trade_ok = (ltf == "1h" and pair in _1h_trade_pairs)
+                _1h_trade_combos = self.config.get("_1h_trade_combos", {})
+                _1h_pair_ok = (ltf == "1h" and pair in _1h_trade_pairs)
+                _1h_combo_ok = (
+                    ltf == "1h"
+                    and pair in _1h_trade_combos
+                    and match.concept_name in _1h_trade_combos.get(pair, [])
+                )
+                _1h_trade_ok = _1h_pair_ok or _1h_combo_ok
                 _4h_trade_ok = (ltf == "4h" and match.concept_name in _4h_whitelist)
                 if ltf in ("1h", "4h") and not (_4h_trade_ok or _1h_trade_ok):
                     _obs_meta = dict(match.metadata) if match.metadata else {}
