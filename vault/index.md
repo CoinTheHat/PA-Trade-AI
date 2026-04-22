@@ -45,6 +45,9 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 ## 📌 Decisions (kronolojik, en yeni üstte)
 
 ### 2026-04
+- [[decisions/2026-04-22-lighter-bbo-fix]] — **CRITICAL** Lighter gerçek bid/ask için `orderBookOrders` + spread-based zone touch (SOL/COIN cancelled root cause)
+- [[decisions/2026-04-22-lighter-parity-round2]] — 4 fix (1w TF eksik, strict HTF check, 1h exception port, defensive bid/ask)
+- [[decisions/2026-04-22-lighter-auto-trade-off]] — Lighter `auto_trade.enabled: false` (observation mode)
 - [[decisions/2026-04-20-dust-filter]] — Duplicate check $5 dust threshold (TAO 21h locked bug'ı düzelt)
 - [[decisions/2026-04-20-cl-1h-trade-eligibility]] — CL/USDT 1h ltf trade eligible (`_1h_trade_pairs` whitelist)
 - [[decisions/2026-04-20-lighter-parity-fixes]] — Lighter parity audit + 4 fix (1w tier, WL enforce, BE level, .dockerignore)
@@ -93,6 +96,7 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 
 ## 🔬 Syntheses
 
+- [[syntheses/2026-04-22-lighter-vs-bitget-chatgpt-audit]] — ChatGPT file-level audit raporu + benim bulgularla karşılaştırma (1w eksik, 1h exception, BBO CRITICAL)
 - [[syntheses/2026-04-20-bitget-nearmiss-performance-analysis]] — 2032 closed sample near-miss analizi: concept/direction/confirmation/TF/score bands, yüksek-R slice'lar, aksiyonable bulgular
 
 ---
@@ -107,8 +111,9 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 
 ## 🚨 Open Issues (karar bekliyor)
 
-- **🔴 Lighter botu localde test** (2026-04-21) — son 48h tracked_signals=0, near-miss 87 ama hepsi reject. 4h tier (1w/1d/4h) hiç near-miss üretmemiş → benim fix deploy olmadı veya W-SAT resample çalışmıyor olabilir. Yarın localde çalıştırıp diagnoz.
-- **🟡 Hyperliquid A/B diagnostic** (2026-04-21) — Lighter local test sonucu "DEX mimari sorunu" çıkarsa HL deploy edilecek. Lighter'la aynı kodu farklı DEX'te koşup sinyal üretebilir mi test. Maliyet ~2-3 gün (adapter + setup + deploy). Önce Lighter diagnoz şart, sonra karar.
+- **✅ Lighter localde test** (2026-04-21 planı) — **GEREKLİ DEĞİL**: canlı log ile diagnoz tamamlandı, [[syntheses/2026-04-22-lighter-vs-bitget-chatgpt-audit]] ChatGPT audit + live log'dan root cause BBO endpoint olarak netleşti, [[decisions/2026-04-22-lighter-bbo-fix]] ile düzeltildi.
+- **🟡 Hyperliquid A/B diagnostic** — Lighter fix sonrası tekrar değerlendir. Eğer BBO fix ile Lighter trade üretmeye başlarsa HL gereksiz.
+- **⏳ Lighter auto-trade re-enable kriteri** — [[decisions/2026-04-22-lighter-auto-trade-off]]: fix log'larında spread_touch başarılı tetikleme + 2+ başarılı lifecycle sonrası.
 - **Bitget MYX/PIPPIN leverage fail** — code 40797, set_leverage exception swallow ediyor. Fix yaklaşımı seçilmedi (A/B/C).
 - **1h breaker_block açma** — veri biriksin (+5.1R/19t all-time)
 - **btc_conflict penalty** — veri biriksin

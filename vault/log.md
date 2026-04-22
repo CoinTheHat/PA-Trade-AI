@@ -62,6 +62,66 @@ Detay: [[syntheses/2026-04-20-bitget-nearmiss-performance-analysis]]
 
 ---
 
+## [2026-04-22] critical-fix | Lighter BBO — gerçek bid/ask + spread-based zone touch
+
+**En büyük Lighter bug'ı gün boyu süren diagnoz sonunda bulundu.**
+
+SOL #3 ve COIN #2 cancelled (fiyat zone'a girmeden expiry). Derinlemesine:
+- Lighter 1m OHLC Bitget ile <%0.02 uyumlu → OHLC doğru
+- SOL fiyat 58 dakika zone içinde (Bitget + Lighter'da aynı)
+- Ama LimitWatcher zone touch kaçırıyor
+
+**Root cause** (direkt REST API probe):
+- `/orderBookDetails` endpoint'inde bid/ask alanı **YOK**
+- `/orderBookOrders` endpoint'i var ama kod kullanmıyordu (eski TODO "costs more — skip")
+- Sonuç: `ticker.bid = ticker.ask = ticker.last` = stale last_trade_price
+
+**Fix** (commit `e7d31f3`, Pa-Lighter.git/main):
+- `get_ticker`: orderBookDetails + orderBookOrders iki call, gerçek top-of-book
+- 10s in-memory cache (2x API load mitigation)
+- LimitWatcher zone touch = `last_in_zone OR spread_touches_zone` (bid <= zone_high AND ask >= zone_low)
+
+Log örneği beklenen:
+```
+LW_CHECK: SOL/USDT long last=87.20 bid=87.19 ask=87.20 zone=[86.93-87.20]
+          last_in=True spread_touch=True dist=0%
+```
+
+Detay: [[decisions/2026-04-22-lighter-bbo-fix]]
+
+---
+
+## [2026-04-22] fix | Lighter parity round 2 (4 fix) + ChatGPT audit
+
+ChatGPT'ye file-level parity audit prompt'u verildi. 3 kritik bulgu + 1 false positive (auto-trade off bug değil, kasıtlı).
+
+Uygulanan fix'ler (commit `bd1179d`):
+1. `ALL_SCAN_TFS`'e `"1w"` eklendi — round 1'de atlanmış, `scan_pair` silent fallback yapıyordu. İlk kez SETUP STORED tf=1w/1d/4h (XAU A-tier 86 score) geldi.
+2. `scan_pair` strict HTF check — silent fallback kaldırıldı, eksik TF'de WARNING + skip
+3. `_1h_trade_pairs` + `_1h_trade_combos` Bitget'ten port edildi (config + logic). Boş başlıyor, Lighter verisi birikince doldurulacak.
+4. Defensive bid/ask extraction (yetersiz çıktı, sonra BBO fix ile çözüldü)
+
+Plus: detaylı LW_/TICKER_ debug logları (commit `7f0af7b`) — BBO fallback'i görünür kıldı, kök nedeni ortaya çıkardı.
+
+Detay:
+- [[decisions/2026-04-22-lighter-parity-round2]]
+- [[syntheses/2026-04-22-lighter-vs-bitget-chatgpt-audit]]
+
+---
+
+## [2026-04-22] decision | Lighter auto-trade kapatıldı (observation mode)
+
+Cancel rate %100 (2/2 setup cancelled) + veri kaybı kesin olduğu için kullanıcı Lighter auto-trade'i kapattı. `config.json auto_trade.enabled: true → false` (commit `09635db`).
+
+Signal üretimi + Telegram bildirimi devam eder, order açılmaz. Re-enable kriterleri belirli:
+1. BBO fix deploy edildi ve LW_CHECK log'larında spread_touch tetikleme yapıyor
+2. Cancel oranı %50'nin altına düştü
+3. 2+ başarılı tracked_signal tam lifecycle geçti
+
+Detay: [[decisions/2026-04-22-lighter-auto-trade-off]]
+
+---
+
 ## [2026-04-21] todo | Hyperliquid A/B diagnostic test (koşullu)
 
 Lighter 48h tracked=0 sorunu üzerine, **Hyperliquid'i ikinci DEX olarak deploy edip A/B test** fikri gündeme geldi. Amaç: sorunun Lighter-spesifik mi yoksa DEX mimarisi genelinde mi olduğunu anlamak.
