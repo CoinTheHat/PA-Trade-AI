@@ -11,6 +11,25 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-22] baseline | NM parity snapshot (post-BBO-fix) + 2 cancelled silindi
+
+Lighter cancelled tracked_signals #2 (COIN) ve #3 (SOL) DB'den silindi — BBO bug'ı yüzünden pre-fix oluşmuşlardı, artık anlamsızlar.
+
+Baseline alındı:
+- Bitget DB: `max_id=3065 last_ts=16:13:28 total=2245`
+- Lighter DB: `max_id=343 last_ts=14:59:40 total=343`
+- 21 pair (BTC-CL kripto+stock WL) snapshot
+- Son 4h: B=4 L=6 (Lighter +2), son 24h: B=51 L=41
+- AAVE 2=2, HYPE 1=1 identik → parity kanıtı
+- PEPE/CL Lighter'da market yok (yapısal)
+
+Yarın (2026-04-23) aynı query ile tekrar çekip delta bakılacak. Amaç: son 24 saatte parity eşikleri (`min/max >= 0.7`) tutuyor mu?
+
+Detay: [[syntheses/2026-04-22-nm-parity-baseline.md]]
+Raw snapshot: `raw/parity-logs/2026-04-22-nm-baseline.json`
+
+---
+
 ## [2026-04-20] fix | Dust filter duplicate check (TAO 21h lock bug)
 
 TAO trade sonrası 0.010 TAO (~$2.50) dust 21 saat kaldı, bu süreçte bot yeni TAO sinyallerini SKIP etti. Root cause: `position_manager.py:725` TP2 amount'ta `* 0.999` safety shave (Bitget precision drift önlemek için bilerek konmuş).

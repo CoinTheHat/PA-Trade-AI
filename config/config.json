@@ -98,7 +98,17 @@
         "blacklist": [
             "XAUT/USDT",
             "XAG/USDT",
-            "PAXG/USDT"
+            "PAXG/USDT",
+            "ZEC/USDT",
+            "ENA/USDT",
+            "RIVER/USDT",
+            "MSTR/USDT",
+            "M/USDT",
+            "SKYAI/USDT",
+            "ORDI/USDT",
+            "PNUT/USDT",
+            "SHIB/USDT",
+            "BIO/USDT"
         ],
         "always_include": [
             "BTC/USDT",

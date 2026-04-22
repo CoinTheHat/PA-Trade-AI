@@ -96,6 +96,7 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 
 ## 🔬 Syntheses
 
+- [[syntheses/2026-04-22-nm-parity-baseline]] — **Baseline** post-BBO-fix NM parity snapshot (21 pair). Yarın delta bakılacak.
 - [[syntheses/2026-04-22-lighter-vs-bitget-chatgpt-audit]] — ChatGPT file-level audit raporu + benim bulgularla karşılaştırma (1w eksik, 1h exception, BBO CRITICAL)
 - [[syntheses/2026-04-20-bitget-nearmiss-performance-analysis]] — 2032 closed sample near-miss analizi: concept/direction/confirmation/TF/score bands, yüksek-R slice'lar, aksiyonable bulgular
 
