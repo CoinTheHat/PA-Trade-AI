@@ -108,7 +108,9 @@
             "ORDI/USDT",
             "PNUT/USDT",
             "SHIB/USDT",
-            "BIO/USDT"
+            "BIO/USDT",
+            "CRCL/USDT",
+            "TRUMP/USDT"
         ],
         "always_include": [
             "BTC/USDT",
