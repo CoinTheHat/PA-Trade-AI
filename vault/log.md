@@ -11,6 +11,44 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-22] plan | Monday Range + CISD concept → near-miss integration (beklemede)
+
+Twitter-sourced strateji ICT "Weekly Profile + CISD" konseptinin basitleştirilmiş versiyonu. Twitter %80 WR iddiası yalan, gerçek mekanik backtest'te %48-65 WR aralığı. Ama BTC+ETH her ikisinde pozitif expectancy var (+18.69R/yıl toplam).
+
+Hetzner backtest (1y, 432 config grid sweep):
+- Robust config: cisd=2, sl=0.3%, tp=1.5R, trend_filter=Y
+- BTC: 31 trade, 58.1% WR, +0.38R, DD 4.23R
+- ETH: 33 trade, 48.5% WR, +0.21R, DD 4.18R
+
+Debug CSV analizi ilginç patternler buldu (CISD offset=2 %80-100 WR, short>long, deep sweep better) **ama displacement_ob dersi (backtest iyi → live kötü) nedeniyle canlıya filter uygulamadan etiketleyerek gireceğiz**. Canlıda 30+ sample birikince metadata slice ile hangi variant kârlı ölçülecek.
+
+**Plan bekliyor** (status: pending). Kullanıcı "başla" deyince:
+- BTC + ETH sadece
+- Near-miss only
+- Metadata tagging: cisd_bar_offset, sweep_depth_pct, pullback_confirmed, trend_bias, entry_dow, entry_hour
+- 2-4 hafta canlı gözlem → en iyi subset live concept'e promote
+
+Detay: [[decisions/2026-04-22-monday-range-cisd-near-miss-plan]]
+Backtest artifacts: `scripts/bt_monday_range_cisd.py`, `scripts/bt_monday_cisd_analyze.py`, `logs/bt_monday_cisd_{btc,eth}_{grid,2w}*.csv`
+
+---
+
+## [2026-04-22] plan | HL 3-bot integration research planlandı (yarın)
+
+Lighter düşük hacimli (BTC $150M vs Bitget $2B) → TSLA 15m sweep_mss near-miss Bitget'te yok, Lighter'da var → parity timing/data farkı düşük likiditeden kaynaklanıyor olabilir. Kullanıcı **3-bot paralel** kararı aldı (Bitget + Lighter + Hyperliquid), Lighter atılmıyor ama HL daha yüksek likidite ile Bitget'e yakın benchmark olacak.
+
+Yarın (2026-04-23):
+- ~1 saat HL SDK/docs research
+- WL 21 pair'in HL'deki kapsama kontrolü (TSLA/NVDA/CL/XAU özellikle)
+- BBO/ticker/candle/order endpoint'leri doğrulama (Lighter orderBookDetails fiyaskosunu tekrarlamamak için)
+- Integration complexity estimate (tahmini 12-18 saat)
+
+Lighter entegrasyonunda yapılan 10 hatanın listesi de dahil — HL için checklist. Kritik: HL repo kurulumunda **Railway deploy branch** ile push branch'i eşleşmeli (Lighter'da lighter-integration vs main karışıklığı yaşandı).
+
+Detay: [[syntheses/2026-04-22-hl-3bot-research-plan]]
+
+---
+
 ## [2026-04-22] baseline | NM parity snapshot (post-BBO-fix) + 2 cancelled silindi
 
 Lighter cancelled tracked_signals #2 (COIN) ve #3 (SOL) DB'den silindi — BBO bug'ı yüzünden pre-fix oluşmuşlardı, artık anlamsızlar.

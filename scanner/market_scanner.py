@@ -88,7 +88,7 @@ def _parity_sig(
 # Each hierarchy has a cooldown (seconds) based on LTF — no point rescanning
 # before a new candle forms.
 SCAN_HIERARCHIES = [
-    {"htf": "4h", "mtf": "1h", "ltf": "15m", "cooldown": 300},    # 5 min  — primary (matches analysis_interval)
+    {"htf": "4h", "mtf": "1h", "ltf": "15m", "cooldown": 60},     # 1 min — match backtest/analysis_interval
     {"htf": "1d", "mtf": "4h", "ltf": "1h",  "cooldown": 900},    # 15 min — swing
     {"htf": "1w", "mtf": "1d", "ltf": "4h",  "cooldown": 3600},   # 1 hour — position
 ]
