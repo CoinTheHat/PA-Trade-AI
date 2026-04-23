@@ -171,7 +171,10 @@ class PositionManager:
         try:
             positions = await self.exchange.get_open_positions()
         except Exception as e:
-            logger.error("Failed to fetch positions: %s", e)
+            # SAFETY: fetch failed completely — DO NOT cleanup trail_state
+            # on empty/errored fetch. This prevents false-positive
+            # "position gone" detection from API hiccups / WAF 405.
+            logger.error("Failed to fetch positions: %s — SKIP trail_state cleanup this cycle", e)
             return []
 
         results = []
@@ -187,46 +190,87 @@ class PositionManager:
             base = pos.symbol.split(":")[0] if ":" in pos.symbol else pos.symbol
             open_symbols.add(base)
 
+        # SAFETY PRINCIPLE: NEVER clear trail_state on uncertainty.
+        # Only clear when price clearly confirms SL/TP2/BE outcome.
+        # If position disappears but price is in the middle, keep waiting
+        # forever — the next cycle will retry. This prevents false closures
+        # from API hiccups and avoids false "SL hit" notifications.
+
         closed = []
         for sym in list(self._trail_state.keys()):
             if sym in open_symbols:
+                # Position visible — reset miss counter silently
+                self._trail_state[sym]["_missed_scans"] = 0
                 continue
+
             trail = self._trail_state[sym]
             # Skip cleanup for trades with no plan orders yet (pending limit entry)
             if not trail.get("sl_order_id") and not trail.get("tp1_order_id"):
                 continue
-            # Position gone — infer outcome
-            if trail.get("tp1_taken"):
-                # Post-TP1: could be BE or TP2. Compare last known price vs entry+tp2.
-                entry_px = trail.get("entry_price", 0) or 0
-                tp2_px = trail.get("tp2", 0) or 0
-                direction = trail.get("direction", "long")
+
+            # Position not in open list — could be:
+            #   (a) API hiccup — fetch missed it, position still open
+            #   (b) SL plan order fired — price at/past SL level
+            #   (c) TP2 plan order fired — price at/past TP2 level
+            #   (d) BE stopout after TP1 — price near entry
+            # We distinguish via mark/last price. If uncertain: keep waiting.
+            missed = trail.get("_missed_scans", 0) + 1
+            trail["_missed_scans"] = missed
+
+            entry_px = trail.get("entry_price", 0) or 0
+            sl_px = trail.get("sl", 0) or trail.get("stop_loss", 0) or 0
+            tp1_px = trail.get("tp1", 0) or 0
+            tp2_px = trail.get("tp2", 0) or 0
+            direction = trail.get("direction", "long")
+            tp1_taken = trail.get("tp1_taken", False)
+
+            last_price = 0.0
+            try:
+                tk = await self.exchange.get_ticker(sym)
+                last_price = getattr(tk, "last", 0) or 0
+            except Exception:
                 last_price = 0.0
-                try:
-                    tk = await self.exchange.get_ticker(sym)
-                    last_price = getattr(tk, "last", 0) or 0
-                except Exception:
-                    pass
-                if last_price > 0 and tp2_px > 0 and entry_px > 0:
-                    # Long: TP2 hit if last >= tp2. Short: last <= tp2.
-                    # BE if last is between entry and tp2 (unclear) or on the wrong side.
-                    if direction == "long":
-                        tp2_hit = last_price >= tp2_px * 0.999
-                    else:
-                        tp2_hit = last_price <= tp2_px * 1.001
-                    outcome = "TP2" if tp2_hit else "BE"
-                else:
-                    outcome = "TP2_or_BE"
-            else:
-                outcome = "SL"
-            logger.info("Position gone: %s (%s) — cleaning trail_state", sym, outcome)
+
+            outcome = None  # None = uncertain, keep waiting
+            if last_price > 0:
+                if direction == "long":
+                    if sl_px > 0 and last_price <= sl_px * 1.001:
+                        outcome = "SL"
+                    elif tp2_px > 0 and last_price >= tp2_px * 0.999:
+                        outcome = "TP2"
+                    elif tp1_taken and entry_px > 0 and abs(last_price - entry_px) / entry_px < 0.003:
+                        # TP1 already taken and price near entry → BE stopout
+                        outcome = "BE"
+                else:  # short
+                    if sl_px > 0 and last_price >= sl_px * 0.999:
+                        outcome = "SL"
+                    elif tp2_px > 0 and last_price <= tp2_px * 1.001:
+                        outcome = "TP2"
+                    elif tp1_taken and entry_px > 0 and abs(last_price - entry_px) / entry_px < 0.003:
+                        outcome = "BE"
+
+            if outcome is None:
+                # UNCERTAIN — keep trail_state, retry next cycle. NO notification.
+                # This handles API hiccups cleanly: position reappears → counter resets.
+                logger.warning(
+                    "Position %s not visible (miss %d) price=%.6f [sl=%.6f tp1=%.6f tp2=%.6f] "
+                    "— outcome uncertain, will retry (trail_state PRESERVED)",
+                    sym, missed, last_price, sl_px, tp1_px, tp2_px,
+                )
+                continue
+
+            # Clear outcome detected → clean up + notify + record
+            logger.info(
+                "Position gone: %s (%s) after %d miss(es) last=%.6f sl=%.6f tp2=%.6f",
+                sym, outcome, missed, last_price, sl_px, tp2_px,
+            )
             await self._notify(f"📊 Pozisyon kapandı: {sym} ({outcome})")
-            # Persist real exit PnL to trades table for dashboard history
             try:
                 await self._record_bot_exit(sym, trail, outcome)
             except Exception as _e:
                 logger.warning("record_bot_exit failed for %s: %s", sym, _e)
             del self._trail_state[sym]
+            closed.append(sym)
             closed.append(sym)
         if closed:
             self._save_trail_state()
