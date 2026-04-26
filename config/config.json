@@ -121,5 +121,8 @@
     "tp1_cap_r": 0.8,
     "tp2_cap_r": 2.5,
     "pa_engine_min_score": 65,
+    "_counter_trend_exempt": [
+        "ADA/USDT:sweep_mss:1h:long"
+    ],
     "_ifvg_entry_depth": 0.85
 }

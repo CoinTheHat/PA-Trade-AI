@@ -1447,10 +1447,24 @@ class PAEngine:
         # ── Counter-HTF trend (concept-specific: REJECT / penalty / nötr) ──
         if htf_trend == -dir_int:
             ct_weight = weights.get("counter_trend", -3)
-            if ct_weight == "REJECT":
+            # Pair-spesifik bypass: kanıtlanmış winner combo'lar için counter_trend
+            # hard reject'i atlanır. Format: "PAIR/USDT:concept:tf:direction"
+            # ör: "ADA/USDT:sweep_mss:1h:long" (live data: 6/6 closed, 3 TP2, 0 SL, +6.31R net)
+            ct_exempt = self.config.get("_counter_trend_exempt", []) if hasattr(self, "config") else []
+            ltf = ctx.get("ltf", "")
+            dir_str = "long" if dir_int == 1 else "short"
+            combo_key = f"{pair}:{concept}:{ltf}:{dir_str}"
+            is_exempt = combo_key in ct_exempt
+
+            if ct_weight == "REJECT" and not is_exempt:
                 match.total_score = 0
                 match.metadata["score_breakdown"] = {"rejected": "counter_trend_reject"}
                 return
+            elif is_exempt and ct_weight == "REJECT":
+                # Exempt: REJECT yerine -3 penalty uygula (yumuşatılmış)
+                score -= 3
+                breakdown["counter_trend"] = -3
+                breakdown["ct_exempt"] = combo_key
             elif ct_weight != 0:
                 score += ct_weight
                 breakdown["counter_trend"] = ct_weight
