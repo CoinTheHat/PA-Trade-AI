@@ -11,6 +11,72 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-28 PLANNED] HL bakılacak — yarın
+
+Kullanıcı 2026-04-27 gece notu: yarın (28 Nisan) Hyperliquid'e bakılacak.
+
+**Yapılacak:**
+1. [[syntheses/2026-04-22-hl-3bot-research-plan]] sayfasını aç, oradan başla
+2. Önce 1 saatlik research (HL SDK + docs + endpoint probe)
+3. WL 21 pair'in HL'de kapsamı (özellikle TSLA, NVDA, CL, XAU)
+4. BBO/ticker/candle/order endpoint'leri DİREKT probe et (Lighter `orderBookDetails` fiyaskosunu tekrarlamamak için)
+5. Research brief sun → kullanıcı onayı → implementation
+
+**Lighter'dan ÖĞRENİLEN 10 DERS — sayfada checklist olarak hazır**:
+- ALL_SCAN_TFS'e 1w eklemeyi unutma (en kritik!)
+- Bitget feature parity checklist (19 madde)
+- Doğru branch push (Railway deploy branch)
+- API docs okumadan kod yazma yasağı
+- Backtester/live iddiaları kod okumadan söyleme
+- "Kafana göre değiştirme" — her değişiklik öncesi onay
+
+**Ayrıca yapılacak (yarın güneş varsa):**
+- Lighter NM parity-delta (baseline 2026-04-22 vs şimdiki) — [[syntheses/2026-04-22-nm-parity-baseline]]
+- Monday Range + CISD near-miss implementation (beklemede plan: [[decisions/2026-04-22-monday-range-cisd-near-miss-plan]])
+
+---
+
+## [2026-04-27] feat | ADA 1h sweep_mss long counter_trend bypass
+
+ADA 1h sweep_mss long live data 6/6 closed (3 TP2 + 1 TP1 + 2 BE, 0 SL, +6.31R net) — tüm setup'lar `counter_trend_reject` ile hard reject ediliyordu.
+
+`core/pa_engine.py:1447-1473` güncellendi: `_counter_trend_exempt` config listesindeki "PAIR/USDT:concept:tf:dir" comboları için hard reject yerine -3 penalty (yumuşatılmış).
+
+`config/config.json`:
+```json
+"_counter_trend_exempt": ["ADA/USDT:sweep_mss:1h:long"]
+```
+
+Diğer combo'lar etkilenmez. Edge case'ler test edildi (BTC sweep_mss long, ADA short, ADA fvg, swap suffix).
+
+Tahmin: 1-2 hafta canlı izleme — score 65+ geçerse live trade tetiklenir, sample artarsa fvg_retrace 1h long da bypass'a eklenebilir (+5.5R/8 trade tarihsel).
+
+Detay commit: `02c8d46` (master). Lighter port edilmedi (auto-trade kapalı, gerek yok şimdilik).
+
+---
+
+## [2026-04-23] fix | Position manager false-SL bug + ETH trail_state restore
+
+Bitget API geçici boş fetch → bot ETH pozunu "gitmiş, SL hit" sandı (07:07 yalan Telegram), trades tablosuna sl_hit -20.73 yazdı, _trail_state'ten sildi. Pozisyon Bitget'te hâlâ açıktı (+$0.77 PnL).
+
+Root cause: `position_manager.py:221` default `outcome="SL"` varsayımı (mark price kontrolü yok).
+
+Fix (commit `56679ed`): NEVER clear trail_state on uncertainty. Mark price ile cross-check (last <= sl × 1.001 → SL, last >= tp2 × 0.999 → TP2, tp1_taken + near entry → BE, else → keep waiting). Belirsizse trail_state korunur, sessiz retry, Telegram uyarısı yok.
+
+DB temizliği: `trades T20260423031949_e00124ce_ETHUSDT_L` status='active' geri alındı, exit_price/exit_time/pnl null. `position_trail_state` tablosuna ETH row insert edildi (entry, sl, tp1, tp2, sl_order_id, tp1_order_id dolu) — bot restart'ta initialize_from_db ile rehydrate.
+
+---
+
+## [2026-04-23] feat | Scalp cooldown 300s → 60s (Bitget + Lighter)
+
+`SCAN_HIERARCHIES` scalp (4h/1h/15m) cooldown 5dk → 1dk. Backtest 1m granülaritede setup detect ediyordu, live 5dk gecikmeyle zone touch kaçırıyordu. Detection latency 0-5dk → 0-1dk.
+
+Swing (15dk) ve position (1h) değişmedi. CPU yükü 5x ama 60s cycle içinde rahat sığar.
+
+Bitget commit `c8f2cc7`, Lighter commit `a804621` (main branch).
+
+---
+
 ## [2026-04-22] plan | Monday Range + CISD concept → near-miss integration (beklemede)
 
 Twitter-sourced strateji ICT "Weekly Profile + CISD" konseptinin basitleştirilmiş versiyonu. Twitter %80 WR iddiası yalan, gerçek mekanik backtest'te %48-65 WR aralığı. Ama BTC+ETH her ikisinde pozitif expectancy var (+18.69R/yıl toplam).

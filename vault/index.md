@@ -113,6 +113,14 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 
 ---
 
+## 🔔 YARIN (2026-04-28) Yapılacak
+
+1. **HL research** — [[syntheses/2026-04-22-hl-3bot-research-plan]] sayfasını aç, 10 Lighter dersini checklist olarak kullan, 1 saatlik research → brief → onay → implementation
+2. Lighter NM parity-delta (baseline vs şimdi)
+3. Monday Range + CISD near-miss implementation (eğer HL bitmezse sonraya)
+
+---
+
 ## 🚨 Open Issues (karar bekliyor)
 
 - **✅ Lighter localde test** (2026-04-21 planı) — **GEREKLİ DEĞİL**: canlı log ile diagnoz tamamlandı, [[syntheses/2026-04-22-lighter-vs-bitget-chatgpt-audit]] ChatGPT audit + live log'dan root cause BBO endpoint olarak netleşti, [[decisions/2026-04-22-lighter-bbo-fix]] ile düzeltildi.
