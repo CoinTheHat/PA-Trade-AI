@@ -46,6 +46,7 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 ## 📌 Decisions (kronolojik, en yeni üstte)
 
 ### 2026-04
+- [[decisions/2026-04-27-hl-integration]] — ✅ **HL bot LOKAL ÇALIŞIYOR** — 3-bot mimarisi tamam (Bitget+Lighter+HL), 230 perp, k-prefix mapping, parity 18/19. Sermaye + Railway deploy bekliyor.
 - [[decisions/2026-04-22-monday-range-cisd-near-miss-plan]] — ⏸ **PENDING** monday_range_cisd concept near-miss'e ekleme planı (Twitter-sourced, backtest +18.69R/yr BTC+ETH, filter yok metadata tagging var)
 - [[decisions/2026-04-22-lighter-bbo-fix]] — **CRITICAL** Lighter gerçek bid/ask için `orderBookOrders` + spread-based zone touch (SOL/COIN cancelled root cause)
 - [[decisions/2026-04-22-lighter-parity-round2]] — 4 fix (1w TF eksik, strict HTF check, 1h exception port, defensive bid/ask)

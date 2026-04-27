@@ -11,6 +11,44 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-27] feat | HL bot integration LOKAL ÇALIŞIYOR
+
+3-bot mimarisi tamamlandı: Bitget + Lighter + Hyperliquid. HL adapter yazıldı, smoke test geçti.
+
+- Repo: `CoinTheHat/Hl_Trade.git` (main + hl-integration branch)
+- Lokal: `C:\Users\atknl\Desktop\TradeAI-hl\`
+- Wallet: `0xede68859...` (mainnet, hesap boş)
+- Adapter: `exchange/hyperliquid_exchange.py` (500+ satır, Lighter template + HL SDK)
+
+Lighter'da yaşadığımız drama'lar HL'de yok:
+- Native L2 bid/ask (info.l2_snapshot) — orderBookOrders fiyaskosu yok
+- Native 1w candles — W-SAT resample hack yok
+- Atomic SL+TP via bulk_orders normalTpsl
+
+HL-spesifik uyarlamalar:
+- k-prefix pair mapping: PEPE/USDT ↔ kPEPE (1000x scale, fiyat ÷1000 + size ×1000)
+- TSLA/NVDA/CL/XAU HL native L1'de yok → blacklist (trade.xyz 3rd-party gerekli, scope dışı)
+- 18 kripto WL pair: BTC/ETH/SOL/XRP/TAO/HYPE/DOGE/PEPE/SUI/ADA/BNB/LINK/BCH/APT/DOT/NEAR/AAVE/AVAX
+
+Lighter parity checklist: 18/19 ✅ (tek minor: scan_pair strict check Bitget'tekiyle aynı pattern, line 971-973)
+
+Smoke test:
+```
+✅ 230 markets loaded
+✅ get_ticker BTC: bid=76883 ask=76884
+✅ get_ticker PEPE: 3.8160e-06 (k-scale doğru)
+✅ get_ohlcv ETH 1w: 3 bars (native, no resample)
+✅ Bot init scanner HL adapter
+```
+
+Commit: `cc7971d` pushed to hl-integration branch.
+
+Sonraki: USDC depozit, Telegram verify, 1-2 saat lokal observation, Railway deploy.
+
+Detay: [[decisions/2026-04-27-hl-integration]]
+
+---
+
 ## [2026-04-28 PLANNED] HL bakılacak — yarın
 
 Kullanıcı 2026-04-27 gece notu: yarın (28 Nisan) Hyperliquid'e bakılacak.
