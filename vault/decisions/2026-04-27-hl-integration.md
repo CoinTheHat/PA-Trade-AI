@@ -1,6 +1,6 @@
 ---
-title: Hyperliquid (HL) Bot Integration — Local Working
-tags: [decision, hyperliquid, integration, 2026-04]
+title: Hyperliquid (HL) Bot Integration — Railway Deployed
+tags: [decision, hyperliquid, integration, deployed, 2026-04]
 date: 2026-04-27
 status: active
 related:
@@ -10,7 +10,7 @@ related:
   - "[[decisions/2026-04-22-lighter-parity-round2]]"
 ---
 
-# HL Integration — Local Çalışıyor (2026-04-27)
+# HL Integration — Railway Deployed (2026-04-27)
 
 ## Karar
 
@@ -145,14 +145,65 @@ Vault'taki Lighter parity lessons (10 ders + 19 madde):
 ✅ Bot init + scanner: HL adapter doğru kullanılıyor
 ```
 
-## Sonraki Adımlar
+## Lokal Test Sonuçları (2026-04-27 ~20:00-22:30 TR)
 
-1. **Sermaye yatır** — HL hesabına USDC depozit (~$500 öneri)
-2. **Telegram channel verify** — bot token + chat id `.env`'de set
-3. **Lokal bot run** (1-2 saat) → setup üretimi gözlemle
-4. **Railway deploy** — DATABASE_URL set, repo deploy
-5. **Auto-trade KAPALI** — observation modda en az 1 hafta
-6. **Bitget'e parity port** — analyze_pair strict TF check, varsa eksikler
+Bot 67 cycle, ~1.5 saat lokal çalıştı:
+- 18 pair × 3 hierarchy başarıyla scan edildi
+- Cycle başı 15-33s (cooldown'lara bağlı)
+- 0 setup (piyasa stabil olduğu için), 0 hata, 0 crash
+- 0 RangeIndex.tz crash, 0 429 throttle
+- DB warning'leri (DATABASE_URL boştu) — Railway deploy'da çözüldü
+
+İlk run hatalarından 3 fix yapıldı (commit `0576f2b`):
+1. `pairs.json` 18 HL-only pair'e güncellendi (Bitget 59 pair listesi yerine)
+2. `_empty_ohlcv()` UTC tz-aware DataFrame döndürüyor (RangeIndex crash fix)
+3. OHLCV semaphore(4) + 100ms gap + 429 retry (CloudFront throttle fix)
+
+## Railway Deploy (2026-04-27 22:30 TR)
+
+Deploy başarılı — log'da:
+```
+[2026-04-27 19:30:31] Starting MarketScanner...
+[2026-04-27 19:30:31] Connected to PostgreSQL (pool: 2-10)
+[2026-04-27 19:30:36] Telegram bot started
+[2026-04-27 19:30:38] Bot started: 18 pairs (18 crypto, 0 stocks, 0 forex)
+[2026-04-27 19:30:38] Scan cycle #1 — crypto+stocks(18p)
+[2026-04-27 19:31:00] Analysis cycle #1 complete — 0 setups stored
+```
+
+ENV vars (Railway'e girildi):
+```
+EXCHANGE=hyperliquid
+HL_ACCOUNT_ADDRESS=0xede68859f86adb39a2cba7b09f85ddbdb2f64346
+HL_PRIVATE_KEY=0x98e2950fb51d7f3cd9caa05cf6bd4afda4f598c47b4d079f5c2bdbb104d2e589
+HL_TESTNET=false
+HL_VAULT_ADDRESS=  (boş — direct wallet, vault değil)
+TELEGRAM_BOT_TOKEN=8711561914:AAGq6TJ6GoaxtLIDvHXyN7a9gbmW3TLKIxg
+TELEGRAM_CHAT_ID=-1003994889207
+DEEPSEEK_API_KEY=  (boş — AI commentary opsiyonel)
+PAIR_WHITELIST=  (boş — config'den okur)
+PYTHONIOENCODING=utf-8
+PYTHONUTF8=1
+TZ=UTC
+DATABASE_URL=  (Railway PostgreSQL plugin reference)
+```
+
+PostgreSQL plugin Railway project'e eklendi, `DATABASE_URL` reference ile bağlandı (ayrı DB instance, Bitget+Lighter'dan).
+
+## Sonraki Adımlar (Tamamlanan)
+
+1. ~~**Telegram channel verify**~~ ✅ ENV'de set
+2. ~~**Lokal bot run** (1-2 saat) → setup üretimi gözlemle~~ ✅ 67 cycle, 0 hata
+3. ~~**Railway deploy**~~ ✅ canlı
+4. ~~**Auto-trade KAPALI**~~ ✅ observation modda
+
+## Bekleyen
+
+1. **Sermaye yatır** — HL hesabına USDC depozit (~$50-100 başlangıç, observation için $0 da yeterli)
+2. **1-2 hafta gözlem** — setup üretimi, false-positive'ler, parity Bitget ile
+3. **Auto-trade re-enable** — kriterler [[entities/exchanges/hyperliquid]] içinde
+4. **Bitget'e parity port** — analyze_pair strict TF check (Bitget master'da hâlâ yok, HL'de ekledim)
+5. **Volume threshold auto-fetch** — opsiyonel, HL adapter'a `fetch_top_pairs_by_volume` eklenebilir (info.meta_and_asset_ctxs ile dailyVolume okur)
 
 ## Açık Sorular
 

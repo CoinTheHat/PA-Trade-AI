@@ -46,7 +46,7 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 ## 📌 Decisions (kronolojik, en yeni üstte)
 
 ### 2026-04
-- [[decisions/2026-04-27-hl-integration]] — ✅ **HL bot LOKAL ÇALIŞIYOR** — 3-bot mimarisi tamam (Bitget+Lighter+HL), 230 perp, k-prefix mapping, parity 18/19. Sermaye + Railway deploy bekliyor.
+- [[decisions/2026-04-27-hl-integration]] — ✅ **HL bot RAILWAY'DE CANLI 🚀** — 3-bot mimarisi production (Bitget+Lighter+HL). Cycle #1 başarılı, 18 pair HL pair'leri, auto_trade kapalı (observation), commits `cc7971d`+`0576f2b`. Sermaye için bekliyor.
 - [[decisions/2026-04-22-monday-range-cisd-near-miss-plan]] — ⏸ **PENDING** monday_range_cisd concept near-miss'e ekleme planı (Twitter-sourced, backtest +18.69R/yr BTC+ETH, filter yok metadata tagging var)
 - [[decisions/2026-04-22-lighter-bbo-fix]] — **CRITICAL** Lighter gerçek bid/ask için `orderBookOrders` + spread-based zone touch (SOL/COIN cancelled root cause)
 - [[decisions/2026-04-22-lighter-parity-round2]] — 4 fix (1w TF eksik, strict HTF check, 1h exception port, defensive bid/ask)
@@ -74,9 +74,9 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 ## 🏢 Entities
 
 ### Exchanges
-- [[entities/exchanges/bitget]] — Reference bot, CEX, stable
-- [[entities/exchanges/lighter]] — Derivative bot, DEX, yeni deploy
-- [[entities/exchanges/hyperliquid]] — Backlog, arka planda
+- [[entities/exchanges/bitget]] — Reference bot (CEX), production stable
+- [[entities/exchanges/lighter]] — DEX, production observation mode
+- [[entities/exchanges/hyperliquid]] — **L1 DEX, production live (2026-04-27)**, observation mode, 18 kripto pair
 
 ### Infrastructure
 - [[entities/databases]] — Bitget + Lighter ayrı PostgreSQL instance'ları (Railway)

@@ -7,11 +7,12 @@ Bu dosya vault'un schema'sıdır. Claude Code bu dosyayı okuyup vault'u bu kura
 ## Proje Kimliği
 
 - **Proje**: TradeAI — ICT/SMC Trading Bot (Python, asyncio, PostgreSQL)
-- **İki bot**:
-  - **Bitget bot** (reference): `C:\Users\atknl\Desktop\TradeAI\`, repo `PA-Trade-AI`, branch `master`
-  - **Lighter bot** (derivative): `C:\Users\atknl\Desktop\TradeAI-lighter\`, repo `Pa-Lighter`, branch `main` (Railway deploy target) + `lighter-integration` (yerel çalışma branch'i, main'e fast-forward edilir)
-- **Deploy**: Railway (iki bot ayrı service). `git push` autodeploy tetikler.
-- **Vault konumu**: Bitget repo içinde (`TradeAI/vault/`) — iki bot ortak karar hafızası.
+- **Üç bot** (3-bot mimarisi, 2026-04-27 itibariyle):
+  - **Bitget bot** (reference, CEX): `C:\Users\atknl\Desktop\TradeAI\`, repo `PA-Trade-AI`, branch `master`. Vault burada.
+  - **Lighter bot** (derivative, DEX): `C:\Users\atknl\Desktop\TradeAI-lighter\`, repo `Pa-Lighter`, branch `main` (Railway deploy) + `lighter-integration` (dev, main'e ff-only)
+  - **Hyperliquid bot** (derivative, L1 DEX): `C:\Users\atknl\Desktop\TradeAI-hl\`, repo `Hl_Trade`, branch `main` (Railway deploy) + `hl-integration` (dev, main'e ff-only). 18 kripto pair, observation mode.
+- **Deploy**: Railway (üç bot ayrı service + ayrı PostgreSQL DB). `git push` autodeploy tetikler.
+- **Vault konumu**: Bitget repo içinde (`TradeAI/vault/`) — üç bot ortak karar hafızası.
 
 ## Dil Kuralı
 

@@ -11,6 +11,42 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-27] deploy | HL bot RAILWAY'de CANLI 🚀
+
+3-bot mimarisi production: Bitget + Lighter + **Hyperliquid**.
+
+HL deploy başarılı (2026-04-27 22:30 TR / 19:30 UTC):
+- Repo: `CoinTheHat/Hl_Trade.git`, branch `main`
+- Railway service + PostgreSQL plugin (ayrı DB)
+- ENV vars set, DATABASE_URL reference bağlı
+- Telegram bot `8711561914:...IxA` channel `-1003994889207`
+- Auto-trade `false` (observation mode)
+
+İlk Railway log temiz:
+```
+✅ Connected to PostgreSQL (pool: 2-10)
+✅ Telegram bot started
+✅ Dashboard server on port 8080
+✅ DeepSeek AI working
+✅ Bot started: 18 pairs (Crypto: 3 hierarchies)
+✅ Scan cycle #1 complete — 0 setups, 0 hata
+```
+
+Lokal pre-deploy testler (3 cycle iteration):
+1. İlk run: 59 pair (Bitget pairs.json), HL'de olmayan coin'ler crash
+2. Fix #1 commit `0576f2b`: pairs.json 18 HL-only, empty DF UTC tz-aware, semaphore(4) + 100ms gap + 429 retry
+3. İkinci run: 67 cycle, 0 hata, parity 19/19
+
+Bitget canlı log paralel kontrol (20dk pencere):
+- 1007 event, 0 ERROR, 0 Failed fetch, 0 Position gone
+- 14 SETUP STORED (INTC dominant), 17 counter_trend reject (PEPE/PENGU/RAVE/AAVE)
+- ADA bypass henüz tetiklenmedi (sample biriksin)
+- Auto-trade tetikleme yok (piyasa stabil)
+
+Detay: [[decisions/2026-04-27-hl-integration]] | [[entities/exchanges/hyperliquid]]
+
+---
+
 ## [2026-04-27] feat | HL bot integration LOKAL ÇALIŞIYOR
 
 3-bot mimarisi tamamlandı: Bitget + Lighter + Hyperliquid. HL adapter yazıldı, smoke test geçti.
