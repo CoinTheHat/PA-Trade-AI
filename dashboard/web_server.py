@@ -162,21 +162,59 @@ class DashboardServer:
         return web.json_response({"pairs": pairs})
 
     async def _api_chart(self, request: web.Request) -> web.Response:
-        """GET /api/chart/{signal_id} — serve chart PNG from DB."""
+        """GET /api/chart/{signal_id} — serve chart PNG from DB.
+
+        Accepts both integer signal_id (tracked_signals.id) and string
+        trade ID (trades.id like 'T20260423031949_e00124ce_ETHUSDT_L').
+
+        For string IDs, bridges via trades.pair + trades.signal_time to
+        find matching tracked_signals row with chart_data. This fixes the
+        bug where dashboard "İşlem Geçmişi" rows (using trades.id) couldn't
+        load charts even when chart_data existed in tracked_signals.
+        """
+        sig_id_str = request.match_info.get("signal_id", "")
+        if not sig_id_str:
+            return web.Response(text="Missing signal ID", status=400)
+
+        # 1) Try integer ID — direct lookup in tracked_signals
         try:
-            signal_id = int(request.match_info["signal_id"])
-        except (ValueError, KeyError):
-            return web.Response(text="Invalid signal ID", status=400)
+            chart_data = await self.signal_tracker.get_chart(int(sig_id_str))
+            if chart_data:
+                return web.Response(
+                    body=chart_data,
+                    content_type="image/png",
+                    headers={"Cache-Control": "public, max-age=86400"},
+                )
+            # int but no chart — fall through (might still match via trades?)
+        except ValueError:
+            pass  # string ID, try trades bridge below
 
-        chart_data = await self.signal_tracker.get_chart(signal_id)
-        if not chart_data:
-            return web.Response(text="Chart not found", status=404)
+        # 2) String trade ID — bridge: trades → tracked_signals (pair + signal_time match)
+        if self.db and self.db.is_connected:
+            try:
+                trade = await self.db.fetch_one(
+                    "SELECT pair, direction, signal_time FROM trades WHERE id = $1",
+                    sig_id_str,
+                )
+                if trade:
+                    row = await self.db.fetch_one(
+                        """SELECT chart_data FROM tracked_signals
+                           WHERE pair = $1 AND direction = $2
+                             AND ABS(EXTRACT(EPOCH FROM (signal_time - $3))) < 60
+                             AND chart_data IS NOT NULL
+                           ORDER BY id DESC LIMIT 1""",
+                        trade["pair"], trade["direction"], trade["signal_time"],
+                    )
+                    if row and row["chart_data"]:
+                        return web.Response(
+                            body=row["chart_data"],
+                            content_type="image/png",
+                            headers={"Cache-Control": "public, max-age=86400"},
+                        )
+            except Exception as e:
+                logger.warning("chart bridge query failed for %s: %s", sig_id_str, e)
 
-        return web.Response(
-            body=chart_data,
-            content_type="image/png",
-            headers={"Cache-Control": "public, max-age=86400"},
-        )
+        return web.Response(text="Chart not found", status=404)
 
     async def _api_near_misses(self, request: web.Request) -> web.Response:
         """GET /api/near-misses?hours=24 — filtered setups that didn't pass quality filters."""
