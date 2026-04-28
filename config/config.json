@@ -22,8 +22,12 @@
         "CL/USDT"
     ],
     "_1h_trade_combos": {
-        "TSLA/USDT": ["sweep_mss"],
-        "NVDA/USDT": ["ifvg_entry"]
+        "TSLA/USDT": ["sweep_mss", "fvg_retrace"],
+        "NVDA/USDT": ["ifvg_entry"],
+        "SOL/USDT":  ["breaker_block"],
+        "HYPE/USDT": ["breaker_block", "fvg_retrace"],
+        "LINK/USDT": ["breaker_block"],
+        "AVAX/USDT": ["breaker_block"]
     },
     "_nearmiss_pairs": [
         "PEPE/USDT"
@@ -122,7 +126,9 @@
     "tp2_cap_r": 2.5,
     "pa_engine_min_score": 65,
     "_counter_trend_exempt": [
-        "ADA/USDT:sweep_mss:1h:long"
+        "ADA/USDT:sweep_mss:1h:long",
+        "ADA/USDT:fvg_retrace:1h:long",
+        "ADA/USDT:breaker_block:1h:long"
     ],
     "_ifvg_entry_depth": 0.85
 }
