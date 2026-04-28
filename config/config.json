@@ -3,7 +3,6 @@
     "decision_mode": "pa_engine",
     "active_concepts": [
         "fvg_retrace",
-        "displacement_ob",
         "breaker_block",
         "sweep_mss"
     ],
@@ -12,9 +11,7 @@
     "_vshape_max_retrace_ratio": 0.3,
     "_vshape_min_zone_visits": 2,
     "_vshape_entry_method": "tip",
-    "_nearmiss_concepts": [
-        "displacement_ob"
-    ],
+    "_nearmiss_concepts": [],
     "_4h_trade_concepts": [
         "fvg_retrace"
     ],
