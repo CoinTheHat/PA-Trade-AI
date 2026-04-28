@@ -958,6 +958,8 @@ class PositionManager:
                 # Place TP_final plan order for the LAST 1/3 (= current pos.amount after TP_mid fill)
                 tp_final_price = trail.get("tp_final") or trail.get("tp2")
                 if tp_final_price and hasattr(self.exchange, "create_plan_order"):
+                    # Brief wait for Bitget position size to reflect TP_mid fill (race guard)
+                    await asyncio.sleep(1.0)
                     try:
                         fresh = await self.exchange.get_open_positions(symbol)
                         fresh_pos = fresh[0] if fresh else None
@@ -1016,13 +1018,15 @@ class PositionManager:
             and hasattr(self.exchange, "create_plan_order")
         ):
             close_side_t = "sell" if trail.get("direction", pos.side) == "long" else "buy"
-            remaining_t = pos.amount
+            remaining_t = pos.amount * 0.999  # Safety shave: avoid "position is insufficient" from rounding drift
             tp_final_price = trail.get("tp_final") or trail.get("tp2")
             if remaining_t > 0:
                 try:
                     remaining_t = float(self.exchange.exchange.amount_to_precision(symbol, remaining_t))
                 except Exception:
                     pass
+                if remaining_t <= 0:
+                    remaining_t = pos.amount  # fallback if rounding wiped it
                 if remaining_t > 0:
                     try:
                         tp_final_retry = await self.exchange.create_limit_reduce_order(

@@ -178,13 +178,19 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
     trade_type = CONCEPT_TYPE_MAP.get(concept_id, "Analiz")
 
     # TP lines with R multiples and instructions
+    # 3-TP system: take_profit = [tp1, tp_mid, tp_final], 2-TP legacy: [tp1, tp2]
     tp_lines = []
-    for i, tp in enumerate(signal.take_profit[:2], 1):
+    is_3tp_disp = len(signal.take_profit) >= 3
+    if is_3tp_disp:
+        labels = ["TP1 (1/3 kapat, SL\u2192entry)", "TP_mid (1/3 daha kapat, SL=entry)", "TP_final (kalan 1/3)"]
+    else:
+        labels = ["TP1 (1/3 kapat, SL\u2192entry)", "TP2 (kalan 2/3)"]
+    for i, tp in enumerate(signal.take_profit):
         tp_pct = abs(tp - signal.entry_price) / signal.entry_price * 100
         tp_rr = _calc_rr(signal.entry_price, signal.stop_loss, tp)
-        instruction = "%50 kapat" if i == 1 else "kalan trailing stop"
+        label = labels[i] if i < len(labels) else f"TP{i+1}"
         tp_lines.append(
-            f"Hedef {i} (TP{i}): {_fmt_price(tp)} ({tp_rr:.1f}R %{tp_pct:.2f}) \u2014 {instruction}"
+            f"Hedef {i+1}: {_fmt_price(tp)} ({tp_rr:.1f}R %{tp_pct:.2f}) \u2014 {label}"
         )
 
     # Regime: BTC trend + Pair trend
