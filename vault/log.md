@@ -11,6 +11,36 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-29] feat | 3-TP system — TP1 0.8R + TP_mid 1.5R + TP_final 2.5R sequential
+
+User talebi: "TP2 yakına gelip dönen trade'lerden kâr alalım, MM fade riski real-world tehdit, AAVE 04-28 örneği +0.57R fark ediyor"
+
+**Akış**:
+- Entry → SL (full) + TP1 plan (1/3, 0.8R)
+- TP1 fill → BE SL + TP_mid plan (1/3, 1.5R sabit)
+- TP_mid fill → TP_final plan (1/3, signal TP2 cap 2.5R)
+- TP_final / BE SL → close
+- **Aynı anda max 1 TP + 1 SL** (Bitget güvenli, sequential)
+
+**3 commit**:
+- `108e714` — Core (10 dosya): pa_engine, position_manager, signal_tracker, config, db migration, display
+- `b0f8c93` — Audit fix: Telegram TP_final display + TP_mid race guard (1s sleep) + retry safety shave
+- `f21f5cf` — Dashboard: TP_mid sütun, status badge'ler, outcome filtreler
+
+**Veri kanıtı (90g, 7 closed live)**:
+- Mevcut 2-TP: +2.01R
+- 3-TP: +2.42R (delta +0.41R, ~+22R/yıl projeksiyon)
+- BE'den 1.5R+ kurtarılan: AAVE +0.57R, XRP +0.45R, DOGE +0.55R
+
+**SL davranışı değişmedi**: Initial SL → TP1 sonrası BE SL → SONRA DOKUNULMUYOR
+**Backward compat**: Eski 2-TP açık pozlar (ETH 04-23) bozulmaz — `tp_mid=None` ise eski akış
+
+⏳ Bitget'te 1-3 gün test → sonra Lighter+HL port
+
+Detay: [[decisions/2026-04-29-3tp-system]]
+
+---
+
 ## [2026-04-28] feat | PEPE remove + 3-bot WL-only & disp_ob retire port
 
 User talebi: "non wl de karlı pair var mı? PEPE WL'den kaldıralım. diğer botlarda WL pairleri tarasın"

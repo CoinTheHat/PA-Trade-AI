@@ -21,6 +21,7 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 - **Aktif concept'ler**: [[concepts/fvg_retrace]], [[concepts/ifvg_entry]], [[concepts/breaker_block]], [[concepts/sweep_mss]]
 - **Retired (2026-04-28)**: [[concepts/displacement_ob]] — 394 sample, NET -84.07R kanıtlandı
 - **WL-only mode** (2026-04-28): Bot sadece 21 WL pair'i tarar, non-WL skip
+- **3-TP system** (2026-04-29): TP1 0.8R + TP_mid 1.5R + TP_final 2.5R sequential — auto-trade akışı yeni. Bkz: [[decisions/2026-04-29-3tp-system]]
 - **Live performans**: +56.7R+ net, WR %72+ (~150 trade)
 
 ---
@@ -47,6 +48,7 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 ## 📌 Decisions (kronolojik, en yeni üstte)
 
 ### 2026-04
+- [[decisions/2026-04-29-3tp-system]] — ✅ **3-TP SYSTEM** — TP1 0.8R + TP_mid 1.5R + TP_final 2.5R sequential. AAVE-tarz BE-from-high trade'leri kurtarır (+0.41R/7trade veri). Bitget'te canlı test, Lighter+HL bekliyor. Commits `108e714` + `b0f8c93` + `f21f5cf`.
 - [[decisions/2026-04-28-pepe-remove-and-3bot-port]] — ✅ **PEPE REMOVE + 3-BOT PORT** — PEPE WL'den çıktı (90g -3.58R live), WL-only & disp_ob retire Lighter+HL'ye port edildi (commits `7b6b842` + `e66ce4f` + `d5240f5`).
 - [[decisions/2026-04-28-wl-only-mode]] — ✅ **WL-ONLY MODE** — Non-WL pair'ler hiç taranmaz. ~%47 CPU tasarrufu. Commit `d12e0b2`.
 - [[decisions/2026-04-28-displacement-ob-retire]] — ✅ **DISP_OB RETIRE** — 394 sample, NET -84.07R safi zarar kanıtlandı. Tamamen scanner dışı. Commit `d59bdc5`.
