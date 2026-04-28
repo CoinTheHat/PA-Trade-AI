@@ -11,6 +11,44 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-28] plan | Plan B combo expansion — 8 winner combo eklenmesi planlandı
+
+User onay (sohbet sonu): "B uygulayalım ama önce vaulta kayıt et sohbet dolmak üzere unutma sonra yapmaya başlarsın"
+
+**8 yeni combo + 2 yeni ADA bypass** uygulanacak (config-only, %0 kod risk):
+
+`_1h_trade_combos` eklemeleri:
+- TSLA: ["sweep_mss", **"fvg_retrace"**] (+4.64R, 6 sample)
+- SOL:  ["breaker_block"] (+7.15R, 8 sample)
+- HYPE: ["breaker_block", "fvg_retrace"] (+4.43+5.73R, 5+11 sample)
+- LINK: ["breaker_block"] (+4.64R, 6 sample)
+- AVAX: ["breaker_block"] (+2.75R, 5 sample)
+
+`_counter_trend_exempt` eklemeleri:
+- ADA fvg_retrace 1h long (+5.48R, 8 sample)
+- ADA breaker_block 1h long (+2.32R, 3 sample küçük)
+
+**Toplam tarihsel ek edge: +37.14R / 30 gün** = ~+445R/yıl projeksiyon
+
+⚠️ Sample boyutları KÜÇÜK (3-11 trade), %95 CI %5-85% aralığında.
+Tek piyasa rejimi (1 ay BTC rally). Out-of-sample test yok.
+HYPE ve APT son hafta zayıfladı.
+
+Atlanan combo'lar: NEAR disp_ob (NM kuralı), TSLA 15m sweep (R010 sermaye),
+NEAR ifvg short (btc_conflict bypass kodu yok), LINK fvg (avg +0.18R zayıf),
+APT ifvg (son hafta -1.06R).
+
+**Uygulama Sohbet Sonrası**: Yeni Claude session'da bu sayfayı açıp adımları yürüt:
+[[decisions/2026-04-28-plan-b-combo-expansion]]
+
+Adımlar:
+1. config/config.json düzenle (yukarıdaki combolar + bypass'lar)
+2. JSON syntax verify
+3. git commit + push origin master → Railway autodeploy
+4. 1 hafta sonra DB'den outcome kontrol, negatif varsa geri al
+
+---
+
 ## [2026-04-27] deploy | HL bot RAILWAY'de CANLI 🚀
 
 3-bot mimarisi production: Bitget + Lighter + **Hyperliquid**.

@@ -46,6 +46,7 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 ## 📌 Decisions (kronolojik, en yeni üstte)
 
 ### 2026-04
+- [[decisions/2026-04-28-plan-b-combo-expansion]] — ⏸ **PLAN B PENDING** — 8 combo + 2 ADA bypass eklemesi. User onay verdi, sohbet sonu kayıt. Sonraki sohbette config push.
 - [[decisions/2026-04-27-hl-integration]] — ✅ **HL bot RAILWAY'DE CANLI 🚀** — 3-bot mimarisi production (Bitget+Lighter+HL). Cycle #1 başarılı, 18 pair HL pair'leri, auto_trade kapalı (observation), commits `cc7971d`+`0576f2b`. Sermaye için bekliyor.
 - [[decisions/2026-04-22-monday-range-cisd-near-miss-plan]] — ⏸ **PENDING** monday_range_cisd concept near-miss'e ekleme planı (Twitter-sourced, backtest +18.69R/yr BTC+ETH, filter yok metadata tagging var)
 - [[decisions/2026-04-22-lighter-bbo-fix]] — **CRITICAL** Lighter gerçek bid/ask için `orderBookOrders` + spread-based zone touch (SOL/COIN cancelled root cause)
@@ -114,11 +115,21 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 
 ---
 
-## 🔔 YARIN (2026-04-28) Yapılacak
+## 🔔 YARIN / SONRAKİ SOHBETTE Yapılacak
 
-1. **HL research** — [[syntheses/2026-04-22-hl-3bot-research-plan]] sayfasını aç, 10 Lighter dersini checklist olarak kullan, 1 saatlik research → brief → onay → implementation
+### ÖNCELİKLİ — Plan B Combo Expansion (user onay verdi, sohbet doldu)
+Kayıt: [[decisions/2026-04-28-plan-b-combo-expansion]]
+- `config/config.json` düzenle: `_1h_trade_combos` ve `_counter_trend_exempt` ekle
+- 8 winner combo (SOL/HYPE/LINK/AVAX/TSLA fvg + ADA fvg + ADA breaker)
+- Tahmini ek edge ~+37R/30gün
+- ⚠️ Sample küçük (3-11) — 1 hafta sonra DB outcome kontrol et
+- Adımlar decision sayfasında detaylı
+
+### Diğer Backlog
+1. **HL bot izleme** — Railway canlıda, sermaye ve setup biriksin
 2. Lighter NM parity-delta (baseline vs şimdi)
-3. Monday Range + CISD near-miss implementation (eğer HL bitmezse sonraya)
+3. Monday Range + CISD near-miss implementation (pending plan)
+4. Bitget master'a `analyze_pair strict TF check` port (Lighter Round 2 lesson)
 
 ---
 
