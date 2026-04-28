@@ -84,7 +84,7 @@ class PairFetcher:
         whitelist = set(filter_cfg.get("whitelist", []))
         self.whitelist = whitelist  # Store for scanner access
         if whitelist:
-            logger.info("Whitelist active: %d pairs (non-WL pairs → near-miss)", len(whitelist))
+            logger.info("Whitelist active: %d pairs (WL-only mode — non-WL pairs skipped)", len(whitelist))
 
         try:
             # Fetch all tickers (includes 24h volume)
@@ -92,6 +92,51 @@ class PairFetcher:
         except Exception as e:
             logger.error("Failed to fetch tickers: %s", e)
             return []
+
+        # ── WL-ONLY MODE ──
+        # Whitelist set'liyse: SADECE WL pair'lerini scope'a al, non-WL'i hiç tarama.
+        # Volume/blacklist/max_pairs filtreleri WL'de bypass — direkt validate edip dön.
+        # Karar: 2026-04-28 (disp_ob retire + WL-only mode commit'i)
+        if whitelist:
+            valid_swap_symbols_wl = set()
+            for sym, market_info in self.exchange.exchange.markets.items():
+                if market_info.get("swap", False) or market_info.get("type") == "swap":
+                    valid_swap_symbols_wl.add(sym)
+                    base_sym = sym.split(":")[0] if ":" in sym else sym
+                    valid_swap_symbols_wl.add(base_sym)
+
+            wl_top_crypto = []
+            wl_stocks = []
+            wl_removed = 0
+            for pair in whitelist:
+                base = pair.split("/")[0]
+                # Resolve symbol for swap-only markets (e.g. XAU/USDT → XAU/USDT:USDT)
+                resolved = pair
+                if pair not in self.exchange.exchange.markets:
+                    quote = pair.split("/")[1] if "/" in pair else "USDT"
+                    swap_sym = f"{pair}:{quote}"
+                    if swap_sym in self.exchange.exchange.markets:
+                        resolved = swap_sym
+                try:
+                    t = await self.exchange.exchange.fetch_ticker(resolved)
+                    if t and t.get("last"):
+                        if base in NON_CRYPTO_BASES:
+                            wl_stocks.append(pair)
+                        else:
+                            wl_top_crypto.append(pair)
+                    else:
+                        wl_removed += 1
+                        logger.warning("WL pair has no ticker, removing: %s", pair)
+                except Exception:
+                    wl_removed += 1
+                    logger.warning("WL pair ticker validation failed, removing: %s", pair)
+
+            self._last_fetch = datetime.utcnow()
+            logger.info(
+                "WL-only fetch: %d crypto + %d stocks (from %d WL pairs, %d removed)",
+                len(wl_top_crypto), len(wl_stocks), len(whitelist), wl_removed,
+            )
+            return wl_top_crypto, wl_stocks
 
         # Build set of valid swap market symbols for fast lookup
         valid_swap_symbols = set()
