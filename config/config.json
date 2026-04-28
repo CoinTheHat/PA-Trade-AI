@@ -119,6 +119,7 @@
         ]
     },
     "tp1_cap_r": 0.8,
+    "tp_mid_cap_r": 1.5,
     "tp2_cap_r": 2.5,
     "pa_engine_min_score": 65,
     "_counter_trend_exempt": [

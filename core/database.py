@@ -139,6 +139,7 @@ _MIGRATION_SQL = """
 ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS confidence_breakdown JSONB;
 ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS ai_analysis JSONB;
 ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS chart_data BYTEA;
+ALTER TABLE tracked_signals ADD COLUMN IF NOT EXISTS tp_mid_hit_at TIMESTAMPTZ;
 ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS take_profit JSONB;
 ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS outcome TEXT DEFAULT 'pending';
 ALTER TABLE filtered_signals ADD COLUMN IF NOT EXISTS outcome_at TIMESTAMPTZ;

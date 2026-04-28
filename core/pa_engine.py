@@ -559,12 +559,14 @@ class PAEngine:
     # ── TP Cap ──────────────────────────────────────────────────────
 
     def _cap_take_profits(self, m: ConceptMatch, ltf: str = "15m") -> None:
-        """Cap TP1/TP2 at configurable R multiples.
+        """Cap TP1/TP_mid/TP_final at configurable R multiples (3-TP system).
 
-        TP1: nearest DOL target, capped at tp1_cap_r (default 1.2R).
-              If DOL < cap → keep DOL. If DOL > cap → cap.
-        TP2: first DOL/S/R beyond TP1, capped at tp2_cap_r (default 4.0R).
-        Recalculates risk_reward after adjustment.
+        TP1:      nearest DOL, capped at tp1_cap_r (default 0.8R) — 1/3 size partial
+        TP_mid:   FIXED at tp_mid_cap_r (default 1.5R) — 1/3 size partial
+        TP_final: first DOL/S/R beyond TP1, capped at tp2_cap_r (default 2.5R) — last 1/3
+
+        Returns m.take_profit = [tp1, tp_mid, tp_final] (3 elements)
+        Risk_reward calculated from TP_final distance.
         """
         if not m.take_profit or m.stop_loss == 0 or m.entry_price == 0:
             return
@@ -627,18 +629,39 @@ class PAEngine:
                 m.concept_name, raw_tp1_r, tp1_max_r, ltf,
             )
 
-        m.take_profit = [tp1, tp2]
+        # ── TP_mid (3-TP system, 2026-04-29) ──
+        # FIXED 1.5R intermediate level between TP1 and TP_final.
+        # Captures profit before MM fade at TP_final (resistance/support tagging behavior).
+        tp_mid_r = self.config.get("tp_mid_cap_r", 1.5)
+        if is_long:
+            tp_mid = round(m.entry_price + risk * tp_mid_r, 8)
+        else:
+            tp_mid = round(m.entry_price - risk * tp_mid_r, 8)
 
-        # Safety: guarantee exactly 2 TPs
+        # Edge case: if tp2 (TP_final) < tp_mid, skip TP_mid (fall back to 2-TP).
+        # Should never happen given min_rr=2.0 filter, but safety check.
+        tp_final_r = abs(tp2 - m.entry_price) / risk
+        if tp_final_r < tp_mid_r + 0.05:
+            # TP_final too close to or below TP_mid — use 2-TP layout
+            m.take_profit = [tp1, tp2]
+            logger.warning(
+                "TP_3TP_SKIP: %s TP_final %.2fR <= TP_mid %.2fR — using 2-TP fallback",
+                m.concept_name, tp_final_r, tp_mid_r,
+            )
+        else:
+            m.take_profit = [tp1, tp_mid, tp2]
+
+        # Safety: guarantee at least 2 TPs (3 normally, 2 in edge case)
         if len(m.take_profit) < 2:
             tp1_safe = round(m.entry_price + risk * 0.8 * (1 if is_long else -1), 8)
-            tp2_safe = round(m.entry_price + risk * 2.5 * (1 if is_long else -1), 8)
-            m.take_profit = [tp1_safe, tp2_safe]
-            logger.warning("TP_SAFETY: %s forced 2 TPs (was %d)", m.concept_name, len(m.take_profit))
+            tp_mid_safe = round(m.entry_price + risk * 1.5 * (1 if is_long else -1), 8)
+            tp_final_safe = round(m.entry_price + risk * 2.5 * (1 if is_long else -1), 8)
+            m.take_profit = [tp1_safe, tp_mid_safe, tp_final_safe]
+            logger.warning("TP_SAFETY: %s forced 3 TPs (was %d)", m.concept_name, len(m.take_profit))
 
-        # RR = TP2 distance (setup quality measure), TP1 is just partial close
-        tp2_rr_val = abs(tp2 - m.entry_price) / risk
-        m.risk_reward = round(tp2_rr_val, 2)
+        # RR = TP_final distance (setup quality measure), TP1/TP_mid are partial closes
+        tp_final_rr_val = abs(tp2 - m.entry_price) / risk
+        m.risk_reward = round(tp_final_rr_val, 2)
 
     # ── Limit Zone Collection (for /analyze) ─────────────────────────
 

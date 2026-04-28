@@ -817,8 +817,10 @@ class TelegramBot:
         if isinstance(tp_list, str):
             import json as _json
             tp_list = _json.loads(tp_list)
+        # 3-TP system: TP_final is always last element (was tp_list[1] in 2-TP)
         tp1 = float(tp_list[0]) if tp_list and len(tp_list) >= 1 else None
-        tp2 = float(tp_list[1]) if tp_list and len(tp_list) >= 2 else None
+        tp_mid = float(tp_list[1]) if tp_list and len(tp_list) >= 3 else None  # 3-TP only
+        tp2 = float(tp_list[-1]) if tp_list and len(tp_list) >= 1 else None  # = tp_final
         direction = row["direction"]
 
         # Fetch exchange position to get actual amount
@@ -840,6 +842,8 @@ class TelegramBot:
             symbol=pair,
             tp1=tp1,
             tp2=tp2,
+            tp_mid=tp_mid,    # 3-TP: 1.5R intermediate (None for legacy 2-TP signals)
+            tp_final=tp2,     # 3-TP: same as tp2 (last element)
             original_amount=amount,
             initial_sl=sl,
             sl_order_id="",  # Empty → Phase 0 will place

@@ -281,6 +281,8 @@ class PositionManager:
         self, symbol: str,
         tp1: float | None = None,
         tp2: float | None = None,
+        tp_mid: float | None = None,
+        tp_final: float | None = None,
         original_amount: float = 0.0,
         initial_sl: float = 0.0,
         sl_order_id: str = "",
@@ -290,22 +292,37 @@ class PositionManager:
     ) -> None:
         """Register a new trade for lifecycle tracking.
 
+        2026-04-29: Added 3-TP support (tp_mid + tp_final).
+        - Legacy 2-TP: pass tp2 only (tp_mid=None) — old TP1→TP2 flow
+        - 3-TP: pass tp_mid (1.5R) + tp_final (mevcut TP2, 2.5R cap) — TP1→TP_mid→TP_final flow
+
         Resets any stale state from previous trades on the same symbol.
         Called by the scanner/main loop after OrderManager.execute_signal().
         """
+        # Backward-compat: if only tp2 provided, treat as legacy 2-TP
+        if tp_final is None and tp2 is not None:
+            tp_final = tp2
+        if tp2 is None and tp_final is not None:
+            tp2 = tp_final  # alias
+
         self._trail_state[symbol] = {
             "tp1": tp1,
-            "tp2": tp2,
+            "tp_mid": tp_mid,        # 3-TP: 1.5R intermediate (None for legacy 2-TP)
+            "tp_final": tp_final,    # 3-TP: final target (= old tp2)
+            "tp2": tp2,              # backward-compat alias = tp_final
             "original_amount": original_amount,
             "initial_sl": initial_sl,
             "tp1_taken": False,
+            "tp_mid_taken": False,   # 3-TP: True after TP_mid fills
             "be_moved": False,
             "trail_active": False,
             "trail_price": 0.0,
             "breakeven_moved": False,
             "sl_order_id": sl_order_id,
             "tp1_order_id": tp1_order_id,
-            "tp2_order_id": "",
+            "tp_mid_order_id": "",   # 3-TP: TP_mid plan order ID
+            "tp_final_order_id": "", # 3-TP: TP_final plan order ID (placed after TP_mid fills)
+            "tp2_order_id": "",      # backward-compat alias
             "entry_price": entry_price,
             "direction": direction,
         }
@@ -759,79 +776,269 @@ class PositionManager:
                     else:
                         await self._notify(f"🚨 {symbol}: BE SL fail, initial_sl YOK — MANUEL KORU!")
 
-            # Place TP2 plan order for remaining 2/3 — 3 retries
-            tp2 = trail.get("tp2")
-            if tp2 and hasattr(self.exchange, "create_plan_order"):
-                # Safety shave: reduce TP2 amount by 0.1% then round down to exchange
-                # precision. Avoids "position is insufficient" from rounding drift
-                # (e.g. exchange internal 8.59998 vs displayed 8.6000 → TP2 8.6 rejected).
-                # pos_loss BE SL already bypasses slot competition, this is belt-and-suspenders.
-                tp2_amount = remaining_amount * 0.999
+            # ── 3-TP system (2026-04-29): place TP_mid (1/3 size) instead of full TP2 ──
+            # Legacy 2-TP fallback: if tp_mid is None, place TP2 with 2/3 size (old behavior).
+            tp_mid = trail.get("tp_mid")
+            tp_final = trail.get("tp_final") or trail.get("tp2")
+            is_3tp = tp_mid is not None  # True for 3-TP signals
+
+            if is_3tp:
+                # 3-TP: split remaining 2/3 into 2 legs of 1/3 each
+                # Place ONLY TP_mid now (1/3 size at 1.5R). TP_final placed AFTER TP_mid fills.
+                tp_target_price = tp_mid
+                tp_amount = remaining_amount * 0.5 * 0.999  # half of remaining (= 1/3 of original) with safety shave
+                tp_label = "TP_MID"
+                trail_id_field = "tp_mid_order_id"
+            else:
+                # Legacy 2-TP: full remaining size at TP_final
+                tp_target_price = tp_final
+                tp_amount = remaining_amount * 0.999
+                tp_label = "TP2"
+                trail_id_field = "tp2_order_id"
+
+            if tp_target_price and hasattr(self.exchange, "create_plan_order"):
                 try:
-                    tp2_amount = float(self.exchange.exchange.amount_to_precision(symbol, tp2_amount))
+                    tp_amount = float(self.exchange.exchange.amount_to_precision(symbol, tp_amount))
                 except Exception as _ae:
-                    logger.warning("amount_to_precision failed for %s: %s — using raw %.6f", symbol, _ae, tp2_amount)
-                if tp2_amount <= 0:
-                    tp2_amount = remaining_amount  # fallback if rounding wiped it
-                tp2_ok = False
-                for tp2_attempt in range(3):
+                    logger.warning("amount_to_precision failed for %s: %s — using raw %.6f", symbol, _ae, tp_amount)
+                if tp_amount <= 0:
+                    tp_amount = remaining_amount  # fallback if rounding wiped it
+                tp_ok = False
+                for tp_attempt in range(3):
                     await asyncio.sleep(0.5)  # Rate limit
                     try:
-                        tp2_result = await self.exchange.create_limit_reduce_order(
+                        tp_result = await self.exchange.create_limit_reduce_order(
                             symbol=symbol,
                             side=close_side,
-                            amount=tp2_amount,
-                            price=tp2,
+                            amount=tp_amount,
+                            price=tp_target_price,
                         )
-                        if tp2_result.order_id and tp2_result.status != "failed":
-                            trail["tp2_order_id"] = tp2_result.order_id
-                            actions_taken.append(f"TP2 limit @ {tp2:.4f} ({tp2_result.order_id[:8]})")
-                            tp2_ok = True
+                        if tp_result.order_id and tp_result.status != "failed":
+                            trail[trail_id_field] = tp_result.order_id
+                            actions_taken.append(f"{tp_label} limit @ {tp_target_price:.4f} ({tp_result.order_id[:8]})")
+                            tp_ok = True
                             break
-                        logger.warning("TP2 limit attempt %d failed for %s", tp2_attempt + 1, symbol)
+                        logger.warning("%s limit attempt %d failed for %s", tp_label, tp_attempt + 1, symbol)
                     except Exception as e:
-                        logger.warning("TP2 plan attempt %d error for %s: %s", tp2_attempt + 1, symbol, e)
-                if not tp2_ok:
-                    logger.error("TP2 plan FAILED 3x for %s — will retry next cycle", symbol)
-                    await self._notify(f"⚠️ {symbol}: TP2 emri başarısız — sonraki cycle'da tekrar denenecek")
+                        logger.warning("%s plan attempt %d error for %s: %s", tp_label, tp_attempt + 1, symbol, e)
+                if not tp_ok:
+                    logger.error("%s plan FAILED 3x for %s — will retry next cycle", tp_label, symbol)
+                    await self._notify(f"⚠️ {symbol}: {tp_label} emri başarısız — sonraki cycle'da tekrar denenecek")
 
-            await self._notify(
-                f"✅ TP1 Hit: {symbol} | 1/3 kapatıldı | R: {r_multiple:.1f}\n"
-                f"SL → entry ({be_price:.4f}) BE\n"
-                f"TP2 plan {'✅' if trail.get('tp2_order_id') else '❌'}"
-            )
-            logger.info(
-                "TP1 plan filled for %s | BE SL=%s | TP2=%s",
-                symbol, trail.get("sl_order_id", ""), trail.get("tp2_order_id", ""),
-            )
+            placed_id = trail.get(trail_id_field, "")
+            if is_3tp:
+                await self._notify(
+                    f"✅ TP1 Hit: {symbol} | 1/3 kapatıldı | R: {r_multiple:.1f}\n"
+                    f"SL → entry ({be_price:.4f}) BE\n"
+                    f"TP_mid (1.5R) plan {'✅' if placed_id else '❌'} — TP_final 1.5R sonrası eklenecek"
+                )
+                logger.info(
+                    "TP1 plan filled for %s [3-TP] | BE SL=%s | TP_mid=%s",
+                    symbol, trail.get("sl_order_id", ""), placed_id,
+                )
+            else:
+                await self._notify(
+                    f"✅ TP1 Hit: {symbol} | 1/3 kapatıldı | R: {r_multiple:.1f}\n"
+                    f"SL → entry ({be_price:.4f}) BE\n"
+                    f"TP2 plan {'✅' if placed_id else '❌'}"
+                )
+                logger.info(
+                    "TP1 plan filled for %s [2-TP legacy] | BE SL=%s | TP2=%s",
+                    symbol, trail.get("sl_order_id", ""), placed_id,
+                )
             self._save_trail_state()
 
-        # ── Phase 1.5: TP2 retry — after TP1 taken but TP2 order missing ──
+        # ── Phase 1.5: TP_mid/TP2 retry — after TP1 taken but profit order missing ──
+        is_3tp_state = trail.get("tp_mid") is not None
+        retry_needed = False
+        retry_price = None
+        retry_amount_factor = 1.0  # of pos.amount
+        retry_id_field = ""
+        retry_label = ""
+
+        if is_3tp_state:
+            # 3-TP: retry TP_mid (1.5R, 1/2 of remaining = 1/3 of original) only if TP_mid still pending
+            if (
+                trail.get("tp1_taken") and not trail.get("tp_mid_taken")
+                and not trail.get("tp_mid_order_id")
+                and trail.get("tp_mid")
+                and hasattr(self.exchange, "create_plan_order")
+            ):
+                retry_needed = True
+                retry_price = trail["tp_mid"]
+                retry_amount_factor = 0.5  # half of remaining
+                retry_id_field = "tp_mid_order_id"
+                retry_label = "TP_MID"
+        else:
+            # Legacy 2-TP: retry TP2 (full remaining)
+            if (
+                trail.get("tp1_taken")
+                and not trail.get("tp2_order_id")
+                and trail.get("tp2")
+                and hasattr(self.exchange, "create_plan_order")
+            ):
+                retry_needed = True
+                retry_price = trail["tp2"]
+                retry_amount_factor = 1.0
+                retry_id_field = "tp2_order_id"
+                retry_label = "TP2"
+
+        if retry_needed:
+            close_side_t = "sell" if trail.get("direction", pos.side) == "long" else "buy"
+            remaining_t = pos.amount * retry_amount_factor
+            if remaining_t > 0:
+                try:
+                    remaining_t = float(self.exchange.exchange.amount_to_precision(symbol, remaining_t))
+                except Exception:
+                    pass
+                if remaining_t > 0:
+                    try:
+                        retry_result = await self.exchange.create_limit_reduce_order(
+                            symbol=symbol,
+                            side=close_side_t,
+                            amount=remaining_t,
+                            price=retry_price,
+                        )
+                        if retry_result.order_id and retry_result.status != "failed":
+                            trail[retry_id_field] = retry_result.order_id
+                            actions_taken.append(f"{retry_label} retry placed ({retry_result.order_id[:8]})")
+                            logger.info("%s retry placed for %s: %s", retry_label, symbol, retry_result.order_id)
+                            self._save_trail_state()
+                        else:
+                            logger.warning("%s retry failed for %s — will retry next cycle", retry_label, symbol)
+                    except Exception as _re:
+                        logger.warning("%s retry exception for %s: %s", retry_label, symbol, _re)
+
+        # ── Phase 1.7 (3-TP only): TP_mid fill detection → place TP_final ──
+        # After TP1 already taken, watch for TP_mid (1.5R) to fill.
+        # When TP_mid fills, place TP_final plan order for the last 1/3.
+        # SL stays at BE (entry).
         if (
-            trail.get("tp1_taken")
-            and not trail.get("tp2_order_id")
-            and trail.get("tp2")
+            is_3tp_state
+            and trail.get("tp1_taken")
+            and not trail.get("tp_mid_taken")
+            and trail.get("tp_mid_order_id")
+        ):
+            tp_mid_price = trail.get("tp_mid")
+            direction_p = trail.get("direction", pos.side)
+            tp_mid_filled = False
+
+            # Price-gate detection (matches TP1 logic): mark price crossed TP_mid
+            if tp_mid_price and current_price > 0:
+                price_hit = (
+                    (direction_p == "long" and current_price >= tp_mid_price)
+                    or (direction_p == "short" and current_price <= tp_mid_price)
+                )
+                if price_hit:
+                    logger.info(
+                        "TP_MID price hit for %s: mark=%.6f crossed tp_mid=%.6f",
+                        symbol, current_price, tp_mid_price,
+                    )
+                    tp_mid_filled = True
+                    # Cancel any pending TP_mid limit order
+                    tp_mid_id = trail.get("tp_mid_order_id")
+                    if tp_mid_id:
+                        try:
+                            ccxt_ex = getattr(self.exchange, "exchange", None)
+                            if ccxt_ex is not None:
+                                await ccxt_ex.cancel_order(tp_mid_id, symbol)
+                                logger.debug("TP_MID order %s cancelled after price gate", tp_mid_id[:8])
+                        except Exception:
+                            pass
+
+            # Fallback: legacy order check
+            if not tp_mid_filled and trail.get("tp_mid_order_id"):
+                tp_mid_filled = await self._is_plan_order_filled(symbol, trail["tp_mid_order_id"], pos)
+
+            if tp_mid_filled:
+                trail["tp_mid_taken"] = True
+                actions_taken.append("TP_MID filled (1/3 closed @ 1.5R)")
+                self._save_trail_state()
+
+                # Place TP_final plan order for the LAST 1/3 (= current pos.amount after TP_mid fill)
+                tp_final_price = trail.get("tp_final") or trail.get("tp2")
+                if tp_final_price and hasattr(self.exchange, "create_plan_order"):
+                    try:
+                        fresh = await self.exchange.get_open_positions(symbol)
+                        fresh_pos = fresh[0] if fresh else None
+                    except Exception:
+                        fresh_pos = pos
+                    if fresh_pos and fresh_pos.amount > 0:
+                        close_side_f = "sell" if direction_p == "long" else "buy"
+                        tp_final_amount = fresh_pos.amount * 0.999
+                        try:
+                            tp_final_amount = float(self.exchange.exchange.amount_to_precision(symbol, tp_final_amount))
+                        except Exception:
+                            pass
+                        if tp_final_amount <= 0:
+                            tp_final_amount = fresh_pos.amount
+
+                        tp_final_ok = False
+                        for tp_attempt in range(3):
+                            await asyncio.sleep(0.5)
+                            try:
+                                tp_final_result = await self.exchange.create_limit_reduce_order(
+                                    symbol=symbol,
+                                    side=close_side_f,
+                                    amount=tp_final_amount,
+                                    price=tp_final_price,
+                                )
+                                if tp_final_result.order_id and tp_final_result.status != "failed":
+                                    trail["tp_final_order_id"] = tp_final_result.order_id
+                                    trail["tp2_order_id"] = tp_final_result.order_id  # backward-compat alias
+                                    actions_taken.append(f"TP_FINAL limit @ {tp_final_price:.4f} ({tp_final_result.order_id[:8]})")
+                                    tp_final_ok = True
+                                    break
+                                logger.warning("TP_FINAL limit attempt %d failed for %s", tp_attempt + 1, symbol)
+                            except Exception as e:
+                                logger.warning("TP_FINAL plan attempt %d error for %s: %s", tp_attempt + 1, symbol, e)
+                        if not tp_final_ok:
+                            logger.error("TP_FINAL plan FAILED 3x for %s — will retry next cycle", symbol)
+                            await self._notify(f"⚠️ {symbol}: TP_FINAL emri başarısız — sonraki cycle'da tekrar denenecek")
+                        else:
+                            await self._notify(
+                                f"✅ TP_MID Hit: {symbol} | 1/3 daha kapatıldı @ 1.5R | R: {r_multiple:.1f}\n"
+                                f"SL hala BE\n"
+                                f"TP_FINAL plan ✅ ({tp_final_price:.4f})"
+                            )
+                            logger.info(
+                                "TP_MID filled for %s | TP_FINAL=%s",
+                                symbol, trail.get("tp_final_order_id", ""),
+                            )
+                self._save_trail_state()
+
+        # ── Phase 1.8 (3-TP only): TP_final retry — after TP_mid taken but TP_final missing ──
+        if (
+            is_3tp_state
+            and trail.get("tp_mid_taken")
+            and not trail.get("tp_final_order_id")
+            and (trail.get("tp_final") or trail.get("tp2"))
             and hasattr(self.exchange, "create_plan_order")
         ):
             close_side_t = "sell" if trail.get("direction", pos.side) == "long" else "buy"
             remaining_t = pos.amount
+            tp_final_price = trail.get("tp_final") or trail.get("tp2")
             if remaining_t > 0:
                 try:
-                    tp2_retry = await self.exchange.create_limit_reduce_order(
-                        symbol=symbol,
-                        side=close_side_t,
-                        amount=remaining_t,
-                        price=trail["tp2"],
-                    )
-                    if tp2_retry.order_id and tp2_retry.status != "failed":
-                        trail["tp2_order_id"] = tp2_retry.order_id
-                        actions_taken.append(f"TP2 retry placed ({tp2_retry.order_id[:8]})")
-                        logger.info("TP2 retry placed for %s: %s", symbol, tp2_retry.order_id)
-                        self._save_trail_state()
-                    else:
-                        logger.warning("TP2 retry failed for %s — will retry next cycle", symbol)
-                except Exception as _tp2re:
-                    logger.warning("TP2 retry exception for %s: %s", symbol, _tp2re)
+                    remaining_t = float(self.exchange.exchange.amount_to_precision(symbol, remaining_t))
+                except Exception:
+                    pass
+                if remaining_t > 0:
+                    try:
+                        tp_final_retry = await self.exchange.create_limit_reduce_order(
+                            symbol=symbol,
+                            side=close_side_t,
+                            amount=remaining_t,
+                            price=tp_final_price,
+                        )
+                        if tp_final_retry.order_id and tp_final_retry.status != "failed":
+                            trail["tp_final_order_id"] = tp_final_retry.order_id
+                            trail["tp2_order_id"] = tp_final_retry.order_id  # backward-compat
+                            actions_taken.append(f"TP_FINAL retry placed ({tp_final_retry.order_id[:8]})")
+                            logger.info("TP_FINAL retry placed for %s: %s", symbol, tp_final_retry.order_id)
+                            self._save_trail_state()
+                    except Exception as _tre:
+                        logger.warning("TP_FINAL retry exception for %s: %s", symbol, _tre)
 
         # ── Phase 2: TP2 / SL handled by exchange plan orders ──
         # No polling needed — exchange executes them automatically.

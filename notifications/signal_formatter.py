@@ -157,7 +157,8 @@ def format_signal(signal: Signal) -> tuple[str, InlineKeyboardMarkup]:
 
     entry_p = _fmt_price(signal.entry_price)
     sl_p = _fmt_price(signal.stop_loss)
-    tp_for_rr = signal.take_profit[min(1, len(signal.take_profit) - 1)] if signal.take_profit else 0
+    # 3-TP: TP_final is always last element (= setup quality measure)
+    tp_for_rr = signal.take_profit[-1] if signal.take_profit else 0
     rr = _calc_rr(signal.entry_price, signal.stop_loss, tp_for_rr) if signal.take_profit else 0
 
     # SL percentage
@@ -416,9 +417,9 @@ def format_confirmation(
     else:
         liq_price = signal.entry_price * (1 + (1 / leverage) * 0.9)
 
-    # Expected PnL: 50% closes at TP1, 50% closes at TP2
+    # Expected PnL: TP1 (1/3 close) vs TP_final (last element, full target)
     tp1 = signal.take_profit[0] if signal.take_profit else signal.entry_price
-    tp2 = signal.take_profit[1] if signal.take_profit and len(signal.take_profit) > 1 else tp1
+    tp2 = signal.take_profit[-1] if signal.take_profit and len(signal.take_profit) >= 1 else tp1
     if signal.direction == "long":
         tp1_pnl_pct = ((tp1 - signal.entry_price) / signal.entry_price) * 100 * leverage
         tp2_pnl_pct = ((tp2 - signal.entry_price) / signal.entry_price) * 100 * leverage

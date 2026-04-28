@@ -1909,7 +1909,8 @@ class MarketScanner:
             _pos_size = 300.0
             _loss_amt = _pos_size * (_s1_risk_pct / 100)
             _tp1_pct = abs(_s1.take_profit[0] - _s1_entry) / _s1_entry * 100 if _s1.take_profit else 0
-            _tp2_pct = abs(_s1.take_profit[1] - _s1_entry) / _s1_entry * 100 if len(_s1.take_profit) > 1 else 0
+            # 3-TP: TP_final is always last element
+            _tp2_pct = abs(_s1.take_profit[-1] - _s1_entry) / _s1_entry * 100 if len(_s1.take_profit) > 1 else 0
 
             lines.extend([
                 f"\U0001f4b0 <b>\u00d6rnek Hesap ($100 / 3x kald\u0131ra\u00e7):</b>",
@@ -1934,7 +1935,8 @@ class MarketScanner:
                     if lz.take_profit:
                         _lz_tp_str = f"TP1: {_fmt_price(lz.take_profit[0])}"
                         if len(lz.take_profit) > 1:
-                            _lz_tp_str += f" | TP2: {_fmt_price(lz.take_profit[1])}"
+                            # 3-TP: TP_final is last element
+                            _lz_tp_str += f" | TP2: {_fmt_price(lz.take_profit[-1])}"
                     lines.append(
                         f"\u2022 {lz.label} | {_lz_dir} | "
                         f"Giri\u015f: {_fmt_price(lz.entry_price)} | "
@@ -2027,7 +2029,8 @@ class MarketScanner:
                     if lz.take_profit:
                         _lz_tp_str = f"TP1: {_fmt_price(lz.take_profit[0])}"
                         if len(lz.take_profit) > 1:
-                            _lz_tp_str += f" | TP2: {_fmt_price(lz.take_profit[1])}"
+                            # 3-TP: TP_final is last element
+                            _lz_tp_str += f" | TP2: {_fmt_price(lz.take_profit[-1])}"
                     lines.append(
                         f"\u2022 {lz.label} | {_lz_dir} | "
                         f"Giri\u015f: {_fmt_price(lz.entry_price)} | "
@@ -2590,8 +2593,8 @@ class MarketScanner:
 
                 # Re-validate R:R at trigger price (entry drifted from analysis)
                 from core.risk_manager import calculate_rr
-                tp_idx = min(1, len(setup.take_profit) - 1) if setup.take_profit else 0
-                tp_for_rr = setup.take_profit[tp_idx] if setup.take_profit else price
+                # 3-TP: TP_final is always last element (= setup quality measure)
+                tp_for_rr = setup.take_profit[-1] if setup.take_profit else price
                 live_rr = calculate_rr(price, setup.stop_loss, tp_for_rr)
                 min_rr = (self.risk_config or {}).get("min_risk_reward", 2.0)
                 if live_rr < min_rr:
@@ -3074,6 +3077,8 @@ class MarketScanner:
                             signal.pair,
                             tp1=result.raw.get("_tp1"),
                             tp2=result.raw.get("_tp2"),
+                            tp_mid=result.raw.get("_tp_mid"),       # 3-TP: 1.5R intermediate
+                            tp_final=result.raw.get("_tp_final"),   # 3-TP: signal TP2 (cap 2.5R)
                             original_amount=result.raw.get("_original_amount", 0.0),
                             initial_sl=result.raw.get("_initial_sl", 0.0),
                             sl_order_id=result.raw.get("_sl_order_id", ""),
@@ -3144,7 +3149,8 @@ class MarketScanner:
 
         _fmt = lambda p: f"${p:.6f}" if p < 0.01 else f"${p:.4f}" if p < 1 else f"${p:.2f}"
         tp1 = signal.take_profit[0] if signal.take_profit else 0
-        tp2 = signal.take_profit[1] if signal.take_profit and len(signal.take_profit) > 1 else tp1
+        # 3-TP: TP_final is always last element (was tp_list[1] in 2-TP)
+        tp2 = signal.take_profit[-1] if signal.take_profit and len(signal.take_profit) >= 1 else tp1
 
         msg = (
             f"\U0001f916 <b>Auto-Trade {status}</b>\n\n"

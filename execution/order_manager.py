@@ -64,8 +64,16 @@ class OrderManager:
         direction = signal.direction
         entry_price = signal.entry_price
         stop_loss = signal.stop_loss
+        # 3-TP system (2026-04-29): take_profit may be [tp1, tp_mid, tp_final] (3 elements)
+        # or legacy [tp1, tp2] (2 elements). TP_final is always the LAST element.
         tp1 = signal.take_profit[0] if signal.take_profit else None
-        tp2 = signal.take_profit[1] if signal.take_profit and len(signal.take_profit) > 1 else None
+        tp_final = signal.take_profit[-1] if signal.take_profit and len(signal.take_profit) >= 1 else None
+        if signal.take_profit and len(signal.take_profit) >= 3:
+            tp_mid = signal.take_profit[1]  # 3-TP: middle target
+        else:
+            tp_mid = None  # 2-TP legacy
+        # Backward-compat alias for downstream code that still says "tp2"
+        tp2 = tp_final
 
         # 1. Set leverage — MUST succeed before placing order
         try:
@@ -276,7 +284,9 @@ class OrderManager:
         if result.raw is None:
             result.raw = {}
         result.raw["_tp1"] = tp1
-        result.raw["_tp2"] = tp2
+        result.raw["_tp_mid"] = tp_mid  # 3-TP: middle target (1.5R), None if legacy 2-TP
+        result.raw["_tp_final"] = tp_final
+        result.raw["_tp2"] = tp2  # backward-compat alias = tp_final
         result.raw["_original_amount"] = actual_amount if entry_filled else amount
         result.raw["_initial_sl"] = signal.stop_loss
         result.raw["_all_tps"] = list(signal.take_profit) if signal.take_profit else []

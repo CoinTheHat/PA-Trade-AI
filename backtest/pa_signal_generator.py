@@ -167,8 +167,8 @@ async def pa_signal_generator(
     # The backtester already tracks PnL, equity curve, and drawdown independently.
     skip_risk_gate = config.get("_backtest_mode", False)
     if account_state and not force_entry and not skip_risk_gate:
-        rr_idx = min(1, len(signal.take_profit) - 1) if signal.take_profit else 0
-        tp_for_gate = signal.take_profit[rr_idx] if signal.take_profit else signal.entry_price
+        # 3-TP: TP_final is always last element (= setup quality measure)
+        tp_for_gate = signal.take_profit[-1] if signal.take_profit else signal.entry_price
         tv = validate_trade(
             entry_price=signal.entry_price,
             stop_loss=signal.stop_loss,

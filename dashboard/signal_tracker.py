@@ -215,7 +215,7 @@ class SignalTracker:
 
         try:
             active = await self.db.fetch(
-                "SELECT * FROM tracked_signals WHERE status IN ('active', 'tp1_hit', 'shadow', 'shadow_tp1') ORDER BY signal_time DESC"
+                "SELECT * FROM tracked_signals WHERE status IN ('active', 'tp1_hit', 'tp_mid_hit', 'shadow', 'shadow_tp1', 'shadow_tp_mid') ORDER BY signal_time DESC"
             )
         except Exception as e:
             logger.error("Failed to fetch active signals: %s", e)
@@ -279,30 +279,53 @@ class SignalTracker:
                 # SL LAST. If the ticker currently shows SL territory but TP1
                 # was actually touched earlier, the candle-based check (primary
                 # path) will catch it on the next cycle when OHLCV is available.
+                # 3-TP system: tp_list = [tp1, tp_mid, tp_final] (3 elements) or legacy [tp1, tp2] (2)
+                is_3tp_sig = len(tp_list) >= 3
+                tp_mid_p = tp_list[1] if is_3tp_sig else None
+                tp_final_p = tp_list[-1] if tp_list else None  # always last element
+
                 if direction == "long":
-                    if status == "tp1_hit" and len(tp_list) >= 2 and price >= tp_list[1]:
-                        logger.info("TICKER_TP2 #%s %s LONG: price=%.8f >= tp2=%.8f", sig["id"], pair, price, tp_list[1])
+                    # 3-TP: tp_mid_hit → tp2_hit (final)
+                    if is_3tp_sig and status == "tp_mid_hit" and price >= tp_final_p:
+                        logger.info("TICKER_TP2 #%s %s LONG (3-TP): price=%.8f >= tp_final=%.8f", sig["id"], pair, price, tp_final_p)
+                        await self._mark_tp_hit(sig, 2, datetime.now(timezone.utc), tp_final_p)
+                    # 3-TP: tp1_hit → tp_mid_hit
+                    elif is_3tp_sig and status == "tp1_hit" and price >= tp_mid_p:
+                        logger.info("TICKER_TPMID #%s %s LONG (3-TP): price=%.8f >= tp_mid=%.8f", sig["id"], pair, price, tp_mid_p)
+                        await self._mark_tp_mid_hit(sig, datetime.now(timezone.utc), tp_mid_p)
+                    # Legacy 2-TP: tp1_hit → tp2_hit
+                    elif (not is_3tp_sig) and status == "tp1_hit" and len(tp_list) >= 2 and price >= tp_list[1]:
+                        logger.info("TICKER_TP2 #%s %s LONG (2-TP): price=%.8f >= tp2=%.8f", sig["id"], pair, price, tp_list[1])
                         await self._mark_tp_hit(sig, 2, datetime.now(timezone.utc), tp_list[1])
                     elif status == "active" and tp_list and price >= tp_list[0]:
                         logger.info("TICKER_TP1 #%s %s LONG: price=%.8f >= tp1=%.8f", sig["id"], pair, price, tp_list[0])
                         await self._mark_tp_hit(sig, 1, datetime.now(timezone.utc), tp_list[0])
-                    elif status == "tp1_hit" and price <= entry * 0.9999:
+                    elif status in ("tp1_hit", "tp_mid_hit") and price <= entry * 0.9999:
                         be_live = entry * 0.9999
-                        logger.info("TICKER_BE #%s %s LONG: price=%.8f <= be=%.8f (entry*0.9999, live mirror)", sig["id"], pair, price, be_live)
+                        logger.info("TICKER_BE #%s %s LONG: price=%.8f <= be=%.8f (entry*0.9999, status=%s)", sig["id"], pair, price, be_live, status)
                         await self._mark_breakeven(sig, datetime.now(timezone.utc))
                     elif status == "active" and price <= sl:
                         logger.info("TICKER_SL #%s %s LONG: price=%.8f <= sl=%.8f", sig["id"], pair, price, sl)
                         await self._mark_sl_hit(sig, datetime.now(timezone.utc), sl)
                 else:
-                    if status == "tp1_hit" and len(tp_list) >= 2 and price <= tp_list[1]:
-                        logger.info("TICKER_TP2 #%s %s SHORT: price=%.8f <= tp2=%.8f", sig["id"], pair, price, tp_list[1])
+                    # 3-TP: tp_mid_hit → tp2_hit (final)
+                    if is_3tp_sig and status == "tp_mid_hit" and price <= tp_final_p:
+                        logger.info("TICKER_TP2 #%s %s SHORT (3-TP): price=%.8f <= tp_final=%.8f", sig["id"], pair, price, tp_final_p)
+                        await self._mark_tp_hit(sig, 2, datetime.now(timezone.utc), tp_final_p)
+                    # 3-TP: tp1_hit → tp_mid_hit
+                    elif is_3tp_sig and status == "tp1_hit" and price <= tp_mid_p:
+                        logger.info("TICKER_TPMID #%s %s SHORT (3-TP): price=%.8f <= tp_mid=%.8f", sig["id"], pair, price, tp_mid_p)
+                        await self._mark_tp_mid_hit(sig, datetime.now(timezone.utc), tp_mid_p)
+                    # Legacy 2-TP
+                    elif (not is_3tp_sig) and status == "tp1_hit" and len(tp_list) >= 2 and price <= tp_list[1]:
+                        logger.info("TICKER_TP2 #%s %s SHORT (2-TP): price=%.8f <= tp2=%.8f", sig["id"], pair, price, tp_list[1])
                         await self._mark_tp_hit(sig, 2, datetime.now(timezone.utc), tp_list[1])
                     elif status == "active" and tp_list and price <= tp_list[0]:
                         logger.info("TICKER_TP1 #%s %s SHORT: price=%.8f <= tp1=%.8f", sig["id"], pair, price, tp_list[0])
                         await self._mark_tp_hit(sig, 1, datetime.now(timezone.utc), tp_list[0])
-                    elif status == "tp1_hit" and price >= entry * 1.0001:
+                    elif status in ("tp1_hit", "tp_mid_hit") and price >= entry * 1.0001:
                         be_live = entry * 1.0001
-                        logger.info("TICKER_BE #%s %s SHORT: price=%.8f >= be=%.8f (entry*1.0001, live mirror)", sig["id"], pair, price, be_live)
+                        logger.info("TICKER_BE #%s %s SHORT: price=%.8f >= be=%.8f (status=%s)", sig["id"], pair, price, be_live, status)
                         await self._mark_breakeven(sig, datetime.now(timezone.utc))
                     elif status == "active" and price >= sl:
                         logger.info("TICKER_SL #%s %s SHORT: price=%.8f >= sl=%.8f", sig["id"], pair, price, sl)
@@ -393,14 +416,35 @@ class SignalTracker:
 
             be_eligible = any_tp_hit and (tp1_hit_time is None or candle_time > tp1_hit_time)
 
+            is_3tp_sig = len(tp_list) >= 3
+
             if direction == "long":
                 # ── TP checks FIRST (same candle: TP before SL) ──
+                # 3-TP: tp_list[0]=TP1 → tp1_hit_at, [1]=TP_mid → tp_mid_hit_at, [2]=TP_final → tp2_hit_at
+                # 2-TP: tp_list[0]=TP1 → tp1_hit_at, [1]=TP2 → tp2_hit_at
                 for i, tp in enumerate(tp_list):
-                    col = f"tp{i+1}_hit_at"
+                    if is_3tp_sig and i == 1:
+                        col = "tp_mid_hit_at"
+                    elif is_3tp_sig and i == 2:
+                        col = "tp2_hit_at"
+                    else:
+                        col = f"tp{i+1}_hit_at"
+
                     if sig.get(col) is None and high >= tp:
-                        await self._mark_tp_hit(sig, i + 1, candle_time, tp)
-                        sig = dict(sig)
-                        sig[col] = candle_time
+                        if is_3tp_sig and i == 1:
+                            await self._mark_tp_mid_hit(sig, candle_time, tp)
+                            # update sig in-memory so _mark_breakeven sees status
+                            sig = dict(sig)
+                            sig["status"] = "tp_mid_hit"
+                            sig[col] = candle_time
+                        elif is_3tp_sig and i == 2:
+                            await self._mark_tp_hit(sig, 2, candle_time, tp)
+                            sig = dict(sig)
+                            sig[col] = candle_time
+                        else:
+                            await self._mark_tp_hit(sig, i + 1, candle_time, tp)
+                            sig = dict(sig)
+                            sig[col] = candle_time
                         any_tp_hit = True
                         tp1_hit_time = tp1_hit_time or candle_time
 
@@ -445,12 +489,29 @@ class SignalTracker:
 
             else:  # short
                 # ── TP checks FIRST ──
+                # 3-TP: tp_list[0]=TP1, [1]=TP_mid, [2]=TP_final
                 for i, tp in enumerate(tp_list):
-                    col = f"tp{i+1}_hit_at"
+                    if is_3tp_sig and i == 1:
+                        col = "tp_mid_hit_at"
+                    elif is_3tp_sig and i == 2:
+                        col = "tp2_hit_at"
+                    else:
+                        col = f"tp{i+1}_hit_at"
+
                     if sig.get(col) is None and low <= tp:
-                        await self._mark_tp_hit(sig, i + 1, candle_time, tp)
-                        sig = dict(sig)
-                        sig[col] = candle_time
+                        if is_3tp_sig and i == 1:
+                            await self._mark_tp_mid_hit(sig, candle_time, tp)
+                            sig = dict(sig)
+                            sig["status"] = "tp_mid_hit"
+                            sig[col] = candle_time
+                        elif is_3tp_sig and i == 2:
+                            await self._mark_tp_hit(sig, 2, candle_time, tp)
+                            sig = dict(sig)
+                            sig[col] = candle_time
+                        else:
+                            await self._mark_tp_hit(sig, i + 1, candle_time, tp)
+                            sig = dict(sig)
+                            sig[col] = candle_time
                         any_tp_hit = True
                         tp1_hit_time = tp1_hit_time or candle_time
 
@@ -505,12 +566,22 @@ class SignalTracker:
     async def _mark_tp_hit(self, sig: dict, tp_num: int, hit_time, tp_price: float) -> None:
         """Mark a TP level as hit. PnL in R terms.
 
-        TP1: 1/3 partial at TP1. PnL = tp1_r / 3.
-        TP2: 1/3 at TP1 + 2/3 at TP2. PnL = tp1_r/3 + tp2_r*2/3.
+        2-TP system:
+          TP1: 1/3 at TP1. PnL = tp1_r / 3.
+          TP2: 1/3 at TP1 + 2/3 at TP2. PnL = tp1_r/3 + tp2_r*2/3.
+
+        3-TP system (2026-04-29):
+          TP1: 1/3 at TP1. PnL = tp1_r / 3.
+          TP2 (= TP_final): 1/3 at TP1 + 1/3 at TP_mid + 1/3 at TP_final.
+                             PnL = tp1_r/3 + tp_mid_r/3 + tp_final_r/3.
         """
         entry = sig["entry_price"]
         sl = sig["stop_loss"]
         risk = abs(entry - sl)
+
+        tp_raw = sig["take_profit"]
+        tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
+        is_3tp = len(tp_list) >= 3
 
         if risk <= 0:
             pnl_pct = 0.0
@@ -518,13 +589,19 @@ class SignalTracker:
             tp1_r = min(abs(tp_price - entry) / risk, 0.8)
             pnl_pct = round(tp1_r / 3, 2)
         else:
-            # TP2: 1/3 at TP1 + 2/3 at TP2
-            tp_raw = sig["take_profit"]
-            tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
+            # tp_num == 2 means TP_final hit (last leg closes)
             tp1_price = tp_list[0] if tp_list else tp_price
             tp1_r = min(abs(tp1_price - entry) / risk, 0.8)
-            tp2_r = min(abs(tp_price - entry) / risk, 2.5)
-            pnl_pct = round(tp1_r / 3 + tp2_r * 2 / 3, 2)
+            if is_3tp:
+                # 3-TP: TP1 1/3 + TP_mid 1/3 + TP_final 1/3
+                tp_mid_price = tp_list[1]
+                tp_mid_r = min(abs(tp_mid_price - entry) / risk, 1.5)
+                tp_final_r = min(abs(tp_price - entry) / risk, 2.5)
+                pnl_pct = round(tp1_r / 3 + tp_mid_r / 3 + tp_final_r / 3, 2)
+            else:
+                # Legacy 2-TP: TP1 1/3 + TP2 2/3
+                tp2_r = min(abs(tp_price - entry) / risk, 2.5)
+                pnl_pct = round(tp1_r / 3 + tp2_r * 2 / 3, 2)
 
         col = f"tp{tp_num}_hit_at"
         is_shadow = getattr(self, "_is_shadow", False)
@@ -537,31 +614,90 @@ class SignalTracker:
                 hit_time, status_val, pnl_pct, tp_price, sig["id"],
             )
             prefix = "SHADOW " if is_shadow else ""
+            mode = "3-TP" if is_3tp else "2-TP"
             logger.info(
-                "%sSignal #%d %s: TP%d hit at %s (PnL: %.2f%%) | stop → %.4f (BE in memory)",
-                prefix, sig["id"], sig["pair"], tp_num, tp_price, pnl_pct, entry,
+                "%sSignal #%d %s [%s]: TP%d hit at %s (PnL: %.2f R)",
+                prefix, sig["id"], sig["pair"], mode, tp_num, tp_price, pnl_pct,
             )
         except Exception as e:
             logger.error("Failed to mark TP hit: %s", e)
 
-    async def _mark_breakeven(self, sig: dict, hit_time) -> None:
-        """Mark signal as breakeven — TP1 profit is kept, remaining closed at entry."""
+    async def _mark_tp_mid_hit(self, sig: dict, hit_time, tp_mid_price: float) -> None:
+        """Mark TP_mid (1.5R) as hit in 3-TP system.
+
+        After TP1 (1/3 at 0.8R) + TP_mid (1/3 at 1.5R) closed, last 1/3 still open
+        with SL at BE. PnL so far = tp1_r/3 + tp_mid_r/3 (~0.77R for 0.8/1.5).
+
+        Status transitions to 'tp_mid_hit' (or 'shadow_tp_mid' for paper).
+        """
         entry = sig["entry_price"]
+        sl = sig["stop_loss"]
+        risk = abs(entry - sl)
+
         tp_raw = sig["take_profit"]
         tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
 
-        # BE = TP1 was hit (1/3 partial closed), then price returned to entry.
-        # PnL in R: tp1_r / 3 (capped at 0.8R)
+        if risk <= 0:
+            pnl_pct = 0.0
+        else:
+            tp1_price = tp_list[0] if tp_list else entry
+            tp1_r = min(abs(tp1_price - entry) / risk, 0.8)
+            tp_mid_r = min(abs(tp_mid_price - entry) / risk, 1.5)
+            pnl_pct = round(tp1_r / 3 + tp_mid_r / 3, 2)
+
+        is_shadow = getattr(self, "_is_shadow", False)
+        status_val = "shadow_tp_mid" if is_shadow else "tp_mid_hit"
+        try:
+            await self.db.execute(
+                """UPDATE tracked_signals
+                   SET tp_mid_hit_at = $1, status = $2, pnl_pct = $3, exit_price = $4
+                   WHERE id = $5""",
+                hit_time, status_val, pnl_pct, tp_mid_price, sig["id"],
+            )
+            prefix = "SHADOW " if is_shadow else ""
+            logger.info(
+                "%sSignal #%d %s [3-TP]: TP_MID hit at %s (PnL so far: %.2f R) | last 1/3 open, SL=BE",
+                prefix, sig["id"], sig["pair"], tp_mid_price, pnl_pct,
+            )
+        except Exception as e:
+            logger.error("Failed to mark TP_mid hit: %s", e)
+
+    async def _mark_breakeven(self, sig: dict, hit_time) -> None:
+        """Mark signal as breakeven — partial profits are kept, remaining closed at entry.
+
+        2-TP: After TP1 hit (1/3) + 2/3 BE = tp1_r/3.
+        3-TP from tp1_hit: After TP1 hit (1/3) + 2/3 BE = tp1_r/3.
+        3-TP from tp_mid_hit: After TP1 + TP_mid (2/3) + 1/3 BE = tp1_r/3 + tp_mid_r/3.
+        """
+        entry = sig["entry_price"]
+        tp_raw = sig["take_profit"]
+        tp_list = json.loads(tp_raw) if isinstance(tp_raw, str) else (tp_raw or [])
         sl = sig["stop_loss"]
         risk = abs(entry - sl)
+        is_3tp = len(tp_list) >= 3
+        prior_status = sig.get("status", "")
+
         pnl_pct = 0.27  # default: 0.8R / 3
         if tp_list and risk > 0:
             tp1 = tp_list[0]
             tp1_r = min(abs(tp1 - entry) / risk, 0.8)
-            pnl_pct = round(tp1_r / 3, 2)
+            if is_3tp and prior_status in ("tp_mid_hit", "shadow_tp_mid"):
+                # 3-TP BE after TP_mid: TP1/3 + TP_mid/3 already realized, last 1/3 at BE
+                tp_mid_price = tp_list[1]
+                tp_mid_r = min(abs(tp_mid_price - entry) / risk, 1.5)
+                pnl_pct = round(tp1_r / 3 + tp_mid_r / 3, 2)
+            else:
+                # 2-TP BE OR 3-TP BE before TP_mid: just TP1/3 + remaining BE
+                pnl_pct = round(tp1_r / 3, 2)
 
         is_shadow = getattr(self, "_is_shadow", False)
-        status_val = "shadow_be" if is_shadow else "breakeven"
+        # Status: "breakeven_after_mid" if 3-TP from tp_mid_hit, else "breakeven"
+        if is_3tp and prior_status in ("tp_mid_hit", "shadow_tp_mid"):
+            status_val = "shadow_be_mid" if is_shadow else "breakeven_after_mid"
+            be_mode = "after TP_mid"
+        else:
+            status_val = "shadow_be" if is_shadow else "breakeven"
+            be_mode = "after TP1"
         try:
             await self.db.execute(
                 """UPDATE tracked_signals
@@ -570,9 +706,10 @@ class SignalTracker:
                 status_val, pnl_pct, entry, sig["id"],
             )
             prefix = "SHADOW " if is_shadow else ""
+            mode = "3-TP" if is_3tp else "2-TP"
             logger.info(
-                "%sSignal #%d %s: Breakeven at entry (TP1 profit kept: %.2f%%)",
-                prefix, sig["id"], sig["pair"], pnl_pct,
+                "%sSignal #%d %s [%s]: Breakeven %s at entry (PnL kept: %.2f R)",
+                prefix, sig["id"], sig["pair"], mode, be_mode, pnl_pct,
             )
         except Exception as e:
             logger.error("Failed to mark breakeven: %s", e)
@@ -800,7 +937,7 @@ class SignalTracker:
                 f"SELECT COUNT(*) FROM tracked_signals WHERE status NOT LIKE 'shadow%'{tf}", *tp
             ) or 0
             active = await self.db.fetch_val(
-                f"SELECT COUNT(*) FROM tracked_signals WHERE status IN ('active', 'tp1_hit'){tf}", *tp
+                f"SELECT COUNT(*) FROM tracked_signals WHERE status IN ('active', 'tp1_hit', 'tp_mid_hit'){tf}", *tp
             ) or 0
             # Final status counts (mutually exclusive)
             tp1 = await self.db.fetch_val(
