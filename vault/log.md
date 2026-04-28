@@ -11,6 +11,28 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-28] feat | PEPE remove + 3-bot WL-only & disp_ob retire port
+
+User talebi: "non wl de karlı pair var mı? PEPE WL'den kaldıralım. diğer botlarda WL pairleri tarasın"
+
+**3 Repo Commit'leri**:
+- `Bitget master 7b6b842` — PEPE _nearmiss_pairs'ten çıkartıldı (cleanup)
+- `Lighter main e66ce4f` — WL-only patch + disp_ob retire + PEPE NM cleanup (Pa-Lighter repo)
+- `HL main d5240f5` — WL-only patch + disp_ob retire (Hl_Trade repo)
+
+**Bulgular**:
+- Non-WL'de winner pair YOK (60g, n>=5, net>+2R: 0 pair)
+- PEPE 90g live: -3.58R/10 (en kötü WL pair'i), near-miss: -13.13R/143
+- Diğer marjinaller (DOT/ADA/CL) izlenmeye devam, Plan B etkisi bekleniyor
+
+**User eylemi (sonra)**: 3 botun Railway env'lerindeki `PAIR_WHITELIST`'ten `PEPE/USDT,` çıkartılacak
+
+Detay: [[decisions/2026-04-28-pepe-remove-and-3bot-port]]
+
+⚠️ Not: Lighter'da `ifvg_entry` aktif, Bitget'te değil — bu parity farkı kontrol edilmeli (kasıtlı mı?)
+
+---
+
 ## [2026-04-28] feat | WL-only mode + disp_ob retire (2 commit)
 
 User talebi (sohbet sonu): "sadece wl pairları tarasın istriyorum anladın mı? bir de disp ob safi zarar sanırım"

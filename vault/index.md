@@ -47,6 +47,7 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 ## 📌 Decisions (kronolojik, en yeni üstte)
 
 ### 2026-04
+- [[decisions/2026-04-28-pepe-remove-and-3bot-port]] — ✅ **PEPE REMOVE + 3-BOT PORT** — PEPE WL'den çıktı (90g -3.58R live), WL-only & disp_ob retire Lighter+HL'ye port edildi (commits `7b6b842` + `e66ce4f` + `d5240f5`).
 - [[decisions/2026-04-28-wl-only-mode]] — ✅ **WL-ONLY MODE** — Non-WL pair'ler hiç taranmaz. ~%47 CPU tasarrufu. Commit `d12e0b2`.
 - [[decisions/2026-04-28-displacement-ob-retire]] — ✅ **DISP_OB RETIRE** — 394 sample, NET -84.07R safi zarar kanıtlandı. Tamamen scanner dışı. Commit `d59bdc5`.
 - [[decisions/2026-04-28-plan-b-combo-expansion]] — ✅ **PLAN B APPLIED** — 8 combo + 2 ADA bypass uygulandı (commit `f3e71ed`). 1 hafta sonra DB outcome kontrol.
