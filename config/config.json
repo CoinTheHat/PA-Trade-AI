@@ -26,9 +26,7 @@
         "LINK/USDT": ["breaker_block"],
         "AVAX/USDT": ["breaker_block"]
     },
-    "_nearmiss_pairs": [
-        "PEPE/USDT"
-    ],
+    "_nearmiss_pairs": [],
     "_ifvg_min_inv_quality_atr": 0.0,
     "strategy_mode": "pa",
     "strategy_allowlist": [],
