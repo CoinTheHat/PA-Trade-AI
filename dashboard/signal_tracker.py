@@ -819,7 +819,7 @@ class SignalTracker:
 
     _SIGNAL_COLS = """id, pair, direction, entry_price, stop_loss, take_profit,
         risk_reward, confidence, strategy_name, timeframe, signal_time, status,
-        tp1_hit_at, tp2_hit_at, sl_hit_at, exit_price, pnl_pct, highest_rr,
+        tp1_hit_at, tp_mid_hit_at, tp2_hit_at, sl_hit_at, exit_price, pnl_pct, highest_rr,
         confidence_breakdown, ai_analysis, created_at,
         (chart_data IS NOT NULL) as has_chart"""
 
