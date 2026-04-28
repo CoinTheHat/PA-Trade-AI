@@ -4,7 +4,8 @@
     "active_concepts": [
         "fvg_retrace",
         "breaker_block",
-        "sweep_mss"
+        "sweep_mss",
+        "ifvg_entry"
     ],
     "_fvg_entry_depth": 0.85,
     "_vshape_min_atr_ratio": 2.0,
