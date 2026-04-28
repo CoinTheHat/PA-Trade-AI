@@ -11,6 +11,18 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-28] update | HL DB credential vault'a eklendi
+
+`vault/entities/databases.md` güncellendi:
+- HL bot DB connection string eklendi (`switchback.proxy.rlwy.net:54999`)
+- Üç bot DB haritası tamamlandı (Bitget + Lighter + HL)
+- Parity sorgu örneği eklendi (3-bot karşılaştırma SQL'i)
+- Repo private olduğu için credential plain text kabul edildi (user onay)
+
+Amaç: Claude Code'un 3-bot parity sorguları yapabilmesi (örn. SUI HL'de neden sinyal verdi, Bitget/Lighter'da neden yok karşılaştırması).
+
+---
+
 ## [2026-04-28] plan | Plan B combo expansion — 8 winner combo eklenmesi planlandı
 
 User onay (sohbet sonu): "B uygulayalım ama önce vaulta kayıt et sohbet dolmak üzere unutma sonra yapmaya başlarsın"
