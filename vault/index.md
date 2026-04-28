@@ -19,7 +19,8 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 - **Auto-trade**: **AKTİF** her iki botta — `auto_trade.enabled: true`. Config'deki `mode: signal_only` auto-trade'i engellemiyor. Bkz: [[decisions/2026-04-19-signal-only-mode-semantics]].
 - **Score threshold**: 65 | **Min RR**: 2.0
 - **Aktif concept'ler**: [[concepts/fvg_retrace]], [[concepts/ifvg_entry]], [[concepts/breaker_block]], [[concepts/sweep_mss]]
-- **Near-miss only**: [[concepts/displacement_ob]]
+- **Retired (2026-04-28)**: [[concepts/displacement_ob]] — 394 sample, NET -84.07R kanıtlandı
+- **WL-only mode** (2026-04-28): Bot sadece 21 WL pair'i tarar, non-WL skip
 - **Live performans**: +56.7R+ net, WR %72+ (~150 trade)
 
 ---
@@ -46,7 +47,9 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 ## 📌 Decisions (kronolojik, en yeni üstte)
 
 ### 2026-04
-- [[decisions/2026-04-28-plan-b-combo-expansion]] — ⏸ **PLAN B PENDING** — 8 combo + 2 ADA bypass eklemesi. User onay verdi, sohbet sonu kayıt. Sonraki sohbette config push.
+- [[decisions/2026-04-28-wl-only-mode]] — ✅ **WL-ONLY MODE** — Non-WL pair'ler hiç taranmaz. ~%47 CPU tasarrufu. Commit `d12e0b2`.
+- [[decisions/2026-04-28-displacement-ob-retire]] — ✅ **DISP_OB RETIRE** — 394 sample, NET -84.07R safi zarar kanıtlandı. Tamamen scanner dışı. Commit `d59bdc5`.
+- [[decisions/2026-04-28-plan-b-combo-expansion]] — ✅ **PLAN B APPLIED** — 8 combo + 2 ADA bypass uygulandı (commit `f3e71ed`). 1 hafta sonra DB outcome kontrol.
 - [[decisions/2026-04-27-hl-integration]] — ✅ **HL bot RAILWAY'DE CANLI 🚀** — 3-bot mimarisi production (Bitget+Lighter+HL). Cycle #1 başarılı, 18 pair HL pair'leri, auto_trade kapalı (observation), commits `cc7971d`+`0576f2b`. Sermaye için bekliyor.
 - [[decisions/2026-04-22-monday-range-cisd-near-miss-plan]] — ⏸ **PENDING** monday_range_cisd concept near-miss'e ekleme planı (Twitter-sourced, backtest +18.69R/yr BTC+ETH, filter yok metadata tagging var)
 - [[decisions/2026-04-22-lighter-bbo-fix]] — **CRITICAL** Lighter gerçek bid/ask için `orderBookOrders` + spread-based zone touch (SOL/COIN cancelled root cause)

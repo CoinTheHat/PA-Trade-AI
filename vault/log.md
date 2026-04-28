@@ -11,6 +11,27 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-28] feat | WL-only mode + disp_ob retire (2 commit)
+
+User talebi (sohbet sonu): "sadece wl pairları tarasın istriyorum anladın mı? bir de disp ob safi zarar sanırım"
+
+**Commit `d12e0b2`** — WL-only mode (`scanner/pair_fetcher.py`):
+- `PAIR_WHITELIST` env var set'liyse fetch_top_pairs sadece WL pair'lerini validate edip döner
+- Volume sort + max_pairs + non-WL discovery yolu skip
+- ~%47 OHLCV fetch tasarrufu (40 pair → 21 pair)
+- Detay: [[decisions/2026-04-28-wl-only-mode]]
+
+**Commit `d59bdc5`** — displacement_ob retire (`config/config.json`):
+- 90g near-miss verisi: 394 closed, NET -84.07R, %4.1 TP2 oranı (kanıtlanmış safi zarar)
+- `active_concepts`'ten ve `_nearmiss_concepts`'ten çıkartıldı
+- `pa_engine.py:344` matcher iteration üzerinden otomatik bypass
+- Scanner artık disp_ob hiç hesaplamıyor
+- Detay: [[decisions/2026-04-28-displacement-ob-retire]]
+
+Push: `5f75410..d59bdc5` → Railway autodeploy 3 bot için.
+
+---
+
 ## [2026-04-28] update | HL DB credential vault'a eklendi
 
 `vault/entities/databases.md` güncellendi:
