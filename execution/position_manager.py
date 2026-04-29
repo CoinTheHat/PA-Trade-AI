@@ -220,9 +220,12 @@ class PositionManager:
             entry_px = trail.get("entry_price", 0) or 0
             sl_px = trail.get("sl", 0) or trail.get("stop_loss", 0) or 0
             tp1_px = trail.get("tp1", 0) or 0
-            tp2_px = trail.get("tp2", 0) or 0
+            tp_mid_px = trail.get("tp_mid", 0) or 0
+            tp2_px = trail.get("tp2", 0) or 0  # TP_final in 3-TP
             direction = trail.get("direction", "long")
             tp1_taken = trail.get("tp1_taken", False)
+            tp_mid_taken = trail.get("tp_mid_taken", False)
+            is_3tp_pos = trail.get("tp_mid") is not None
 
             last_price = 0.0
             try:
@@ -237,15 +240,19 @@ class PositionManager:
                     if sl_px > 0 and last_price <= sl_px * 1.001:
                         outcome = "SL"
                     elif tp2_px > 0 and last_price >= tp2_px * 0.999:
-                        outcome = "TP2"
+                        outcome = "TP_FINAL" if is_3tp_pos else "TP2"
+                    elif tp_mid_taken and entry_px > 0 and abs(last_price - entry_px) / entry_px < 0.003:
+                        # 3-TP: TP_mid taken AND price near entry → breakeven_after_mid
+                        outcome = "BE_MID"
                     elif tp1_taken and entry_px > 0 and abs(last_price - entry_px) / entry_px < 0.003:
-                        # TP1 already taken and price near entry → BE stopout
                         outcome = "BE"
                 else:  # short
                     if sl_px > 0 and last_price >= sl_px * 0.999:
                         outcome = "SL"
                     elif tp2_px > 0 and last_price <= tp2_px * 1.001:
-                        outcome = "TP2"
+                        outcome = "TP_FINAL" if is_3tp_pos else "TP2"
+                    elif tp_mid_taken and entry_px > 0 and abs(last_price - entry_px) / entry_px < 0.003:
+                        outcome = "BE_MID"
                     elif tp1_taken and entry_px > 0 and abs(last_price - entry_px) / entry_px < 0.003:
                         outcome = "BE"
 
@@ -270,7 +277,6 @@ class PositionManager:
             except Exception as _e:
                 logger.warning("record_bot_exit failed for %s: %s", sym, _e)
             del self._trail_state[sym]
-            closed.append(sym)
             closed.append(sym)
         if closed:
             self._save_trail_state()
@@ -796,7 +802,9 @@ class PositionManager:
                 tp_label = "TP2"
                 trail_id_field = "tp2_order_id"
 
-            if tp_target_price and hasattr(self.exchange, "create_plan_order"):
+            # Guard: skip placement if already placed (Phase 1 re-entry / response-lost retry safety)
+            already_placed = bool(trail.get(trail_id_field))
+            if tp_target_price and hasattr(self.exchange, "create_plan_order") and not already_placed:
                 try:
                     tp_amount = float(self.exchange.exchange.amount_to_precision(symbol, tp_amount))
                 except Exception as _ae:
@@ -821,9 +829,39 @@ class PositionManager:
                         logger.warning("%s limit attempt %d failed for %s", tp_label, tp_attempt + 1, symbol)
                     except Exception as e:
                         logger.warning("%s plan attempt %d error for %s: %s", tp_label, tp_attempt + 1, symbol, e)
-                if not tp_ok:
+                if not tp_ok and is_3tp and tp_final:
+                    # 3-TP fallback: TP_mid 3x failed (likely minSize) → place TP_final with full remaining
+                    # Sacrifices the partial-close at 1.5R but preserves coverage at 2.5R
+                    logger.warning("%s plan FAILED 3x for %s — falling back to TP_final with full remaining", tp_label, symbol)
+                    try:
+                        full_amount = float(self.exchange.exchange.amount_to_precision(symbol, remaining_amount * 0.999))
+                    except Exception:
+                        full_amount = remaining_amount * 0.999
+                    if full_amount <= 0:
+                        full_amount = remaining_amount
+                    for fb_attempt in range(3):
+                        await asyncio.sleep(0.5)
+                        try:
+                            fb_result = await self.exchange.create_limit_reduce_order(
+                                symbol=symbol, side=close_side,
+                                amount=full_amount, price=tp_final,
+                            )
+                            if fb_result.order_id and fb_result.status != "failed":
+                                trail["tp2_order_id"] = fb_result.order_id  # store as TP_final
+                                trail["tp_mid_skipped"] = True  # mark for outcome tracking
+                                actions_taken.append(f"TP_FINAL fallback @ {tp_final:.4f} ({fb_result.order_id[:8]})")
+                                await self._notify(f"⚠️ {symbol}: TP_mid minSize altı, TP_final ({tp_final:.4f}) full remaining ile kuruldu")
+                                tp_ok = True
+                                break
+                        except Exception as e:
+                            logger.warning("TP_final fallback attempt %d error for %s: %s", fb_attempt + 1, symbol, e)
+                    if not tp_ok:
+                        await self._notify(f"🚨 {symbol}: TP_mid + TP_final fallback ikisi de başarısız — MANUEL KAPAT!")
+                elif not tp_ok:
                     logger.error("%s plan FAILED 3x for %s — will retry next cycle", tp_label, symbol)
                     await self._notify(f"⚠️ {symbol}: {tp_label} emri başarısız — sonraki cycle'da tekrar denenecek")
+            elif already_placed:
+                logger.info("%s already placed for %s (id=%s) — skipping duplicate placement", tp_label, symbol, trail.get(trail_id_field, "")[:8])
 
             placed_id = trail.get(trail_id_field, "")
             if is_3tp:
@@ -1288,10 +1326,11 @@ class PositionManager:
         """Persist real bot-trade exit to `trades` table for dashboard history.
 
         Called from update_all() when a tracked position disappears from exchange.
-        Computes blended avg exit (partial TP1 + final leg) and writes real PnL
+        Computes blended avg exit (partial TP1/TP_mid + final leg) and writes real PnL
         so dashboard can show actual tracking fidelity vs signal outcome.
 
-        outcome: 'TP2' | 'BE' | 'SL' | 'TP2_or_BE'
+        outcome (2-TP): 'TP2' | 'BE' | 'SL' | 'TP2_or_BE'
+        outcome (3-TP): 'TP_FINAL' | 'BE' | 'BE_MID' | 'SL' | 'TP2_or_BE'
         """
         if not self.db or not getattr(self.db, "is_connected", False):
             return
@@ -1301,25 +1340,51 @@ class PositionManager:
             return  # Can't compute PnL without entry
 
         tp1 = trail.get("tp1", 0) or 0
-        tp2 = trail.get("tp2", 0) or 0
+        tp_mid = trail.get("tp_mid", 0) or 0
+        tp2 = trail.get("tp2", 0) or 0  # = TP_final in 3-TP
         initial_sl = trail.get("initial_sl", 0) or 0
         direction = trail.get("direction", "long")
         original_amount = trail.get("original_amount", 0) or 0
         tp1_taken = bool(trail.get("tp1_taken"))
+        tp_mid_taken = bool(trail.get("tp_mid_taken"))
+        is_3tp = trail.get("tp_mid") is not None
 
-        # Blended avg exit (1/3 at TP1 + 2/3 at final leg)
-        if outcome == "TP2" and tp1_taken and tp1 > 0 and tp2 > 0:
-            avg_exit = (tp1 * 1 + tp2 * 2) / 3
-        elif outcome == "BE" and tp1_taken and tp1 > 0:
-            avg_exit = (tp1 * 1 + entry * 2) / 3
-        elif outcome == "SL" and initial_sl > 0:
-            avg_exit = initial_sl  # TP1 öncesi full SL
-        elif outcome == "TP2_or_BE" and tp1_taken and tp1 > 0:
-            # Unknown final leg — conservative BE assumption
-            avg_exit = (tp1 * 1 + entry * 2) / 3
+        # Blended avg exit
+        # 2-TP: TP1 (1/3) + final leg (2/3)
+        # 3-TP: TP1 (1/3) + TP_mid (1/3) + final leg (1/3)
+        if is_3tp:
+            if outcome == "TP_FINAL" and tp1_taken and tp_mid_taken and tp1 > 0 and tp_mid > 0 and tp2 > 0:
+                avg_exit = (tp1 + tp_mid + tp2) / 3
+            elif outcome == "BE_MID" and tp1_taken and tp_mid_taken and tp1 > 0 and tp_mid > 0:
+                avg_exit = (tp1 + tp_mid + entry) / 3
+            elif outcome == "BE" and tp1_taken and tp1 > 0:
+                # 3-TP but BE without TP_mid hit (kept TP_mid plan, price reverted to entry)
+                avg_exit = (tp1 + entry * 2) / 3
+            elif outcome == "SL" and initial_sl > 0:
+                avg_exit = initial_sl
+            elif outcome == "TP2_or_BE" and tp1_taken and tp1 > 0:
+                # Conservative: assume BE on final leg
+                if tp_mid_taken and tp_mid > 0:
+                    avg_exit = (tp1 + tp_mid + entry) / 3
+                else:
+                    avg_exit = (tp1 + entry * 2) / 3
+            else:
+                logger.info("record_bot_exit: cannot determine avg_exit for %s (3-TP, %s)", symbol, outcome)
+                return
         else:
-            logger.info("record_bot_exit: cannot determine avg_exit for %s (%s)", symbol, outcome)
-            return
+            # Legacy 2-TP
+            if outcome == "TP2" and tp1_taken and tp1 > 0 and tp2 > 0:
+                avg_exit = (tp1 * 1 + tp2 * 2) / 3
+            elif outcome == "BE" and tp1_taken and tp1 > 0:
+                avg_exit = (tp1 * 1 + entry * 2) / 3
+            elif outcome == "SL" and initial_sl > 0:
+                avg_exit = initial_sl  # TP1 öncesi full SL
+            elif outcome == "TP2_or_BE" and tp1_taken and tp1 > 0:
+                # Unknown final leg — conservative BE assumption
+                avg_exit = (tp1 * 1 + entry * 2) / 3
+            else:
+                logger.info("record_bot_exit: cannot determine avg_exit for %s (%s)", symbol, outcome)
+                return
 
         # PnL
         if direction == "long":
@@ -1338,14 +1403,23 @@ class PositionManager:
             # Full SL — taker close
             fee_exit = avg_exit * original_amount * 0.0006
         elif tp1_taken:
-            # TP1 maker + final leg
-            fee_tp1 = tp1 * (original_amount / 3) * 0.0002
-            if outcome == "TP2":
+            third = original_amount / 3
+            fee_tp1 = tp1 * third * 0.0002  # maker
+            if is_3tp and tp_mid_taken:
+                fee_mid = tp_mid * third * 0.0002  # maker
+                if outcome == "TP_FINAL":
+                    fee_final = tp2 * third * 0.0002  # maker
+                else:  # BE_MID — taker
+                    fee_final = entry * third * 0.0006
+                fee_exit = fee_tp1 + fee_mid + fee_final
+            elif outcome == "TP2":
                 fee_final = tp2 * (original_amount * 2 / 3) * 0.0002  # maker TP2
+                fee_exit = fee_tp1 + fee_final
             else:
-                # BE — stop-market taker
-                fee_final = entry * (original_amount * 2 / 3) * 0.0006
-            fee_exit = fee_tp1 + fee_final
+                # BE — stop-market taker (or 3-TP BE before TP_mid)
+                rest = original_amount - third
+                fee_final = entry * rest * 0.0006
+                fee_exit = fee_tp1 + fee_final
         else:
             fee_exit = avg_exit * original_amount * 0.0002  # fallback maker
 
@@ -1354,7 +1428,9 @@ class PositionManager:
 
         exit_reason_map = {
             "TP2": "tp2_hit",
+            "TP_FINAL": "tp2_hit",  # DB schema uyumlu — 3-TP TP_final de tp2_hit kolonuna yazılır
             "BE": "be_exit",
+            "BE_MID": "breakeven_after_mid",
             "SL": "sl_hit",
             "TP2_or_BE": "tp2_or_be",
         }
