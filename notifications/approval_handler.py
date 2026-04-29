@@ -227,14 +227,20 @@ class ApprovalHandler:
                 amount_usdt=amount_usdt,
             )
 
-            # Register lifecycle data for PositionManager
+            # Register lifecycle data for PositionManager (3-TP system)
             if result and result.status != "failed" and self.position_manager:
                 self.position_manager.register_trade(
                     pair,
                     tp1=result.raw.get("_tp1"),
                     tp2=result.raw.get("_tp2"),
+                    tp_mid=result.raw.get("_tp_mid"),       # 3-TP: 1.5R intermediate
+                    tp_final=result.raw.get("_tp_final"),   # 3-TP: signal TP2 (cap 2.5R)
                     original_amount=result.raw.get("_original_amount", 0.0),
                     initial_sl=result.raw.get("_initial_sl", 0.0),
+                    sl_order_id=result.raw.get("_sl_order_id", ""),
+                    tp1_order_id=result.raw.get("_tp1_order_id", ""),
+                    entry_price=ps.signal.entry_price,
+                    direction=ps.signal.direction,
                 )
 
             ps.state = "executed"
