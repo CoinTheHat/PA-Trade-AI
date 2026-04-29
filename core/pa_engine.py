@@ -538,6 +538,8 @@ class PAEngine:
             if vr.passed:
                 # Post-validation RR check: collapse may have reduced RR
                 if m.risk_reward < self.min_rr and not force:
+                    logger.info("VALIDATE_REJ: %s %s %s — post_collapse RR %.2f<%s",
+                                pair, m.concept_name, m.direction, m.risk_reward, self.min_rr)
                     _add_filtered(m, f"post_collapse RR {m.risk_reward:.2f}<{self.min_rr}")
                     continue
                 m.metadata["net_rr"] = vr.net_rr
@@ -545,8 +547,8 @@ class PAEngine:
                 validated.append(m)
             else:
                 m.metadata["rejection_codes"] = vr.rejections
-                logger.debug("SIGNAL_REJECTED: %s %s — %s",
-                             m.concept_name, m.direction, vr.rejection_summary)
+                logger.info("VALIDATE_REJ: %s %s %s — %s",
+                            pair, m.concept_name, m.direction, vr.rejection_summary)
                 _add_filtered(m, f"validation: {vr.rejection_summary}")
         # Re-filter by min RR after validation changes (per-concept overrides apply)
         pre_final = validated[:]
@@ -556,6 +558,8 @@ class PAEngine:
         ]
         for m in pre_final:
             if m not in valid:
+                logger.info("VALIDATE_REJ: %s %s %s — post_validation RR %.2f<min",
+                            pair, m.concept_name, m.direction, m.risk_reward)
                 _add_filtered(m, f"post_validation RR {m.risk_reward:.2f}<min")
 
         # Collect pending limit zones in force (analyze) mode
@@ -1499,7 +1503,7 @@ class PAEngine:
 
             if ct_weight == "REJECT" and not is_exempt:
                 match.total_score = 0
-                match.metadata["score_breakdown"] = {"rejected": "counter_trend_reject"}
+                match.metadata["score_breakdown"] = {**breakdown, "would_be_score": score, "rejected": "counter_trend_reject"}
                 return
             elif is_exempt and ct_weight == "REJECT":
                 # Exempt: REJECT yerine -3 penalty uygula (yumuşatılmış)
