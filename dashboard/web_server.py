@@ -361,15 +361,20 @@ class DashboardServer:
 
             # Build outcome stats for stat cards
             outcome_map = {o["outcome"]: o["cnt"] for o in outcomes}
+            # 3-TP system: tp_mid_hit (open intermediate state), breakeven_after_mid (terminal +0.77R)
             nm_tp1 = outcome_map.get("tp1_hit", 0)
+            nm_tp_mid = outcome_map.get("tp_mid_hit", 0)
             nm_tp2 = outcome_map.get("tp2_hit", 0)
-            nm_be = outcome_map.get("be_exit", 0)
-            nm_wins = nm_tp1 + nm_tp2 + nm_be
+            nm_be = outcome_map.get("be_exit", 0) + outcome_map.get("breakeven", 0)
+            nm_be_mid = outcome_map.get("breakeven_after_mid", 0)
+            nm_wins = nm_tp1 + nm_tp_mid + nm_tp2 + nm_be + nm_be_mid
             nm_losses = outcome_map.get("sl_hit", 0)
-            nm_active = outcome_map.get("entry_reached", 0) + nm_tp1  # tp1_hit is still active (waiting TP2/BE)
+            # tp1_hit ve tp_mid_hit hala open (TP_mid/TP_final bekleniyor)
+            nm_active = outcome_map.get("entry_reached", 0) + nm_tp1 + nm_tp_mid
             nm_expired = outcome_map.get("expired", 0)
-            nm_total_resolved = nm_tp2 + nm_be + nm_losses  # only fully resolved
-            nm_wr = round((nm_tp2 + nm_be) / nm_total_resolved * 100) if nm_total_resolved > 0 else 0
+            # Terminal outcomes: tp2_hit, be (after tp1), be_after_mid, sl
+            nm_total_resolved = nm_tp2 + nm_be + nm_be_mid + nm_losses
+            nm_wr = round((nm_tp2 + nm_be + nm_be_mid) / nm_total_resolved * 100) if nm_total_resolved > 0 else 0
 
             # Total PnL from resolved near-misses (in R)
             try:
@@ -377,7 +382,7 @@ class DashboardServer:
                     """SELECT COALESCE(SUM(pnl_pct), 0) as total_pnl
                        FROM filtered_signals
                        WHERE created_at > NOW() - INTERVAL '1 hour' * $1
-                         AND outcome IN ('tp1_hit', 'tp2_hit', 'be_exit', 'sl_hit')""",
+                         AND outcome IN ('tp1_hit', 'tp_mid_hit', 'tp2_hit', 'be_exit', 'breakeven', 'breakeven_after_mid', 'sl_hit')""",
                     hours,
                 )
                 nm_total_pnl = round(float(pnl_row["total_pnl"]), 2) if pnl_row else 0
@@ -387,8 +392,10 @@ class DashboardServer:
             outcome_stats = {
                 "wins": nm_wins,
                 "tp1": nm_tp1,
+                "tp_mid": nm_tp_mid,            # YENİ — 3-TP open state
                 "tp2": nm_tp2,
                 "be": nm_be,
+                "be_after_mid": nm_be_mid,      # YENİ — 3-TP terminal +0.77R
                 "losses": nm_losses,
                 "active": nm_active,
                 "expired": nm_expired,

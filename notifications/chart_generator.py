@@ -478,19 +478,26 @@ def generate_chart(
                     color=CLR_SL, fontsize=12, va="center", fontweight="bold",
                 )
 
-            # TP lines with R:R labels
+            # TP lines with R:R labels (3-TP: TP1, TP_mid, TP_final | 2-TP: TP1, TP2)
             risk_dist = abs(entry - sl) if entry > 0 and sl > 0 else 0
-            for i, tp in enumerate(tps[:2], 1):
+            is_3tp_chart = len(tps) >= 3
+            CLR_TP_MID = "#26C6A0"  # Lighter emerald for TP_mid (intermediate)
+            tp_labels = (["TP1", "TP_mid", "TP_final"] if is_3tp_chart else ["TP1", "TP2"])
+            for i, tp in enumerate(tps):
                 if tp > 0:
                     rr_val = abs(tp - entry) / risk_dist if risk_dist > 0 else 0
+                    label = tp_labels[i] if i < len(tp_labels) else f"TP{i+1}"
+                    # TP_mid uses emerald (intermediate visual), others standard green
+                    line_color = CLR_TP_MID if (is_3tp_chart and i == 1) else CLR_TP
+                    line_style = ":" if (is_3tp_chart and i == 1) else "--"
                     ax.axhline(
-                        y=tp, color=CLR_TP, linestyle="--",
+                        y=tp, color=line_color, linestyle=line_style,
                         linewidth=1.5, alpha=0.9, zorder=4,
                     )
                     ax.text(
                         n_bars + 0.5, tp,
-                        f" TP{i} ${tp:,.{_decimals(tp)}f} ({rr_val:.1f}R)",
-                        color=CLR_TP, fontsize=11, va="center", fontweight="bold",
+                        f" {label} ${tp:,.{_decimals(tp)}f} ({rr_val:.1f}R)",
+                        color=line_color, fontsize=11, va="center", fontweight="bold",
                     )
 
         # ── 8b. Second signal (Setup 2) — different colors ──────────
@@ -512,11 +519,15 @@ def generate_chart(
                 ax.text(n_bars + 0.5, sl2, f" S2 SL ${sl2:,.{_decimals(sl2)}f}",
                         color=CLR_SL_2, fontsize=10, va="center")
             risk2 = abs(e2 - sl2) if e2 > 0 and sl2 > 0 else 0
-            for j, tp in enumerate(tps2[:2], 1):
+            # 3-TP support for signal_2 too
+            is_3tp_s2 = len(tps2) >= 3
+            s2_labels = (["TP1", "TP_mid", "TP_final"] if is_3tp_s2 else ["TP1", "TP2"])
+            for j, tp in enumerate(tps2):
                 if tp > 0:
                     rr2 = abs(tp - e2) / risk2 if risk2 > 0 else 0
+                    s2_label = s2_labels[j] if j < len(s2_labels) else f"TP{j+1}"
                     ax.axhline(y=tp, color=CLR_TP_2, linestyle="-.", linewidth=1.2, alpha=0.8, zorder=4)
-                    ax.text(n_bars + 0.5, tp, f" S2 TP{j} ({rr2:.1f}R)",
+                    ax.text(n_bars + 0.5, tp, f" S2 {s2_label} ({rr2:.1f}R)",
                             color=CLR_TP_2, fontsize=9, va="center")
 
         # ── Title bar ────────────────────────────────────────────────

@@ -293,22 +293,29 @@ class OrderManager:
         result.raw["_sl_order_id"] = sl_order_id
         result.raw["_tp1_order_id"] = tp1_order_id
 
-        # 7. Notify
-        tp_str = ", ".join(f"{tp:.4f}" for tp in signal.take_profit) if signal.take_profit else "—"
+        # 7. Notify (3-TP system: TP1 / TP_mid / TP_final ayrı satır)
         sl_status = sl_order_id[:8] if sl_order_id else ("Beklemede" if not entry_filled else "HATA")
         tp1_status = tp1_order_id[:8] if tp1_order_id else ("Beklemede" if not entry_filled else "HATA")
+        is_3tp_msg = signal.take_profit and len(signal.take_profit) >= 3
+        if is_3tp_msg:
+            tp_block = (
+                f"TP1: {signal.take_profit[0]:.4f} (0.8R, 1/3 kapat) — {tp1_status}\n"
+                f"TP_mid: {signal.take_profit[1]:.4f} (1.5R, 1/3 daha — TP1 sonrası eklenecek)\n"
+                f"TP_final: {signal.take_profit[2]:.4f} (kalan 1/3 — TP_mid sonrası eklenecek)"
+            )
+        else:
+            tp_str = ", ".join(f"{tp:.4f}" for tp in signal.take_profit) if signal.take_profit else "—"
+            tp_block = f"TP: {tp_str} (plan orders)\nTP1 Plan: {tp1_status}"
         msg = (
             f"Emir Gönderildi\n"
             f"Pair: {pair}\n"
             f"Yön: {direction.upper()}\n"
             f"Giriş: {entry_price:.4f}\n"
-            f"SL: {stop_loss:.4f} (plan order)\n"
-            f"TP: {tp_str} (plan orders)\n"
+            f"SL: {stop_loss:.4f} (plan order) — {sl_status}\n"
+            f"{tp_block}\n"
             f"Leverage: {leverage}x\n"
             f"Miktar: {amount:.6f}\n"
-            f"Order ID: {result.order_id}\n"
-            f"SL Plan: {sl_status}\n"
-            f"TP1 Plan: {tp1_status}"
+            f"Order ID: {result.order_id}"
         )
         await self._notify(msg)
         logger.info(

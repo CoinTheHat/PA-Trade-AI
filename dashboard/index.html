@@ -1381,8 +1381,9 @@
                 ${modalDetail('Konsept', `<span class="inline-block px-2 py-0.5 rounded-md text-xs font-bold ${cClass}">${cLabel}</span>`)}
                 ${modalDetail('Giriş', fmtPrice(signal.entry_price), 'font-mono')}
                 ${modalDetail('Stop Loss', fmtPrice(signal.stop_loss), 'font-mono text-brand-red')}
-                ${modalDetail('TP1', fmtPrice(tps[0]), 'font-mono text-brand-green')}
-                ${modalDetail('TP2', fmtPrice(tps[1]), 'font-mono text-brand-green')}
+                ${modalDetail('TP1 0.8R', fmtPrice(tps[0]), 'font-mono text-brand-green')}
+                ${tps.length >= 3 ? modalDetail('TP_mid 1.5R', fmtPrice(tps[1]), 'font-mono text-emerald-400') : ''}
+                ${modalDetail(tps.length >= 3 ? 'TP_final 2.5R' : 'TP2', fmtPrice(tps[tps.length-1]), 'font-mono text-brand-green')}
                 ${modalDetail('R:R', signal.risk_reward ? signal.risk_reward.toFixed(1) + 'R' : '-', 'font-mono')}
                 ${modalDetail('Güven', (signal.confidence || '-') + '/100')}
                 ${modalDetail('Durum', statusBadge(signal.status))}

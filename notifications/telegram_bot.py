@@ -864,6 +864,13 @@ class TelegramBot:
             if p < 100:
                 return f"${p:.4f}"
             return f"${p:.2f}"
+        # 3-TP gösterimi (tp_mid varsa 3 satır, yoksa eski 2-TP)
+        tp_lines = f"TP1: {_fmt(tp1)} (0.8R, 1/3 kapat)\n"
+        if tp_mid is not None:
+            tp_lines += f"TP_mid: {_fmt(tp_mid)} (1.5R, 1/3 daha kapat)\n"
+            tp_lines += f"TP_final: {_fmt(tp2)} (kalan 1/3)\n"
+        else:
+            tp_lines += f"TP2: {_fmt(tp2)}\n"
         msg = (
             f"✅ <b>Pozisyon takibe alındı</b>\n\n"
             f"Pair: {pair}\n"
@@ -871,8 +878,7 @@ class TelegramBot:
             f"Giriş: {_fmt(entry)}\n"
             f"Miktar: {amount:.4f}\n"
             f"SL: {_fmt(sl)}\n"
-            f"TP1: {_fmt(tp1)}\n"
-            f"TP2: {_fmt(tp2)}\n\n"
+            f"{tp_lines}\n"
             f"⏳ Bir sonraki cycle'da SL + TP1 plan order'ları atılacak"
         )
         await update.message.reply_text(msg, parse_mode="HTML")
