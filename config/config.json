@@ -25,7 +25,12 @@
         "SOL/USDT":  ["breaker_block"],
         "HYPE/USDT": ["breaker_block", "fvg_retrace"],
         "LINK/USDT": ["breaker_block"],
-        "AVAX/USDT": ["breaker_block"]
+        "AVAX/USDT": ["breaker_block"],
+        "ADA/USDT":  ["sweep_mss"],
+        "SUI/USDT":  ["breaker_block"]
+    },
+    "_4h_trade_combos": {
+        "LINK/USDT": ["breaker_block"]
     },
     "_nearmiss_pairs": [],
     "_ifvg_min_inv_quality_atr": 0.0,

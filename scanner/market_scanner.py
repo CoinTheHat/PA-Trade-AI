@@ -1080,7 +1080,10 @@ class MarketScanner:
                 #              (CL/USDT: 10 near-miss 1h → 6 TP2, 0 SL, +12.72R avg +1.27R)
                 # Exception 3: pair+concept in _1h_trade_combos → specific concept on 1h ltf
                 #              (TSLA/USDT: sweep_mss 4/4 TP2 +7.72R; NVDA/USDT: ifvg_entry 3/6 TP2 +5.36R)
+                # Exception 4: pair+concept in _4h_trade_combos → specific concept on 4h ltf
+                #              (LINK/USDT: breaker_block 7/7 TP2 +13.58R near-miss data)
                 _4h_whitelist = self.config.get("_4h_trade_concepts", [])
+                _4h_trade_combos = self.config.get("_4h_trade_combos", {})
                 _1h_trade_pairs = self.config.get("_1h_trade_pairs", [])
                 _1h_trade_combos = self.config.get("_1h_trade_combos", {})
                 _1h_pair_ok = (ltf == "1h" and pair in _1h_trade_pairs)
@@ -1090,7 +1093,13 @@ class MarketScanner:
                     and match.concept_name in _1h_trade_combos.get(pair, [])
                 )
                 _1h_trade_ok = _1h_pair_ok or _1h_combo_ok
-                _4h_trade_ok = (ltf == "4h" and match.concept_name in _4h_whitelist)
+                _4h_concept_ok = (ltf == "4h" and match.concept_name in _4h_whitelist)
+                _4h_combo_ok = (
+                    ltf == "4h"
+                    and pair in _4h_trade_combos
+                    and match.concept_name in _4h_trade_combos.get(pair, [])
+                )
+                _4h_trade_ok = _4h_concept_ok or _4h_combo_ok
                 if ltf in ("1h", "4h") and not (_4h_trade_ok or _1h_trade_ok):
                     _obs_meta = dict(match.metadata) if match.metadata else {}
                     _obs_meta.setdefault("scan_htf", htf)
