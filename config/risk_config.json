@@ -14,6 +14,6 @@
     "trail_start_rr": 1.5,
     "trail_offset_pct": 0.5
   },
-  "commission_rate": 0.0004,
+  "commission_rate": 0.0002,
   "slippage_pct": 0.0003
 }

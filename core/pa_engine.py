@@ -285,7 +285,10 @@ class PAEngine:
             "min_rr", self.risk_config.get("min_risk_reward", 2.0)
         )
         self.min_score = config.get("pa_engine_min_score", 70)
-        self._commission_rate = self.risk_config.get("commission_rate", 0.001)
+        # Bitget mainnet maker fee = %0.02 per side. Was 0.001 (5x too high)
+        # which made R017 reject borderline-but-profitable setups (e.g. ETH fvg_retrace
+        # 2026-04-29: score=80 RR=2.50 rejected with "Net RR < 1.0").
+        self._commission_rate = self.risk_config.get("commission_rate", 0.0002)
         self._slippage_pct = self.risk_config.get("slippage_pct", 0.0005)
 
     # ── Public API ───────────────────────────────────────────────────
