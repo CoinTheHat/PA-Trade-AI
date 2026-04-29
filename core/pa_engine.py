@@ -310,6 +310,16 @@ class PAEngine:
         current_price = float(ltf_df["close"].iloc[-1])
         atr = calc_atr(ltf_df, 14)
 
+        # ZONE_DBG: per-TF/per-type zone counts (silent reject debug)
+        _zc: dict[tuple[str, str], int] = {}
+        for _z in zones:
+            _zc[(_z.timeframe, _z.zone_type)] = _zc.get((_z.timeframe, _z.zone_type), 0) + 1
+        if _zc:
+            _summary = ",".join(f"{tf}/{zt}={n}" for (tf, zt), n in sorted(_zc.items()))
+            logger.info("ZONE_DBG: %s total=%d | %s", pair, len(zones), _summary)
+        else:
+            logger.info("ZONE_DBG: %s total=0 (no zones collected, htf=%s mtf=%s ltf=%s)", pair, htf, mtf, ltf)
+
         matches: list[ConceptMatch] = []
         # Concept ID → matcher; filtered by active_concepts config if set
         # Algola entry strategies (replace legacy matchers)
@@ -360,8 +370,8 @@ class PAEngine:
                 logger.warning("Concept matcher %s failed for %s: %s", fn_name, pair, e, exc_info=True)
 
         if not matches:
-            logger.debug("PA_DBG %s: 0 raw matches from %d matchers (zones=%d, price=%.2f)",
-                         pair, len(matchers), len(zones), current_price)
+            logger.info("PA_DBG %s: 0 raw matches from %d matchers (zones=%d, price=%.2f, htf=%s mtf=%s ltf=%s)",
+                         pair, len(matchers), len(zones), current_price, htf, mtf, ltf)
 
         # Score all matches
         for m in matches:
