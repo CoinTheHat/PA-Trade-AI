@@ -246,10 +246,18 @@ def check_commission_slippage(
     if effective_risk <= 0:
         return False, {"reason": "slippage_eliminates_risk"}
 
-    # Weighted net RR: 33% partial at TP1, 67% at TP2
+    # Weighted net RR (after fees):
+    # 3-TP: 1/3 at TP1 + 1/3 at TP_mid + 1/3 at TP_final
+    # 2-TP: 33% at TP1 + 67% at TP2 (legacy)
     if tps:
         tp1_dist = abs(tps[0] - effective_entry) - commission_cost
-        if len(tps) >= 2:
+        if len(tps) >= 3:
+            # 3-TP: weight all 3 equally
+            tp_mid_dist = abs(tps[1] - effective_entry) - commission_cost
+            tp_final_dist = abs(tps[2] - effective_entry) - commission_cost
+            net_rr = (max(tp1_dist, 0) + max(tp_mid_dist, 0) + max(tp_final_dist, 0)) / 3 / effective_risk
+        elif len(tps) >= 2:
+            # 2-TP legacy
             tp2_dist = abs(tps[1] - effective_entry) - commission_cost
             net_rr = (0.33 * max(tp1_dist, 0) + 0.67 * max(tp2_dist, 0)) / effective_risk
         else:
@@ -342,13 +350,12 @@ def validate_signal(
         result.take_profit = new_tps
         result.modified = True
         result.details["tp1_collapsed"] = collapsed
-        # Recalculate RR with new TPs
+        # Recalculate RR with new TPs — use LAST TP (TP_final in 3-TP, TP2 in 2-TP)
+        # 2026-04-30: Was new_tps[1] which incorrectly picked TP_mid (1.5R) in 3-TP arrays,
+        # causing valid setups (e.g. AVAX breaker rr=2.50) to be rejected with rr=1.50.
         if new_tps and risk > 0:
-            if len(new_tps) >= 2:
-                tp2_rr = abs(new_tps[1] - entry) / risk
-                result.risk_reward = round(tp2_rr, 2)
-            else:
-                result.risk_reward = round(abs(new_tps[0] - entry) / risk, 2)
+            final_tp = new_tps[-1]
+            result.risk_reward = round(abs(final_tp - entry) / risk, 2)
 
     # 3. Commission + Slippage
     feasible, fee_details = check_commission_slippage(
