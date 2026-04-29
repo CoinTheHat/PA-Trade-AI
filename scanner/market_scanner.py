@@ -1843,12 +1843,16 @@ class MarketScanner:
                 else:
                     _entry_zone = f"{_fmt_price(_sig.entry_price)} \u2014 {_fmt_price(_sig.entry_price)}"
 
-                # TP lines
+                # TP lines (3-TP system: tp1, tp_mid, tp_final)
                 _tp_lines = []
-                for i, tp in enumerate(_sig.take_profit[:2], 1):
+                _is_3tp_disp = len(_sig.take_profit) >= 3
+                _tp_labels = (["TP1 (1/3)", "TP_mid 1.5R (1/3)", "TP_final (kalan 1/3)"]
+                              if _is_3tp_disp else ["TP1 (1/3)", "TP2 (2/3)"])
+                for i, tp in enumerate(_sig.take_profit):
                     _tp_r = abs(tp - _display_entry) / _display_risk if _display_risk > 0 else 0
                     _tp_pct = abs(tp - _display_entry) / _display_entry * 100 if _display_entry > 0 else 0
-                    _tp_lines.append(f"\u2022 Hedef {i}: {_fmt_price(tp)} ({_tp_r:.1f}R %{_tp_pct:.2f})")
+                    _label = _tp_labels[i] if i < len(_tp_labels) else f"TP{i+1}"
+                    _tp_lines.append(f"\u2022 Hedef {i+1}: {_fmt_price(tp)} ({_tp_r:.1f}R %{_tp_pct:.2f}) \u2014 {_label}")
 
                 # Trigger conditions (prefer structured list from AI)
                 _trigger_lines = []
@@ -1951,11 +1955,16 @@ class MarketScanner:
             dir_text = "LONG (Al\u0131\u015f)" if signal.direction == "long" else "SHORT (Sat\u0131\u015f)"
             entry_risk = abs(signal.entry_price - signal.stop_loss)
 
+            # 3-TP system: tp1, tp_mid, tp_final
             tp_parts = []
-            for i, tp in enumerate(signal.take_profit[:2], 1):
+            _is_3tp = len(signal.take_profit) >= 3
+            _labels = (["TP1 (1/3)", "TP_mid 1.5R (1/3)", "TP_final (kalan 1/3)"]
+                       if _is_3tp else ["TP1 (1/3)", "TP2 (2/3)"])
+            for i, tp in enumerate(signal.take_profit):
                 tp_r = abs(tp - signal.entry_price) / entry_risk if entry_risk > 0 else 0
                 tp_pct = abs(tp - signal.entry_price) / signal.entry_price * 100
-                tp_parts.append(f"\u2022 Hedef {i}: {_fmt_price(tp)} ({tp_r:.1f}R %{tp_pct:.2f})")
+                _label = _labels[i] if i < len(_labels) else f"TP{i+1}"
+                tp_parts.append(f"\u2022 Hedef {i+1}: {_fmt_price(tp)} ({tp_r:.1f}R %{tp_pct:.2f}) \u2014 {_label}")
 
             ai_block = ""
             if ai_commentary:
