@@ -420,10 +420,18 @@ class PAEngine:
                 tp2_r = abs(tp_list[1] - m.entry_price) / risk
                 if tp2_r > 2.5:
                     tp_list[1] = round(m.entry_price + 2.5 * risk * d_int, 8)
-            # Capped RR — skip if RR<2.0 after cap
+            # Capped RR — skip if RR<2.0 after cap (RR always TP_final-based = tp_list[1] in 2-TP)
             capped_rr = abs(tp_list[1] - m.entry_price) / risk if risk > 0 and len(tp_list) >= 2 else m.risk_reward
             if capped_rr < 2.0:
                 return
+            # ── 3-TP near-miss: insert TP_mid (1.5R) between TP1 and TP_final ──
+            # This makes filtered_signals tp_count=3 same as valid signals,
+            # enabling accurate 3-TP outcome tracking for near-miss simulation.
+            tp_mid_cap_r = self.config.get("tp_mid_cap_r", 1.5)
+            if risk > 0 and len(tp_list) >= 2 and capped_rr >= tp_mid_cap_r + 0.05:
+                tp_mid_price = round(m.entry_price + tp_mid_cap_r * risk * d_int, 8)
+                # Insert at index 1 → [tp1, tp_mid, tp_final]
+                tp_list = [tp_list[0], tp_mid_price, tp_list[1]]
             # Use would_be_score if hard-rejected (real score, not 0)
             real_score = bd.get("would_be_score", m.total_score) or m.total_score
             _filtered.append(FilteredMatch(
