@@ -124,6 +124,15 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 
 ## 🔔 YARIN / SONRAKİ SOHBETTE Yapılacak
 
+### 🗓️ 2026-05-07 — Combo Expansion v2 DB Kontrolü
+[[decisions/2026-04-30-1h-4h-combo-expansion-v2]] outcome kontrolü:
+- `tracked_signals` ve `filtered_signals` DB'sinde ADA × sweep_mss × 1h, SUI × breaker_block × 1h, LINK × breaker_block × 4h trade'lerinin outcome'larını kontrol et
+- Eğer net pozitif: tutmaya devam, vault'a "validated" notu
+- Eğer net negatif veya SL > 4: combo'ları geri al, sample küçük olduğu için
+- Plan B Apr 28 ile birlikte değerlendir (aynı kontrol döngüsü)
+
+
+
 ### ÖNCELİKLİ — Plan B Combo Expansion (user onay verdi, sohbet doldu)
 Kayıt: [[decisions/2026-04-28-plan-b-combo-expansion]]
 - `config/config.json` düzenle: `_1h_trade_combos` ve `_counter_trend_exempt` ekle

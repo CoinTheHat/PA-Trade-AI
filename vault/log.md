@@ -11,6 +11,37 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-30] debug+feat | Bot 24h trade drought tanı + Combo Expansion v2 + log visibility
+
+**Sorun**: 24+ saattir 0 trade. Near-miss çalışıyor, live bozuk.
+
+**Tanı yolculuğu** (5 commit):
+1. `5b0d6a1` — `ZONE_DBG` + `PA_DBG '0 raw matches'` INFO seviyeye
+   → Zone collection sağlam (50-70 zone/pair, 8 FVG her birinde)
+2. `e0afd7f` — 4 active matcher (fvg_retrace, breaker_block, sweep_mss, ifvg_entry) için reject counter + summary log
+   → Reject sebepleri net: `stale=7-8/12`, `far=2-5/12`, `no_sweep=4/4`
+3. `7ef51b1` — `_4h_trade_combos` pair-specific yapı + 3 combo: ADA-sweep, SUI-breaker, LINK-4h-breaker
+4. `f242291` — `validate_signal` reject INFO + counter_trend breakdown fix (subtle bug: breakdown overwrite)
+5. `5a96d1d` — ZONE_DBG + 0-raw-matches DEBUG'a indirildi (Railway 500/sn limit), REJ counter'lar INFO'da kaldı
+
+**Ana bulgu**: Bot **kod hatası DEĞİL, market koşulu**. Bear market + düşük volatilite → FVG'ler stale, sweep yok, fiyat zone'lardan uzak. AVAX gibi nadir setup'lar `R010 (SL_MIN_DISTANCE)` sessiz reject'ine takılıyordu — log artık görünür.
+
+**Yeni veri**: 23 Nisan'da regime shift — son 7g near-miss +57R (önceki 7g -80R). All-time -158R çoğunluğu `ifvg_entry` (-124R, 676t) ve `displacement_ob` (-78R, retired Apr 28).
+
+**Combo Expansion v2 detayı**: [[decisions/2026-04-30-1h-4h-combo-expansion-v2]]
+- LINK × breaker × **4h**: 7/7 TP2 (+13.58R) — yeni `_4h_trade_combos` yapısıyla pair-specific
+- ADA × sweep_mss × 1h: 6t, 4 TP2 / 2 BE / 0 SL (+8.30R)
+- SUI × breaker × 1h: 9t, 5 TP2 / 2 BE / 2 SL (+8.24R)
+- Toplam projeksiyon: 22 trade, 16 TP2 = +30.12R
+
+**Bonus bug fix** (`f242291` içinde): `counter_trend_reject` case'inde `score_breakdown` tamamen overwrite oluyordu (`base`, `btc_disp_penalty` kayboluyordu). Artık `{**breakdown, "would_be_score": score, "rejected": "..."}` ile korunuyor — `btc_conflict_block`/`btc_conflict_reject` zaten bu pattern'i kullanıyordu (1574/1581), counter_trend artık tutarlı.
+
+**Aktif INFO log'lar** (cycle başına): FVG_RETRACE_REJ, BREAKER_REJ, SWEEP_MSS_REJ, IFVG_REJ (yeni combo'ların reject sebebini izlemek için) + VALIDATE_REJ (R010/post_collapse/post_validation).
+
+⏳ **2026-05-07 kontrolü** — ADA + SUI + LINK combo outcome'ları DB'den. SL > 4 veya net negatif → geri al.
+
+---
+
 ## [2026-04-29] feat | 3-TP system — TP1 0.8R + TP_mid 1.5R + TP_final 2.5R sequential
 
 User talebi: "TP2 yakına gelip dönen trade'lerden kâr alalım, MM fade riski real-world tehdit, AAVE 04-28 örneği +0.57R fark ediyor"
