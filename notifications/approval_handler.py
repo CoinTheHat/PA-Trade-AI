@@ -229,6 +229,9 @@ class ApprovalHandler:
 
             # Register lifecycle data for PositionManager (3-TP system)
             if result and result.status != "failed" and self.position_manager:
+                _entry_oid = ""
+                if not result.raw.get("_sl_order_id"):
+                    _entry_oid = result.order_id or ""
                 self.position_manager.register_trade(
                     pair,
                     tp1=result.raw.get("_tp1"),
@@ -239,6 +242,7 @@ class ApprovalHandler:
                     initial_sl=result.raw.get("_initial_sl", 0.0),
                     sl_order_id=result.raw.get("_sl_order_id", ""),
                     tp1_order_id=result.raw.get("_tp1_order_id", ""),
+                    entry_order_id=_entry_oid,
                     entry_price=ps.signal.entry_price,
                     direction=ps.signal.direction,
                 )

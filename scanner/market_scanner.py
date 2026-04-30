@@ -3116,6 +3116,12 @@ class MarketScanner:
                     )
 
                     if result and result.status != "failed" and self.position_manager:
+                        # entry_order_id only set if entry didn't fill immediately
+                        # (limit pending). For market/already-filled, sl_order_id
+                        # will be set, so the pending-cancel logic ignores it.
+                        _entry_oid = ""
+                        if not result.raw.get("_sl_order_id"):
+                            _entry_oid = result.order_id or ""
                         self.position_manager.register_trade(
                             signal.pair,
                             tp1=result.raw.get("_tp1"),
@@ -3126,6 +3132,7 @@ class MarketScanner:
                             initial_sl=result.raw.get("_initial_sl", 0.0),
                             sl_order_id=result.raw.get("_sl_order_id", ""),
                             tp1_order_id=result.raw.get("_tp1_order_id", ""),
+                            entry_order_id=_entry_oid,
                             entry_price=signal.entry_price,
                             direction=signal.direction,
                         )

@@ -206,6 +206,13 @@ class PositionManager:
             status = await self._manage_position(pos)
             results.append(status)
 
+        # ── Pending limit entry check: cancel if price has moved past TP_mid ──
+        # If our limit entry hasn't filled and price has already reached TP_mid
+        # (1.5R from entry), the trade thesis is invalid — fiyat zone'a dönmeden
+        # gitmiş demek. Filling later puts us in a worse position than planned
+        # (often results in immediate retrace into SL — APT 2026-04-29 incident).
+        await self._cancel_stale_pending_entries(positions)
+
         # Clean up trail_state — match (symbol, side) so a foreign opposite-side
         # position on the same symbol doesn't keep our trail "alive" forever.
         open_keys: set[tuple[str, str]] = set()
@@ -336,6 +343,92 @@ class PositionManager:
 
         return results
 
+    async def _cancel_stale_pending_entries(self, open_positions: list) -> None:
+        """Cancel pending limit entries whose price has already passed TP_mid.
+
+        Trail with entry_order_id set + sl_order_id empty + no open position
+        for that (symbol, side) = pending limit entry. If current_price has
+        crossed TP_mid (1.5R), trade thesis is invalid → cancel order and
+        clean up trail.
+
+        Why TP_mid as gate?
+        - TP1 (0.8R) is small enough that natural retest can still happen
+        - TP_mid (1.5R) signals price has left the zone meaningfully
+        - Beyond this, "limit fill on retrace" usually leads to SL hit
+          (APT 2026-04-29: limit filled after run-up, then went straight to SL)
+        """
+        if not self._trail_state:
+            return
+
+        # Build (symbol, side) set of currently open positions
+        open_keys: set[tuple[str, str]] = set()
+        for pos in open_positions:
+            base = pos.symbol.split(":")[0] if ":" in pos.symbol else pos.symbol
+            open_keys.add((pos.symbol, pos.side))
+            open_keys.add((base, pos.side))
+
+        for sym in list(self._trail_state.keys()):
+            trail = self._trail_state[sym]
+            entry_oid = trail.get("entry_order_id", "")
+            tp_mid = trail.get("tp_mid")
+            direction = trail.get("direction", "long")
+            entry_px = trail.get("entry_price", 0)
+
+            # Pending = has entry_order_id, no SL placed yet, no open position
+            if not entry_oid:
+                continue
+            if trail.get("sl_order_id"):
+                continue  # entry filled (SL got placed) — not pending anymore
+            if (sym, direction) in open_keys:
+                continue  # position is open — also not pending
+
+            if not tp_mid or not entry_px:
+                continue  # missing data — can't gate
+
+            # Get current price
+            try:
+                ticker = await self.exchange.get_ticker(sym)
+                current_price = getattr(ticker, "last", 0) or 0
+            except Exception:
+                continue
+            if current_price <= 0:
+                continue
+
+            # Has price crossed TP_mid?
+            crossed = (
+                (direction == "long" and current_price >= tp_mid)
+                or (direction == "short" and current_price <= tp_mid)
+            )
+            if not crossed:
+                continue
+
+            logger.warning(
+                "Pending limit %s %s past TP_mid (price=%.6f tp_mid=%.6f) — cancelling order %s",
+                sym, direction, current_price, tp_mid, entry_oid[:8],
+            )
+            try:
+                await self.exchange.cancel_order(entry_oid, sym)
+                await self._notify(
+                    f"⏭️ {sym} {direction.upper()}: limit emir iptal — fiyat TP_mid'i ({tp_mid:.4f}) "
+                    f"geçti, retrace fill riski yüksek. Setup kaçırıldı."
+                )
+            except Exception as e:
+                logger.warning("Cancel pending entry %s failed: %s", entry_oid, e)
+                # Even if cancel fails (already filled/expired/gone), clean up trail
+                # so we don't keep checking forever
+            finally:
+                # Mark cancelled in DB if we have a tracker
+                try:
+                    if hasattr(self, "signal_tracker") and self.signal_tracker:
+                        await self.signal_tracker.mark_auto_trade_failed(
+                            sym, direction, "stale_limit_past_tp_mid",
+                        )
+                except Exception:
+                    pass
+                if sym in self._trail_state:
+                    del self._trail_state[sym]
+                self._save_trail_state()
+
     def register_trade(
         self, symbol: str,
         tp1: float | None = None,
@@ -346,6 +439,7 @@ class PositionManager:
         initial_sl: float = 0.0,
         sl_order_id: str = "",
         tp1_order_id: str = "",
+        entry_order_id: str = "",
         entry_price: float = 0.0,
         direction: str = "long",
     ) -> None:
@@ -382,6 +476,7 @@ class PositionManager:
             "tp_mid_order_id": "",   # 3-TP: TP_mid plan order ID
             "tp_final_order_id": "", # 3-TP: TP_final plan order ID (placed after TP_mid fills)
             "tp2_order_id": "",      # backward-compat alias
+            "entry_order_id": entry_order_id,  # pending limit entry — empty after fill
             "entry_price": entry_price,
             "direction": direction,
         }
