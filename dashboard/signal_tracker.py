@@ -117,17 +117,21 @@ class SignalTracker:
 
         initial_status = "shadow" if shadow else "active"
 
-        # Dedup statuses depend on whether this is a shadow or normal signal
-        dedup_statuses = ("shadow", "shadow_tp1") if shadow else ("active", "tp1_hit")
+        # Dedup statuses — 3-TP positions live through tp1_hit → tp_mid_hit → final
+        # All "still active" states must block duplicates of same pair+direction.
+        if shadow:
+            dedup_statuses = ("shadow", "shadow_tp1", "shadow_tp_mid")
+        else:
+            dedup_statuses = ("active", "tp1_hit", "tp_mid_hit")
 
         try:
             # Dedup check — no new signal if same pair+direction already active/shadow
             active_dup = await self.db.fetch_one(
                 """SELECT id FROM tracked_signals
                    WHERE pair = $1 AND direction = $2
-                   AND status IN ($3, $4)
+                   AND status = ANY($3::text[])
                    LIMIT 1""",
-                signal.pair, signal.direction, dedup_statuses[0], dedup_statuses[1],
+                signal.pair, signal.direction, list(dedup_statuses),
             )
             if active_dup:
                 logger.info("Dedup: %s %s already %s (signal #%s) — skipping",
@@ -862,12 +866,13 @@ class SignalTracker:
                         *params,
                     )
                 elif status == "breakeven":
+                    # Includes 3-TP breakeven_after_mid as well
                     tf, tp, ni = self._build_time_filter(hours, 1)
                     pf, pp, ni = self._build_pair_filter(pair, ni)
                     params = tp + pp + [limit, offset]
                     rows = await self.db.fetch(
                         f"""SELECT {self._SIGNAL_COLS} FROM tracked_signals
-                           WHERE status = 'breakeven'{tf}{pf}
+                           WHERE status IN ('breakeven', 'breakeven_after_mid'){tf}{pf}
                            ORDER BY signal_time DESC LIMIT ${ni} OFFSET ${ni + 1}""",
                         *params,
                     )
@@ -951,8 +956,9 @@ class SignalTracker:
             sl = await self.db.fetch_val(
                 f"SELECT COUNT(*) FROM tracked_signals WHERE status = 'sl_hit'{tf}", *tp
             ) or 0
+            # BE includes both 'breakeven' (2-TP / pre-TP_mid) and 'breakeven_after_mid' (3-TP)
             be = await self.db.fetch_val(
-                f"SELECT COUNT(*) FROM tracked_signals WHERE status = 'breakeven'{tf}", *tp
+                f"SELECT COUNT(*) FROM tracked_signals WHERE status IN ('breakeven', 'breakeven_after_mid'){tf}", *tp
             ) or 0
             expired = await self.db.fetch_val(
                 f"SELECT COUNT(*) FROM tracked_signals WHERE status = 'expired'{tf}", *tp
@@ -1032,7 +1038,7 @@ class SignalTracker:
                     COUNT(*) as total,
                     COUNT(*) FILTER (WHERE status LIKE 'tp%') as wins,
                     COUNT(*) FILTER (WHERE status = 'sl_hit') as losses,
-                    COUNT(*) FILTER (WHERE status = 'breakeven') as be,
+                    COUNT(*) FILTER (WHERE status IN ('breakeven', 'breakeven_after_mid')) as be,
                     COALESCE(SUM(pnl_pct) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl,
                     COALESCE(AVG(pnl_pct) FILTER (WHERE pnl_pct IS NOT NULL), 0) as avg_pnl,
                     COALESCE(SUM(pnl_pct) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl_r
@@ -1076,7 +1082,7 @@ class SignalTracker:
                     COUNT(*) as total,
                     COUNT(*) FILTER (WHERE status LIKE 'tp%') as wins,
                     COUNT(*) FILTER (WHERE status = 'sl_hit') as losses,
-                    COUNT(*) FILTER (WHERE status = 'breakeven') as be,
+                    COUNT(*) FILTER (WHERE status IN ('breakeven', 'breakeven_after_mid')) as be,
                     COALESCE(SUM(pnl_pct) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl,
                     COALESCE(AVG(risk_reward) FILTER (WHERE risk_reward IS NOT NULL), 0) as avg_rr,
                     COALESCE(SUM(pnl_pct) FILTER (WHERE pnl_pct IS NOT NULL), 0) as total_pnl_r

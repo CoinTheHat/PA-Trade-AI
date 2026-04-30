@@ -389,38 +389,42 @@ class MarketScanner:
                                  setup.pair, (new_risk / current_price) * 100, min_sl_pct * 100)
                     return None
 
-                # 2. Re-cap TP1 and TP2 based on new entry!
+                # 2. Re-cap TP1, TP_mid, TP_final based on new entry
+                # 3-TP: tps = [TP1, TP_mid, TP_final] — TP_mid fixed at tp_mid_cap_r (1.5R)
+                # 2-TP: tps = [TP1, TP2] — legacy
                 is_long = setup.direction == "long"
+                is_3tp_setup = len(tps) >= 3
                 tp1_max_r = self.config.get("tp1_cap_r", 0.8)
-                tp2_max_r = self.config.get("tp2_cap_r", 2.5)
+                tp_mid_cap_r = self.config.get("tp_mid_cap_r", 1.5)
+                tp_final_max_r = self.config.get("tp2_cap_r", 2.5)  # tp2_cap_r = TP_final cap
+                d = 1 if is_long else -1
+
+                # TP1 cap (max 0.8R)
                 raw_tp1 = tps[0]
+                tp1_capped = current_price + new_risk * tp1_max_r * d
+                tps[0] = round(min(raw_tp1, tp1_capped) if is_long else max(raw_tp1, tp1_capped), 8)
 
-                if is_long:
-                    max_tp1 = current_price + new_risk * tp1_max_r
-                    tps[0] = round(min(raw_tp1, max_tp1), 8)
-                else:
-                    min_tp1 = current_price - new_risk * tp1_max_r
-                    tps[0] = round(max(raw_tp1, min_tp1), 8)
-
-                if len(tps) > 1:
+                if is_3tp_setup:
+                    # TP_mid: FIXED at tp_mid_cap_r (1.5R) — recompute from new entry
+                    tps[1] = round(current_price + new_risk * tp_mid_cap_r * d, 8)
+                    # TP_final: cap at tp_final_max_r (2.5R)
+                    raw_tp_final = tps[2]
+                    tp_final_capped = current_price + new_risk * tp_final_max_r * d
+                    tps[2] = round(min(raw_tp_final, tp_final_capped) if is_long else max(raw_tp_final, tp_final_capped), 8)
+                elif len(tps) > 1:
+                    # Legacy 2-TP: cap tps[1] = TP2 at tp_final_max_r
                     raw_tp2 = tps[1]
-                    if is_long:
-                        max_tp2 = current_price + new_risk * tp2_max_r
-                        tps[1] = round(min(raw_tp2, max_tp2), 8)
-                    else:
-                        min_tp2 = current_price - new_risk * tp2_max_r
-                        tps[1] = round(max(raw_tp2, min_tp2), 8)
+                    tp2_capped = current_price + new_risk * tp_final_max_r * d
+                    tps[1] = round(min(raw_tp2, tp2_capped) if is_long else max(raw_tp2, tp2_capped), 8)
 
-                # 3. Collapse TP1 if necessary
+                # 3. Collapse TP1 if necessary (preserves TP_mid + TP_final)
                 new_tps, collapsed = collapse_tp1(setup.direction, current_price, tps, risk=new_risk)
                 if collapsed:
                     tps = new_tps
-                    
-                # Recalculate RR based on TP2
-                if len(tps) >= 2:
-                    rr = round(abs(tps[1] - current_price) / new_risk, 2)
-                elif tps:
-                    rr = round(abs(tps[0] - current_price) / new_risk, 2)
+
+                # Recalculate RR from FINAL TP (TP_final in 3-TP, TP2 in 2-TP)
+                if tps:
+                    rr = round(abs(tps[-1] - current_price) / new_risk, 2)
                 logger.debug("TP re-capped after entry shift: %s %s → %s (RR %.2f)",
                             setup.pair, setup.take_profit, tps, rr)
 
@@ -2953,11 +2957,20 @@ class MarketScanner:
             async with lock:
                 try:
                     # Max concurrent position check — force fresh to avoid stale cache
+                    # Count active positions + in-flight entries (other locked pairs)
+                    # to prevent cap overshoot when multiple limit entries fill concurrently.
                     open_positions = await self.exchange.get_open_positions(force_fresh=True)
-                    if len(open_positions) >= max_pos:
+                    open_count = len(open_positions)
+                    open_symbols = {p.symbol for p in open_positions}
+                    in_flight = sum(
+                        1 for sym, lk in self._autotrade_locks.items()
+                        if lk.locked() and sym != signal.pair and sym not in open_symbols
+                    )
+                    total_active = open_count + in_flight
+                    if total_active >= max_pos:
                         logger.info(
-                            "Auto-trade SKIP: max positions reached (%d/%d) for %s",
-                            len(open_positions), max_pos, signal.pair,
+                            "Auto-trade SKIP: max positions reached (open=%d in-flight=%d total=%d/%d) for %s",
+                            open_count, in_flight, total_active, max_pos, signal.pair,
                         )
                         if self.telegram:
                             await self.telegram.send_signal(signal)

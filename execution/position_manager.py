@@ -896,9 +896,12 @@ class PositionManager:
 
         if is_3tp_state:
             # 3-TP: retry TP_mid (1.5R, 1/2 of remaining = 1/3 of original) only if TP_mid still pending
+            # Skip retry if minSize fallback already placed TP_final with full remaining (tp_mid_skipped)
             if (
                 trail.get("tp1_taken") and not trail.get("tp_mid_taken")
                 and not trail.get("tp_mid_order_id")
+                and not trail.get("tp_mid_skipped")  # minSize fallback path — don't retry
+                and not trail.get("tp2_order_id")    # TP_final already placed (fallback) — don't retry
                 and trail.get("tp_mid")
                 and hasattr(self.exchange, "create_plan_order")
             ):
@@ -1420,7 +1423,15 @@ class PositionManager:
         elif tp1_taken:
             third = original_amount / 3
             fee_tp1 = tp1 * third * 0.0002  # maker
-            if is_3tp and tp_mid_taken:
+            if is_3tp and tp_mid_skipped:
+                # minSize fallback: TP1 maker (1/3) + TP_final maker (2/3) — like 2-TP
+                if outcome in ("TP_FINAL", "TP2"):
+                    fee_final = tp2 * (original_amount * 2 / 3) * 0.0002  # maker
+                else:
+                    # BE — stop-market taker on 2/3
+                    fee_final = entry * (original_amount * 2 / 3) * 0.0006
+                fee_exit = fee_tp1 + fee_final
+            elif is_3tp and tp_mid_taken:
                 fee_mid = tp_mid * third * 0.0002  # maker
                 if outcome == "TP_FINAL":
                     fee_final = tp2 * third * 0.0002  # maker
