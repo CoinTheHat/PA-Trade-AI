@@ -741,25 +741,43 @@ class PositionManager:
                     f"(SL {sw_sl:.4f}) — market close"
                 )
                 try:
-                    # Use explicit create_order (not close_position) so hedge-mode
-                    # holdSide/tradeSide params are injected correctly and we
-                    # close OUR side specifically — not whatever is first in
-                    # get_open_positions (which could be Algola's opposite-side).
-                    sw_close_side = "sell" if pos.side == "long" else "buy"
-                    close_result = await self.exchange.create_order(
-                        symbol=symbol,
-                        side=sw_close_side,
-                        order_type="market",
-                        amount=pos.amount,
-                        params={"reduceOnly": True},
-                    )
-                    if close_result.status == "failed":
-                        logger.error("Software SL close FAILED for %s: %s", symbol, close_result.raw)
-                        await self._notify(f"🚨🚨 Software SL kapatma başarısız: {symbol} — MANUEL KAPAT!")
+                    # Hedge mode: regular reduceOnly close via create_order fails
+                    # with "No position to close" 22002 (Bitget v2 hedge mode
+                    # quirk — verified in 2026-04-30 test). Use closePositions
+                    # endpoint instead, which closes by holdSide directly.
+                    is_hedge = getattr(self.exchange, "_bitget_hedge_mode", False)
+                    if is_hedge and self.exchange.exchange_id == "bitget":
+                        base_sym = symbol.split(":")[0] if ":" in symbol else symbol
+                        bitget_sym = base_sym.replace("/", "")  # AVAX/USDT → AVAXUSDT
+                        cp = await self.exchange.exchange.privateMixPostV2MixOrderClosePositions({
+                            "symbol": bitget_sym,
+                            "productType": "USDT-FUTURES",
+                            "holdSide": pos.side,
+                        })
+                        if cp.get("code") == "00000":
+                            if symbol in self._trail_state:
+                                del self._trail_state[symbol]
+                            self._save_trail_state()
+                        else:
+                            logger.error("Software SL close FAILED for %s: %s", symbol, cp)
+                            await self._notify(f"🚨🚨 Software SL kapatma başarısız: {symbol} — MANUEL KAPAT!")
                     else:
-                        if symbol in self._trail_state:
-                            del self._trail_state[symbol]
-                        self._save_trail_state()
+                        # One-way mode: regular create_order with reduceOnly
+                        sw_close_side = "sell" if pos.side == "long" else "buy"
+                        close_result = await self.exchange.create_order(
+                            symbol=symbol,
+                            side=sw_close_side,
+                            order_type="market",
+                            amount=pos.amount,
+                            params={"reduceOnly": True},
+                        )
+                        if close_result.status == "failed":
+                            logger.error("Software SL close FAILED for %s: %s", symbol, close_result.raw)
+                            await self._notify(f"🚨🚨 Software SL kapatma başarısız: {symbol} — MANUEL KAPAT!")
+                        else:
+                            if symbol in self._trail_state:
+                                del self._trail_state[symbol]
+                            self._save_trail_state()
                 except Exception as e:
                     logger.error("Software SL close exception for %s: %s", symbol, e)
                     await self._notify(f"🚨🚨 Software SL exception: {symbol} — MANUEL KAPAT! {e}")
@@ -908,10 +926,16 @@ class PositionManager:
                     tp1_id = trail.get("tp1_order_id")
                     if tp1_id:
                         try:
-                            ccxt_ex = getattr(self.exchange, "exchange", None)
-                            if ccxt_ex is not None:
-                                await ccxt_ex.cancel_order(tp1_id, symbol)
-                                logger.debug("TP1 order %s cancelled after price gate", tp1_id[:8])
+                            # Use cancel_limit_reduce_order which routes to plan-cancel
+                            # in hedge mode (TPs are profit_plan there) or regular
+                            # cancel_order in one-way mode.
+                            if hasattr(self.exchange, "cancel_limit_reduce_order"):
+                                await self.exchange.cancel_limit_reduce_order(tp1_id, symbol)
+                            else:
+                                ccxt_ex = getattr(self.exchange, "exchange", None)
+                                if ccxt_ex is not None:
+                                    await ccxt_ex.cancel_order(tp1_id, symbol)
+                            logger.debug("TP1 order %s cancelled after price gate", tp1_id[:8])
                         except Exception as _ce:
                             # Already filled/gone — fine
                             logger.debug("TP1 cancel after price gate for %s: %s", symbol, _ce)
@@ -1264,14 +1288,18 @@ class PositionManager:
                         symbol, current_price, tp_mid_price,
                     )
                     tp_mid_filled = True
-                    # Cancel any pending TP_mid limit order
+                    # Cancel any pending TP_mid limit order (uses helper that
+                    # routes to plan-cancel in hedge mode)
                     tp_mid_id = trail.get("tp_mid_order_id")
                     if tp_mid_id:
                         try:
-                            ccxt_ex = getattr(self.exchange, "exchange", None)
-                            if ccxt_ex is not None:
-                                await ccxt_ex.cancel_order(tp_mid_id, symbol)
-                                logger.debug("TP_MID order %s cancelled after price gate", tp_mid_id[:8])
+                            if hasattr(self.exchange, "cancel_limit_reduce_order"):
+                                await self.exchange.cancel_limit_reduce_order(tp_mid_id, symbol)
+                            else:
+                                ccxt_ex = getattr(self.exchange, "exchange", None)
+                                if ccxt_ex is not None:
+                                    await ccxt_ex.cancel_order(tp_mid_id, symbol)
+                            logger.debug("TP_MID order %s cancelled after price gate", tp_mid_id[:8])
                         except Exception:
                             pass
 

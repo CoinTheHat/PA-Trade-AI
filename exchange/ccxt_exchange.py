@@ -1161,6 +1161,28 @@ class CCXTExchange(BaseExchange):
         except Exception as _pe:
             logger.warning("price_to_precision failed for %s price=%s: %s", resolved, price, _pe)
 
+        # Hedge mode workaround: Bitget rejects regular limit reduce-only orders
+        # in hedge mode with code 22002 ("No position to close") — the partial-
+        # close path requires the placeTpslOrder endpoint with planType=profit_plan
+        # instead. Route through create_plan_order which uses the right endpoint.
+        # Tradeoff: market trigger (taker fee ~0.06%) vs the original maker
+        # post-only limit (~0.02%). Cost ~0.04% extra per TP leg in hedge mode.
+        if self.exchange_id == "bitget" and self._bitget_hedge_mode:
+            plan_result = await self.create_plan_order(
+                symbol=symbol,
+                side=side,
+                amount=amount,
+                trigger_price=price,
+                plan_type="profit_plan",
+            )
+            # Mark as plan order so callers know to use cancel_plan_order
+            if plan_result.raw is None:
+                plan_result.raw = {}
+            plan_result.raw["_is_plan_order"] = True
+            plan_result.raw["_plan_type"] = "profit_plan"
+            plan_result.order_type = "limit_reduce"  # keep caller-facing type stable
+            return plan_result
+
         params: dict = {
             "reduceOnly": True,
         }
@@ -1168,10 +1190,6 @@ class CCXTExchange(BaseExchange):
             params["postOnly"] = True
         if self.exchange_id == "bitget":
             params.setdefault("marginMode", "isolated")
-
-        # Hedge mode: limit reduce TP is always closing the position
-        for k, v in self._hedge_params(side, reduce_only=True).items():
-            params.setdefault(k, v)
 
         try:
             result = await self.exchange.create_order(
@@ -1216,11 +1234,19 @@ class CCXTExchange(BaseExchange):
         )
 
     async def cancel_limit_reduce_order(self, order_id: str, symbol: str) -> bool:
-        """Cancel a resting limit reduce order (regular order, NOT trigger)."""
+        """Cancel a TP order placed via create_limit_reduce_order.
+
+        In hedge mode this is actually a profit_plan (placeTpslOrder), so we
+        cancel via the plan-order endpoint. In one-way mode it's a real limit
+        reduce-only on the regular order book.
+        """
         self._ensure_connected()
         if self._rate_limiter:
             await self._rate_limiter.acquire()
         resolved = self._resolve_symbol(symbol)
+        # Hedge mode: route to plan cancel
+        if self.exchange_id == "bitget" and self._bitget_hedge_mode:
+            return await self.cancel_plan_order(order_id, symbol, plan_type="profit_plan")
         try:
             await self.exchange.cancel_order(order_id, resolved)
             logger.info("Limit reduce order cancelled: %s %s", order_id, symbol)
