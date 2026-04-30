@@ -40,3 +40,43 @@ nul
 # Claude
 .claude/
 scripts/_test_bitget_*.py
+
+# Local backtest data & outputs (do NOT commit — Hetzner runs use these)
+data/*.csv
+logs/bt_*.html
+logs/bt_*.json
+logs/bt_*.csv
+logs/ifvg*.json
+
+# Temporary/exploratory artifacts
+*.bat
+temp_*.png
+temp_*.html
+temp_*.csv
+draw_*.py
+fake_vs_real_*.png
+ifvg_entry_options.png
+vsex_*.png
+vshape_extreme_*.png
+sol_ifvg_*.png
+*_trade.csv
+*_chart.csv
+*_chart.html
+
+# Trail state cache (regenerated from DB)
+data/trail_state.json
+
+# Local one-off scripts
+scripts/_*.py
+scripts/analyze_*.py
+scripts/bt_analysis*.py
+scripts/bt_ifvg_*.py
+scripts/bt_monday_*.py
+scripts/compare_*.py
+scripts/draw_*.py
+scripts/ifvg_*.py
+scripts/zt_*.py
+
+# Review / report drafts
+BACKTEST_VS_LIVE_REPORT.md
+"C\357\200\272UsersatknlDesktopTradeAI__review_diff.txt"
