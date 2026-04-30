@@ -88,7 +88,14 @@ class CCXTExchange(BaseExchange):
         self._funding_cache: dict[str, tuple[float, dict]] = {}
         self._oi_cache: dict[str, tuple[float, pd.DataFrame]] = {}
         self._cache_lock = asyncio.Lock()
-        self._position_mode_set = False  # Bitget one-way mode init flag
+        self._position_mode_set = False  # Bitget mode init flag
+        # Bitget hedge mode (account-level): default True since user runs Algola
+        # alongside this bot, and Algola requires hedge mode. In hedge mode every
+        # order needs holdSide (long/short) and tradeSide (open/close). Override
+        # via env BITGET_HEDGE_MODE=false if account is in one-way mode.
+        self._bitget_hedge_mode = (
+            os.environ.get("BITGET_HEDGE_MODE", "true").lower() in ("1", "true", "yes")
+        )
 
     def _load_config(self) -> dict:
         """Load exchange-specific config from exchanges.json (env vars override)."""
@@ -176,6 +183,29 @@ class CCXTExchange(BaseExchange):
             raise ConnectionError(
                 f"Not connected to {self.exchange_id}. Call connect() first."
             )
+
+    def _hedge_params(self, side: str, reduce_only: bool) -> dict:
+        """Compute Bitget v2 hedge-mode params from (side, reduceOnly).
+
+        In hedge mode every order needs:
+          - holdSide: 'long' or 'short' (the position's side this order targets)
+          - tradeSide: 'open' or 'close' (whether opening or closing)
+
+        Derivation:
+          reduce_only=True (close): side='sell'→close long, side='buy'→close short
+          reduce_only=False (open): side='buy'→open long,  side='sell'→open short
+
+        Returns {} if hedge mode is off or exchange isn't Bitget.
+        """
+        if not self._bitget_hedge_mode or self.exchange_id != "bitget":
+            return {}
+        if reduce_only:
+            hold_side = "long" if side == "sell" else "short"
+            trade_side = "close"
+        else:
+            hold_side = "long" if side == "buy" else "short"
+            trade_side = "open"
+        return {"holdSide": hold_side, "tradeSide": trade_side}
 
     def _resolve_symbol(self, symbol: str) -> str:
         """Resolve a clean symbol to exchange market symbol.
@@ -343,22 +373,13 @@ class CCXTExchange(BaseExchange):
         if self.exchange_id == "bitget":
             params.setdefault("marginMode", "isolated")
 
-        # Bitget one-way mode: set posMode to one_way on first use per session
-        # to tell CCXT account is unilateral (prevents 40774 error)
-        if self.exchange_id == "bitget" and not self._position_mode_set:
-            try:
-                # Try set_position_mode API first
-                await self.exchange.set_position_mode(False, resolved)
-                self._position_mode_set = True
-                logger.info("Bitget position mode set to one-way")
-            except Exception as e:
-                err = str(e).lower()
-                if "already" in err or "same" in err or "not need" in err or "not modified" in err:
-                    self._position_mode_set = True
-                    logger.info("Bitget position mode already one-way")
-                else:
-                    logger.warning("set_position_mode failed (continuing): %s", e)
-                    self._position_mode_set = True  # Don't retry every order
+        # Hedge mode: inject holdSide + tradeSide. We do NOT call set_position_mode
+        # — the account-wide mode is set by the user from Bitget UI (one-way for
+        # solo bot, hedge when Algola is also running). Just adapt our orders to
+        # the configured mode (BITGET_HEDGE_MODE env, default True).
+        reduce_only_flag = bool(params.get("reduceOnly")) or bool(params.get("reduce_only"))
+        for k, v in self._hedge_params(side, reduce_only_flag).items():
+            params.setdefault(k, v)
 
         if self._rate_limiter:
             await self._rate_limiter.acquire()
@@ -969,6 +990,11 @@ class CCXTExchange(BaseExchange):
         if self.exchange_id == "bitget":
             params.setdefault("marginMode", "isolated")
 
+        # Hedge mode: plan orders are always reduce-only TP/SL closing the
+        # position, so reduceOnly is True here.
+        for k, v in self._hedge_params(side, reduce_only=True).items():
+            params.setdefault(k, v)
+
         try:
             result = await self.exchange.create_order(
                 symbol=resolved,
@@ -1045,10 +1071,13 @@ class CCXTExchange(BaseExchange):
         except Exception as _pe:
             logger.warning("price_to_precision failed for %s trigger=%s: %s", resolved, trigger_price, _pe)
 
-        # One-way mode: holdSide is the OPEN direction (buy/sell), not position side.
-        # side='sell' (close long) → position opened with 'buy' → holdSide='buy'
-        # side='buy'  (close short) → position opened with 'sell' → holdSide='sell'
-        hold_side = "buy" if side == "sell" else "sell"
+        # holdSide differs by mode:
+        #   one-way: holdSide is OPEN direction (buy/sell). close-long(sell)→'buy'
+        #   hedge:   holdSide is POSITION side (long/short). close-long(sell)→'long'
+        if self._bitget_hedge_mode:
+            hold_side = "long" if side == "sell" else "short"
+        else:
+            hold_side = "buy" if side == "sell" else "sell"
 
         try:
             market = self.exchange.market(resolved)
@@ -1139,6 +1168,10 @@ class CCXTExchange(BaseExchange):
             params["postOnly"] = True
         if self.exchange_id == "bitget":
             params.setdefault("marginMode", "isolated")
+
+        # Hedge mode: limit reduce TP is always closing the position
+        for k, v in self._hedge_params(side, reduce_only=True).items():
+            params.setdefault(k, v)
 
         try:
             result = await self.exchange.create_order(
