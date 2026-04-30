@@ -218,7 +218,11 @@ class PositionManager:
             trail["_missed_scans"] = missed
 
             entry_px = trail.get("entry_price", 0) or 0
-            sl_px = trail.get("sl", 0) or trail.get("stop_loss", 0) or 0
+            # register_trade stores SL under "initial_sl" — old "sl"/"stop_loss"
+            # keys never existed, so this fallback was always 0 (cleanup never
+            # detected SL outcome → manually-closed positions lived forever in
+            # trail_state, getting re-saved each cycle). Fixed 2026-04-30.
+            sl_px = trail.get("initial_sl", 0) or trail.get("sl", 0) or trail.get("stop_loss", 0) or 0
             tp1_px = trail.get("tp1", 0) or 0
             tp_mid_px = trail.get("tp_mid", 0) or 0
             tp2_px = trail.get("tp2", 0) or 0  # TP_final in 3-TP
@@ -257,14 +261,25 @@ class PositionManager:
                         outcome = "BE"
 
             if outcome is None:
-                # UNCERTAIN — keep trail_state, retry next cycle. NO notification.
-                # This handles API hiccups cleanly: position reappears → counter resets.
-                logger.warning(
-                    "Position %s not visible (miss %d) price=%.6f [sl=%.6f tp1=%.6f tp2=%.6f] "
-                    "— outcome uncertain, will retry (trail_state PRESERVED)",
-                    sym, missed, last_price, sl_px, tp1_px, tp2_px,
-                )
-                continue
+                # After 30 misses (~5 min at 10s cycle) with valid last_price and
+                # position consistently absent, treat as manual close. Without
+                # this, manually-closed trades whose price isn't near any
+                # trigger lived in trail_state forever, re-saving each cycle.
+                if missed >= 30 and last_price > 0:
+                    outcome = "MANUAL_CLOSE"
+                    logger.info(
+                        "Position %s manually closed (miss=%d last=%.6f) — cleaning up trail_state",
+                        sym, missed, last_price,
+                    )
+                else:
+                    # UNCERTAIN — keep trail_state, retry next cycle. NO notification.
+                    # Handles API hiccups: position reappears → counter resets.
+                    logger.warning(
+                        "Position %s not visible (miss %d) price=%.6f [sl=%.6f tp1=%.6f tp2=%.6f] "
+                        "— outcome uncertain, will retry (trail_state PRESERVED)",
+                        sym, missed, last_price, sl_px, tp1_px, tp2_px,
+                    )
+                    continue
 
             # Clear outcome detected → clean up + notify + record
             logger.info(
@@ -1538,6 +1553,7 @@ class PositionManager:
             "BE_MID": "breakeven_after_mid",
             "SL": "sl_hit",
             "TP2_or_BE": "tp2_or_be",
+            "MANUAL_CLOSE": "manual_close",
         }
         exit_reason = exit_reason_map.get(outcome, outcome.lower())
 
