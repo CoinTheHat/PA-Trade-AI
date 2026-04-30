@@ -177,15 +177,45 @@ class PositionManager:
             logger.error("Failed to fetch positions: %s — SKIP trail_state cleanup this cycle", e)
             return []
 
-        results = []
+        # Hedge-mode side guard: in hedge mode the same symbol can hold a long
+        # AND a short position simultaneously (e.g., Algola opens a short on
+        # AVAX while we hold a long). _manage_position is keyed by symbol via
+        # trail_state, so a foreign position would otherwise be managed with
+        # OUR trail (wrong direction → wrong SL/TP placement). Filter to only
+        # positions whose side matches our recorded direction for that symbol.
+        managed_positions = []
         for pos in positions:
+            sym_keys = (pos.symbol, pos.symbol.split(":")[0] if ":" in pos.symbol else pos.symbol)
+            our_trail = None
+            for k in sym_keys:
+                if k in self._trail_state:
+                    our_trail = self._trail_state[k]
+                    break
+            if our_trail is not None:
+                trail_dir = our_trail.get("direction")
+                if trail_dir and trail_dir != pos.side:
+                    logger.debug(
+                        "Skip foreign %s position (side=%s, our trail direction=%s)",
+                        pos.symbol, pos.side, trail_dir,
+                    )
+                    continue
+            managed_positions.append(pos)
+
+        results = []
+        for pos in managed_positions:
             status = await self._manage_position(pos)
             results.append(status)
 
-        # Clean up trail_state for positions no longer open
-        # Build set with both resolved and base symbols for matching
-        open_symbols = set()
+        # Clean up trail_state — match (symbol, side) so a foreign opposite-side
+        # position on the same symbol doesn't keep our trail "alive" forever.
+        open_keys: set[tuple[str, str]] = set()
         for pos in positions:
+            base = pos.symbol.split(":")[0] if ":" in pos.symbol else pos.symbol
+            open_keys.add((pos.symbol, pos.side))
+            open_keys.add((base, pos.side))
+        # Backward-compat: keep the symbol-only set for trails missing direction
+        open_symbols = set()
+        for pos in managed_positions:
             open_symbols.add(pos.symbol)
             base = pos.symbol.split(":")[0] if ":" in pos.symbol else pos.symbol
             open_symbols.add(base)
@@ -198,7 +228,15 @@ class PositionManager:
 
         closed = []
         for sym in list(self._trail_state.keys()):
-            if sym in open_symbols:
+            trail_dir = self._trail_state[sym].get("direction")
+            # Side-aware visibility check: only "visible" if the open position
+            # matches our recorded direction. Prevents Algola's opposite-side
+            # position on the same symbol from keeping our trail alive.
+            if trail_dir:
+                visible = (sym, trail_dir) in open_keys
+            else:
+                visible = sym in open_symbols  # legacy trails without direction
+            if visible:
                 # Position visible — reset miss counter silently
                 self._trail_state[sym]["_missed_scans"] = 0
                 continue
@@ -542,7 +580,18 @@ class PositionManager:
                     f"(SL {sw_sl:.4f}) — market close"
                 )
                 try:
-                    close_result = await self.exchange.close_position(symbol, 100.0)
+                    # Use explicit create_order (not close_position) so hedge-mode
+                    # holdSide/tradeSide params are injected correctly and we
+                    # close OUR side specifically — not whatever is first in
+                    # get_open_positions (which could be Algola's opposite-side).
+                    sw_close_side = "sell" if pos.side == "long" else "buy"
+                    close_result = await self.exchange.create_order(
+                        symbol=symbol,
+                        side=sw_close_side,
+                        order_type="market",
+                        amount=pos.amount,
+                        params={"reduceOnly": True},
+                    )
                     if close_result.status == "failed":
                         logger.error("Software SL close FAILED for %s: %s", symbol, close_result.raw)
                         await self._notify(f"🚨🚨 Software SL kapatma başarısız: {symbol} — MANUEL KAPAT!")
