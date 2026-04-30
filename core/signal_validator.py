@@ -161,9 +161,11 @@ def collapse_tp1(
         if risk > 0:
             tp1_at_min_rr = (entry + risk * min_tp1_rr) if direction == "long" else (entry - risk * min_tp1_rr)
             logger.debug("TP1 too close (%.4f%%), moved to %.2fR: %.6f", tp1_dist_pct * 100, min_tp1_rr, tp1_at_min_rr)
-            return [tp1_at_min_rr, tps[1]], True
+            # Preserve all TPs (TP_mid + TP_final in 3-TP, TP2 in 2-TP)
+            return [tp1_at_min_rr] + list(tps[1:]), True
         logger.debug("TP1 collapsed: dist=%.4f%% < %.1f%% threshold", tp1_dist_pct * 100, collapse_threshold_pct * 100)
-        return [tps[1]], True
+        # Drop TP1 only — keep TP_mid/TP_final
+        return list(tps[1:]), True
 
     # Check minimum distance (0.8%)
     if tp1_dist_pct < min_tp1_dist_pct:

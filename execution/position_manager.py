@@ -1347,13 +1347,28 @@ class PositionManager:
         original_amount = trail.get("original_amount", 0) or 0
         tp1_taken = bool(trail.get("tp1_taken"))
         tp_mid_taken = bool(trail.get("tp_mid_taken"))
+        tp_mid_skipped = bool(trail.get("tp_mid_skipped"))  # minSize fallback case
         is_3tp = trail.get("tp_mid") is not None
 
         # Blended avg exit
         # 2-TP: TP1 (1/3) + final leg (2/3)
         # 3-TP: TP1 (1/3) + TP_mid (1/3) + final leg (1/3)
+        # 3-TP minSize fallback: TP1 (1/3) + TP_final (2/3) — TP_mid skipped, behaves like 2-TP
         if is_3tp:
-            if outcome == "TP_FINAL" and tp1_taken and tp_mid_taken and tp1 > 0 and tp_mid > 0 and tp2 > 0:
+            if tp_mid_skipped:
+                # minSize fallback: only TP1 + TP_final (like 2-TP) but registered as 3-TP
+                if outcome in ("TP_FINAL", "TP2") and tp1_taken and tp1 > 0 and tp2 > 0:
+                    avg_exit = (tp1 + tp2 * 2) / 3
+                elif outcome == "BE" and tp1_taken and tp1 > 0:
+                    avg_exit = (tp1 + entry * 2) / 3
+                elif outcome == "SL" and initial_sl > 0:
+                    avg_exit = initial_sl
+                elif outcome == "TP2_or_BE" and tp1_taken and tp1 > 0:
+                    avg_exit = (tp1 + entry * 2) / 3
+                else:
+                    logger.info("record_bot_exit: cannot determine avg_exit for %s (3-TP minSize-fb, %s)", symbol, outcome)
+                    return
+            elif outcome == "TP_FINAL" and tp1_taken and tp_mid_taken and tp1 > 0 and tp_mid > 0 and tp2 > 0:
                 avg_exit = (tp1 + tp_mid + tp2) / 3
             elif outcome == "BE_MID" and tp1_taken and tp_mid_taken and tp1 > 0 and tp_mid > 0:
                 avg_exit = (tp1 + tp_mid + entry) / 3
