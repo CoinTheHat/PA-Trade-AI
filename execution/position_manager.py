@@ -177,12 +177,18 @@ class PositionManager:
             logger.error("Failed to fetch positions: %s — SKIP trail_state cleanup this cycle", e)
             return []
 
-        # Hedge-mode side guard: in hedge mode the same symbol can hold a long
-        # AND a short position simultaneously (e.g., Algola opens a short on
-        # AVAX while we hold a long). _manage_position is keyed by symbol via
-        # trail_state, so a foreign position would otherwise be managed with
-        # OUR trail (wrong direction → wrong SL/TP placement). Filter to only
-        # positions whose side matches our recorded direction for that symbol.
+        # Hedge-mode side guard. In hedge mode the same symbol can hold a long
+        # AND a short position simultaneously (e.g. Algola opens a short on
+        # AVAX while we hold a long). Two failure modes to prevent:
+        #   1) trail.direction != pos.side: would manage foreign position with
+        #      our trail (wrong SL/TP). DEFINITE foreign.
+        #   2) no trail at all: ambiguous — could be ours (trail lost on crash)
+        #      or Algola's. In hedge mode safer to skip than risk taking over
+        #      Algola's position; in one-way mode keep legacy auto-create
+        #      (only one position per symbol is possible anyway).
+        is_hedge = getattr(self.exchange, "_bitget_hedge_mode", False)
+        if not hasattr(self, "_unregistered_warned"):
+            self._unregistered_warned: set[tuple[str, str]] = set()
         managed_positions = []
         for pos in positions:
             sym_keys = (pos.symbol, pos.symbol.split(":")[0] if ":" in pos.symbol else pos.symbol)
@@ -191,7 +197,23 @@ class PositionManager:
                 if k in self._trail_state:
                     our_trail = self._trail_state[k]
                     break
-            if our_trail is not None:
+            if our_trail is None:
+                if is_hedge:
+                    key = (pos.symbol, pos.side)
+                    if key not in self._unregistered_warned:
+                        self._unregistered_warned.add(key)
+                        logger.warning(
+                            "Hedge mode: unregistered %s %s position — skipping (foreign?). "
+                            "Use /track if this is a bot-owned trade with lost trail.",
+                            pos.symbol, pos.side,
+                        )
+                        await self._notify(
+                            f"ℹ️ {pos.symbol} {pos.side.upper()}: kayıtsız pozisyon görüldü, "
+                            f"hedge mode'da yabancı varsayılıp atlanıyor. Bizimse /track ile ekle."
+                        )
+                    continue
+                # one-way mode: fall through to legacy auto-create in _manage_position
+            else:
                 trail_dir = our_trail.get("direction")
                 if trail_dir and trail_dir != pos.side:
                     logger.debug(
@@ -402,32 +424,76 @@ class PositionManager:
             if not crossed:
                 continue
 
+            # Verify order is actually still pending (not filled in the gap
+            # between get_open_positions and now). If it filled, leave the
+            # trail intact so _manage_position can run next cycle.
+            try:
+                ccxt_ex = getattr(self.exchange, "exchange", None)
+                if ccxt_ex is not None:
+                    order_now = await ccxt_ex.fetch_order(entry_oid, sym)
+                    o_status = (order_now.get("status") or "").lower()
+                    o_filled = float(order_now.get("filled") or 0)
+                    if o_status in ("closed", "filled") or o_filled > 0:
+                        logger.info(
+                            "Pending entry %s for %s filled mid-cycle (status=%s filled=%.6f) — "
+                            "keeping trail for management",
+                            entry_oid[:8], sym, o_status, o_filled,
+                        )
+                        # Clear entry_order_id so we don't re-check; next cycle
+                        # _manage_position will pick up the open position.
+                        trail["entry_order_id"] = ""
+                        self._save_trail_state()
+                        continue
+            except Exception as _foe:
+                logger.debug("Pre-cancel fetch_order failed for %s: %s", entry_oid, _foe)
+                # Don't proceed with cancel if we can't verify state — safer to
+                # retry next cycle than to risk deleting trail for a filled order.
+                continue
+
             logger.warning(
                 "Pending limit %s %s past TP_mid (price=%.6f tp_mid=%.6f) — cancelling order %s",
                 sym, direction, current_price, tp_mid, entry_oid[:8],
             )
+            cancel_ok = False
             try:
                 await self.exchange.cancel_order(entry_oid, sym)
+                cancel_ok = True
                 await self._notify(
                     f"⏭️ {sym} {direction.upper()}: limit emir iptal — fiyat TP_mid'i ({tp_mid:.4f}) "
                     f"geçti, retrace fill riski yüksek. Setup kaçırıldı."
                 )
             except Exception as e:
-                logger.warning("Cancel pending entry %s failed: %s", entry_oid, e)
-                # Even if cancel fails (already filled/expired/gone), clean up trail
-                # so we don't keep checking forever
-            finally:
-                # Mark cancelled in DB if we have a tracker
+                # Cancel could fail because order just filled in this tiny window
+                # → re-verify status before nuking trail.
+                logger.warning("Cancel pending entry %s failed: %s — verifying", entry_oid, e)
                 try:
-                    if hasattr(self, "signal_tracker") and self.signal_tracker:
-                        await self.signal_tracker.mark_auto_trade_failed(
-                            sym, direction, "stale_limit_past_tp_mid",
-                        )
+                    if ccxt_ex is not None:
+                        recheck = await ccxt_ex.fetch_order(entry_oid, sym)
+                        rs = (recheck.get("status") or "").lower()
+                        rf = float(recheck.get("filled") or 0)
+                        if rs in ("closed", "filled") or rf > 0:
+                            logger.info(
+                                "Cancel race: %s actually filled — keeping trail",
+                                entry_oid[:8],
+                            )
+                            trail["entry_order_id"] = ""
+                            self._save_trail_state()
+                            continue
                 except Exception:
                     pass
-                if sym in self._trail_state:
-                    del self._trail_state[sym]
-                self._save_trail_state()
+
+            # Mark cancelled in DB if we have a tracker (only when we know
+            # it's not a fill)
+            try:
+                if hasattr(self, "signal_tracker") and self.signal_tracker:
+                    await self.signal_tracker.mark_auto_trade_failed(
+                        sym, direction, "stale_limit_past_tp_mid",
+                    )
+            except Exception:
+                pass
+            if sym in self._trail_state:
+                del self._trail_state[sym]
+            self._save_trail_state()
 
     def register_trade(
         self, symbol: str,
