@@ -436,7 +436,7 @@ class PositionManager:
                         amount=actual_amount,
                         trigger_price=trail["initial_sl"],
                         plan_type="loss_plan",
-                        execute_price=trail["initial_sl"],  # stop-LIMIT (no slippage)
+                        # Stop-MARKET: avoid stop-LIMIT partial-fill on wick-then-retrace
                     )
                     if sl_result.order_id and sl_result.status != "failed":
                         trail["sl_order_id"] = sl_result.order_id
@@ -595,6 +595,68 @@ class PositionManager:
                 except Exception as _tp1re:
                     logger.warning("TP1 retry exception for %s: %s", symbol, _tp1re)
 
+        # ── Phase 0.75: Defensive SL re-placement ──
+        # If trail believes SL is set but exchange shows order is gone (e.g. partial
+        # stop-LIMIT trigger that didn't fully fill, manual cancel, exchange glitch),
+        # re-place SL at appropriate level. Without this, position can sit open with
+        # NO protection (SUI 2026-04-30 incident — stop-LIMIT partial trigger left
+        # 1/3 of position with zero SL coverage).
+        sl_check_id = trail.get("sl_order_id")
+        if (
+            sl_check_id
+            and pos.amount > 0
+            and not trail.get("software_sl_active")
+            and hasattr(self.exchange, "create_position_sl")
+        ):
+            try:
+                ccxt_ex_sl = getattr(self.exchange, "exchange", None)
+                if ccxt_ex_sl is not None:
+                    sl_order = await ccxt_ex_sl.fetch_order(sl_check_id, symbol)
+                    sl_status = (sl_order.get("status") or "").lower()
+                    sl_alive = sl_status in ("open", "untriggered", "new", "live", "")
+                    if not sl_alive:
+                        # SL gone (triggered/canceled/closed) but position still open
+                        # → re-place at correct level (BE if tp1_taken, else initial_sl)
+                        direction_sl = trail.get("direction", pos.side)
+                        close_side_sl = "sell" if direction_sl == "long" else "buy"
+                        if trail.get("tp1_taken"):
+                            entry_px_sl = trail.get("entry_price", entry)
+                            new_sl_px = entry_px_sl * 0.9999 if direction_sl == "long" else entry_px_sl * 1.0001
+                            sl_label = "BE"
+                        else:
+                            new_sl_px = trail.get("initial_sl", 0)
+                            sl_label = "initial"
+                        if new_sl_px > 0:
+                            try:
+                                new_sl_px = float(self.exchange.exchange.price_to_precision(symbol, new_sl_px))
+                            except Exception:
+                                pass
+                            logger.error(
+                                "DEFENSIVE SL: stored SL %s for %s is %s but position open (%.4f) — re-placing %s SL @ %.6f",
+                                sl_check_id[:8], symbol, sl_status or "missing", pos.amount, sl_label, new_sl_px,
+                            )
+                            try:
+                                rep_sl = await self.exchange.create_position_sl(
+                                    symbol=symbol,
+                                    side=close_side_sl,
+                                    trigger_price=new_sl_px,
+                                )
+                                if rep_sl.order_id and rep_sl.status != "failed":
+                                    trail["sl_order_id"] = rep_sl.order_id
+                                    actions_taken.append(f"defensive SL re-placed @ {new_sl_px:.4f} ({rep_sl.order_id[:8]})")
+                                    self._save_trail_state()
+                                    await self._notify(
+                                        f"🛡️ {symbol}: SL emri yoktu, otomatik {sl_label} SL kuruldu @ {new_sl_px:.4f}"
+                                    )
+                                else:
+                                    logger.error("Defensive SL re-place FAILED for %s", symbol)
+                                    await self._notify(f"🚨 {symbol}: SL emri yok ve yeniden kurulamadı — MANUEL SL KOY!")
+                            except Exception as _rse:
+                                logger.error("Defensive SL re-place exception for %s: %s", symbol, _rse)
+                                await self._notify(f"🚨 {symbol}: SL emri yok, kurma hatası: {_rse} — MANUEL SL KOY!")
+            except Exception as _sce:
+                logger.debug("Defensive SL check skipped for %s: %s", symbol, _sce)
+
         # ── Phase 1: Check if TP1 plan order has been filled ──
         # Two entry points: (a) fresh TP1 fill detection, (b) pending transition retry
         pending_transition = trail.get("tp1_transition_pending", False)
@@ -746,7 +808,8 @@ class PositionManager:
                             symbol=symbol,
                             side=close_side,
                             trigger_price=be_price,
-                            execute_price=be_price,  # stop-LIMIT: fills AT BE price, no slippage
+                            # Stop-MARKET: avoids partial-fill on wick-then-retrace
+                            # (SUI 2026-04-30 incident).
                         )
                         if be_sl.order_id and be_sl.status != "failed":
                             trail["sl_order_id"] = be_sl.order_id
@@ -768,7 +831,7 @@ class PositionManager:
                                 symbol=symbol,
                                 side=close_side,
                                 trigger_price=fallback_sl,
-                                execute_price=fallback_sl,  # stop-LIMIT fallback
+                                # Stop-MARKET fallback: same partial-fill avoidance
                             )
                             if fb.order_id and fb.status != "failed":
                                 trail["sl_order_id"] = fb.order_id
@@ -987,9 +1050,25 @@ class PositionManager:
                         except Exception:
                             pass
 
-            # Fallback: legacy order check
+            # Fallback: ask exchange directly (DO NOT use _is_plan_order_filled
+            # — that fn's size check assumes TP1 expected_remaining=2/3, which
+            # would falsely return True for TP_MID when only TP1 has filled
+            # — AAVE 2026-04-30 incident #302: phantom TP_MID + TP_FINAL).
             if not tp_mid_filled and trail.get("tp_mid_order_id"):
-                tp_mid_filled = await self._is_plan_order_filled(symbol, trail["tp_mid_order_id"], pos)
+                try:
+                    ccxt_ex = getattr(self.exchange, "exchange", None)
+                    if ccxt_ex is not None:
+                        mid_order = await ccxt_ex.fetch_order(trail["tp_mid_order_id"], symbol)
+                        mid_status = (mid_order.get("status") or "").lower()
+                        mid_filled_qty = float(mid_order.get("filled") or 0)
+                        if mid_status == "closed" and mid_filled_qty > 0:
+                            logger.info(
+                                "TP_MID fill confirmed for %s via fetch_order: filled=%.4f (status=%s)",
+                                symbol, mid_filled_qty, mid_status,
+                            )
+                            tp_mid_filled = True
+                except Exception as _fme:
+                    logger.debug("TP_MID fetch_order failed for %s: %s", symbol, _fme)
 
             if tp_mid_filled:
                 trail["tp_mid_taken"] = True
@@ -1167,10 +1246,10 @@ class PositionManager:
                 )
                 return True
 
-            # Position size doesn't match 2/3 — either SL hit (full close)
-            # or manual intervention. Do NOT trigger BE/TP2 flow.
+            # Position size doesn't match 2/3 — either order still pending,
+            # SL hit (full close), or manual intervention. Do NOT trigger BE/TP2 flow.
             logger.info(
-                "TP1 order %s gone but position=%.4f (expected %.4f) for %s — not TP1 fill",
+                "TP1 size-check: order %s pending or partial — pos=%.4f vs expected=%.4f for %s",
                 order_id[:8], pos.amount, expected_remaining, symbol,
             )
             return False

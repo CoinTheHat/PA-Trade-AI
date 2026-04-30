@@ -205,7 +205,10 @@ class OrderManager:
                             amount=actual_amount,
                             trigger_price=stop_loss,
                             plan_type="loss_plan",
-                            execute_price=stop_loss,  # stop-LIMIT: fills AT SL price, no slippage
+                            # Stop-MARKET (no execute_price): SL guaranteed to close full
+                            # position. Stop-LIMIT could partial-fill if price wicks SL
+                            # then retraces (SUI 2026-04-30 incident — 2/3 filled, 1/3
+                            # left with no SL coverage). Slippage acceptable trade-off.
                         )
                         if r.order_id and r.status != "failed":
                             return r
