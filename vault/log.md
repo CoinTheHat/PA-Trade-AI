@@ -11,6 +11,34 @@ En yeni event üstte.
 
 ---
 
+## [2026-04-30] fix | 17 bug 3-TP validation cluster + DOGE A-tier setup live
+
+**Drought sonrası bug fix yağmuru.** Combo Expansion v2 (yeni `_4h_trade_combos` yapısı) sonrası,
+audit + Codex review ile 17 bug ortaya çıktı. Hepsi 3-TP migration eksiklerinden:
+2-TP zamanından kalma index varsayımları, fee miscalibration, outcome enum boşlukları.
+
+**Kritik bulgu**: validate_signal'de `tps[1]` index'i eski 2-TP'ye göre TP2 sanılıyor;
+3-TP'de bu TP_mid (1.5R sabit). RR=2.50 setup'lar `post_collapse RR 1.50<2.0` ile reject.
+Aynı bug 3 farklı yerde (`signal_validator`, `_setup_to_signal`, `collapse_tp1` truncation).
+
+**Fee bug**: commission_rate 0.0004 (per-side) → round-trip %0.08, Bitget gerçeği 2x'i.
+Düzeltildi: 0.0002. Geçmişte 25 reject olmuş, gerçek outcome +4.07R (WL +3.51R) kayıp.
+
+**6 commit** push'landı:
+- `aefd260` commission_rate fix
+- `738aa2b` validate_signal RR `tps[-1]`
+- `8ebfb1f` collapse_tp1 TP_final koruması + tp_mid_skipped record
+- `a59a0b7` TP_mid duplicate guard + minSize fallback + BE_MID outcome
+- `f242291` validate reject log INFO + counter_trend breakdown korundu
+- `777b758` Codex 6 ek bug (entry-shift RR, retry guard, fee calc, cap leak, dedup, stats)
+
+**Doğrulama**: `2026-04-30 01:30:03` DOGE/USDT 4h/1h/15m fvg_retrace **A-tier STORED**
+(score=73, rr=2.50). VALIDATE_REJ mesajları log'dan kayboldu — fix'ler çalışıyor.
+
+Detay: [[decisions/2026-04-30-3tp-validation-bug-cluster]]
+
+---
+
 ## [2026-04-30] debug+feat | Bot 24h trade drought tanı + Combo Expansion v2 + log visibility
 
 **Sorun**: 24+ saattir 0 trade. Near-miss çalışıyor, live bozuk.

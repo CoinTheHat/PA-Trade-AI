@@ -48,6 +48,7 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 ## 📌 Decisions (kronolojik, en yeni üstte)
 
 ### 2026-04
+- [[decisions/2026-04-30-3tp-validation-bug-cluster]] — ✅ **17 BUG FIX** — 3-TP validation/calculation bugs (RR yanlış hesabı tps[1]→tps[-1], commission 5x fazla, TP_mid duplicate, minSize fallback, BE_MID outcome). 6 commit. Drought sonrası DOGE A-tier setup STORED.
 - [[decisions/2026-04-30-1h-4h-combo-expansion-v2]] — ✅ **COMBO EXPANSION v2** — ADA-sweep_mss + SUI-breaker (1h) + LINK-breaker (4h, yeni `_4h_trade_combos` yapısı). DB analizi: 22 trade, 16 TP2/4 BE/2 SL = +30.12R. Kontrol 2026-05-07.
 - [[decisions/2026-04-29-3tp-system]] — ✅ **3-TP SYSTEM** — TP1 0.8R + TP_mid 1.5R + TP_final 2.5R sequential. AAVE-tarz BE-from-high trade'leri kurtarır (+0.41R/7trade veri). Bitget'te canlı test, Lighter+HL bekliyor. Commits `108e714` + `b0f8c93` + `f21f5cf`.
 - [[decisions/2026-04-28-pepe-remove-and-3bot-port]] — ✅ **PEPE REMOVE + 3-BOT PORT** — PEPE WL'den çıktı (90g -3.58R live), WL-only & disp_ob retire Lighter+HL'ye port edildi (commits `7b6b842` + `e66ce4f` + `d5240f5`).
