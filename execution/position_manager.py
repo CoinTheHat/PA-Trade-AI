@@ -867,17 +867,34 @@ class PositionManager:
         # NO protection (SUI 2026-04-30 incident — stop-LIMIT partial trigger left
         # 1/3 of position with zero SL coverage).
         sl_check_id = trail.get("sl_order_id")
-        # Cooldown: skip defensive check for 30 minutes after a re-place.
-        # Bitget's lookup paths for pos_loss are flaky in CCXT (empty
-        # plan_list, pos.stopLossPrice not populated for plan-type SL) so
-        # we can hit a false-positive loop. Long cooldown bounds the spam
-        # while still allowing eventual recovery.
+        # ── ONE-SHOT FORENSIC: dump pos.raw + plan-orders ONCE per restart ──
+        # Run on the first cycle where this position appears in this process
+        # so we can see what Bitget returns for pos_loss without spamming.
+        # Marker is process-local (resets on restart) — class-level set.
+        if sl_check_id and pos.amount > 0 and not getattr(self, "_forensic_dumped", set()).__contains__(symbol):
+            if not hasattr(self, "_forensic_dumped"):
+                self._forensic_dumped = set()
+            self._forensic_dumped.add(symbol)
+            try:
+                raw_info = (getattr(pos, "raw", {}) or {}).get("info", {}) or {}
+                sl_fields = {k: raw_info.get(k) for k in raw_info.keys() if any(t in k.lower() for t in ('stop','tp','sl','trigger','plan'))}
+                logger.warning(
+                    "FORENSIC[%s]: pos.stop_loss=%s, pos.raw.info SL-related fields=%s",
+                    symbol, getattr(pos, "stop_loss", None), sl_fields,
+                )
+                if hasattr(self.exchange, "get_plan_orders"):
+                    plist = await self.exchange.get_plan_orders(symbol)
+                    logger.warning(
+                        "FORENSIC[%s]: get_plan_orders returned %s items, ids=%s",
+                        symbol,
+                        "None" if plist is None else len(plist),
+                        [str(p.get("id", "") or (p.get("info", {}) or {}).get("orderId", "")) for p in (plist or [])][:10],
+                    )
+            except Exception as _fe:
+                logger.warning("FORENSIC[%s] dump failed: %s", symbol, _fe)
+        # Cooldown: skip defensive RE-PLACE for 30 min after a re-place.
         _last_replace = trail.get("_sl_replace_at", 0) or 0
         in_cooldown = (time.time() - _last_replace) < 1800
-        # Bounded retry: if we've already re-placed 3 times for this trade,
-        # something is structurally wrong (likely Bitget API mapping issue,
-        # not a real missing SL). Disable defensive for this trade and
-        # alert ONCE — manual check required.
         replace_count = trail.get("_sl_replace_count", 0) or 0
         defensive_disabled = replace_count >= 3
         if defensive_disabled and not trail.get("_defensive_disabled_alerted"):
@@ -906,6 +923,18 @@ class PositionManager:
                 sl_alive = True  # Default safe — only flip on definitive evidence
                 sl_status = "unknown"
                 pos_sl_px = getattr(pos, "stop_loss", None) or 0
+                # FORENSIC: dump position.raw on first miss so we can see what
+                # fields Bitget actually returns for pos_loss SL. Removed once
+                # detection is fixed.
+                if not pos_sl_px:
+                    raw_keys = list((getattr(pos, "raw", {}) or {}).keys())
+                    raw_info = (getattr(pos, "raw", {}) or {}).get("info", {}) or {}
+                    info_keys = list(raw_info.keys())
+                    relevant = {k: raw_info.get(k) for k in info_keys if "stop" in k.lower() or "tp" in k.lower() or "sl" in k.lower() or "trigger" in k.lower() or "plan" in k.lower()}
+                    logger.warning(
+                        "FORENSIC pos.raw for %s: stop_loss=%s, raw_keys=%s, info_keys_with_sl=%s, sl_fields=%s",
+                        symbol, pos_sl_px, raw_keys[:10], [k for k in info_keys if any(t in k.lower() for t in ('stop','tp','sl','trigger','plan'))], relevant,
+                    )
                 if pos_sl_px and pos_sl_px > 0:
                     sl_alive = True
                     sl_status = f"pos.stopLoss={pos_sl_px:.6f}"
