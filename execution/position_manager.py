@@ -10,6 +10,7 @@ Handles plan-order-based TP/SL lifecycle:
 import asyncio
 import json
 import os
+import time
 from typing import Optional
 
 from core.utils import get_logger
@@ -866,10 +867,17 @@ class PositionManager:
         # NO protection (SUI 2026-04-30 incident — stop-LIMIT partial trigger left
         # 1/3 of position with zero SL coverage).
         sl_check_id = trail.get("sl_order_id")
+        # Cooldown: skip defensive check for 120s after a re-place. Avoids
+        # spam when get_plan_orders doesn't return the just-placed pos_loss
+        # in its result list (different planType endpoint) — caller would
+        # otherwise loop "missing → re-place → missing" every cycle.
+        _last_replace = trail.get("_sl_replace_at", 0) or 0
+        in_cooldown = (time.time() - _last_replace) < 120
         if (
             sl_check_id
             and pos.amount > 0
             and not trail.get("software_sl_active")
+            and not in_cooldown
             and hasattr(self.exchange, "create_position_sl")
         ):
             try:
@@ -933,6 +941,7 @@ class PositionManager:
                             )
                             if rep_sl.order_id and rep_sl.status != "failed":
                                 trail["sl_order_id"] = rep_sl.order_id
+                                trail["_sl_replace_at"] = time.time()  # Cooldown anchor
                                 actions_taken.append(f"defensive SL re-placed @ {new_sl_px:.4f} ({rep_sl.order_id[:8]})")
                                 self._save_trail_state()
                                 await self._notify(

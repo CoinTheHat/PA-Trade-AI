@@ -1301,9 +1301,16 @@ class CCXTExchange(BaseExchange):
     async def get_plan_orders(self, symbol: str) -> Optional[list[dict]]:
         """Fetch open trigger/plan orders for a symbol.
 
-        Fetches ALL trigger-based orders (both triggerPrice plan orders
-        and pos-level TPSL). Returns None on error so caller can
-        distinguish from empty list.
+        Fetches ALL trigger-based orders — covers both:
+          - Trigger tab: triggerPrice plan orders (loss_plan, profit_plan)
+          - TP/SL tab: position-level TPSL (pos_loss, pos_profit)
+
+        Bitget's `stop=True` only returns the Trigger tab list; pos-level
+        TPSL needs a separate `planType=pos_*` query. Without merging
+        both, the defensive SL check loops "missing → re-place" every
+        cycle for newly placed pos_loss orders (ADA 2026-05-01 incident).
+
+        Returns None on error so caller can distinguish from empty list.
         """
         self._ensure_connected()
 
@@ -1311,23 +1318,46 @@ class CCXTExchange(BaseExchange):
             await self._rate_limiter.acquire()
 
         resolved = self._resolve_symbol(symbol)
+        merged: list[dict] = []
+        seen_ids: set[str] = set()
 
+        def _absorb(orders):
+            if not orders:
+                return
+            for o in orders:
+                oid = str(o.get("id", "") or (o.get("info", {}) or {}).get("orderId", "") or (o.get("info", {}) or {}).get("planOrderId", ""))
+                if oid and oid not in seen_ids:
+                    seen_ids.add(oid)
+                    merged.append(o)
+
+        any_success = False
+        # 1) Trigger tab — loss_plan / profit_plan (triggerPrice-based)
         try:
-            # Fetch trigger orders (covers triggerPrice-based plan orders)
             orders = await self.exchange.fetch_open_orders(
                 resolved, params={"stop": True}
             )
-            return orders or []
+            _absorb(orders)
+            any_success = True
         except Exception as e:
-            # Fallback: try legacy planType approach
+            logger.warning("get_plan_orders: stop=True fetch failed for %s: %s", symbol, e)
+
+        # 2) TP/SL tab — pos_loss / pos_profit (position-level)
+        # Bitget V2 endpoint: orders-plan-pending with planType=pos_loss
+        # Returned by ccxt as fetch_open_orders with extra params.
+        for plan_type in ("pos_loss", "pos_profit"):
             try:
                 orders = await self.exchange.fetch_open_orders(
-                    resolved, params={"trigger": True, "planType": "profit_loss"}
+                    resolved, params={"trigger": True, "planType": plan_type}
                 )
-                return orders or []
-            except Exception as e2:
-                logger.error("Failed to fetch plan orders %s: %s / %s", symbol, e, e2)
-                return None  # None = unknown state, caller should NOT assume filled
+                _absorb(orders)
+                any_success = True
+            except Exception as e:
+                logger.debug("get_plan_orders: planType=%s fetch failed for %s: %s", plan_type, symbol, e)
+
+        if any_success:
+            return merged
+        logger.error("Failed to fetch plan orders %s — all paths errored", symbol)
+        return None  # None = unknown state, caller should NOT assume filled
 
     # ── Health ─────────────────────────────────────────────────────
 
