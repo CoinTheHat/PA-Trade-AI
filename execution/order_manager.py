@@ -44,7 +44,7 @@ class OrderManager:
         1. Set leverage
         2. Calculate position size
         3. Place entry order (NO SL/TP attached)
-        4. Place SL plan order (full size, loss_plan)
+        4. Place SL via pos_loss (position-level, hedge-mode safe)
         5. Place TP1 plan order (1/3 size, profit_plan)
         6. Record in journal + store lifecycle data
         7. Notify
@@ -196,27 +196,30 @@ class OrderManager:
             async def _place_sl():
                 if not stop_loss:
                     return None
+                # Use create_position_sl (planType=pos_loss) — position-level SL
+                # that closes the ENTIRE remaining position when triggered. The
+                # alternative (create_plan_order loss_plan) silently fires with
+                # Bitget 22002 "No position to close" in hedge mode — order-level
+                # plans hit the same broken reduceOnly close path that f0c04d8
+                # fixed for TP profit_plan. BTC SHORT 2026-05-01 incident:
+                # SL trigger fired with "No positions to close", position left
+                # unprotected for 9 hours until manual close. pos_loss bypasses
+                # the bug by using the position-level close mechanism.
                 last_err = None
                 for attempt in range(3):
                     try:
-                        r = await self.exchange.create_plan_order(
+                        r = await self.exchange.create_position_sl(
                             symbol=pair,
                             side=close_side,
-                            amount=actual_amount,
                             trigger_price=stop_loss,
-                            plan_type="loss_plan",
-                            # Stop-MARKET (no execute_price): SL guaranteed to close full
-                            # position. Stop-LIMIT could partial-fill if price wicks SL
-                            # then retraces (SUI 2026-04-30 incident — 2/3 filled, 1/3
-                            # left with no SL coverage). Slippage acceptable trade-off.
                         )
                         if r.order_id and r.status != "failed":
                             return r
                         last_err = r.raw.get("error", "unknown") if r.raw else "unknown"
-                        logger.warning("SL plan attempt %d failed for %s: %s", attempt + 1, pair, last_err)
+                        logger.warning("SL pos_loss attempt %d failed for %s: %s", attempt + 1, pair, last_err)
                     except Exception as e:
                         last_err = str(e)
-                        logger.warning("SL plan attempt %d error for %s: %s", attempt + 1, pair, e)
+                        logger.warning("SL pos_loss attempt %d error for %s: %s", attempt + 1, pair, e)
                     if attempt < 2:
                         await asyncio.sleep(1)
                 return None

@@ -354,6 +354,28 @@ class PositionManager:
                 sym, outcome, missed, last_price, sl_px, tp2_px,
             )
             await self._notify(f"📊 Pozisyon kapandı: {sym} ({outcome})")
+            # Cancel any plan orders still resting on the exchange before we drop
+            # trail_state. Whichever leg fired (SL/TP_mid/TP_final), the others
+            # remain orphaned; left alone they fire later with no position and
+            # produce "No positions to close" failures (BTC 2026-05-01: orphan
+            # TP plan from earlier trade fired on price retrace).
+            for oid_field, plan_kind in (
+                ("sl_order_id", "loss_plan"),
+                ("tp1_order_id", "profit_plan"),
+                ("tp_mid_order_id", "profit_plan"),
+                ("tp_final_order_id", "profit_plan"),
+                ("tp2_order_id", "profit_plan"),
+            ):
+                oid = trail.get(oid_field, "")
+                if not oid:
+                    continue
+                try:
+                    if oid_field.startswith("tp") and hasattr(self.exchange, "cancel_limit_reduce_order"):
+                        await self.exchange.cancel_limit_reduce_order(oid, sym)
+                    elif hasattr(self.exchange, "cancel_plan_order"):
+                        await self.exchange.cancel_plan_order(oid, sym, plan_type=plan_kind)
+                except Exception as _ce:
+                    logger.warning("Orphan cleanup: cancel %s=%s for %s failed: %s", oid_field, oid[:8], sym, _ce)
             try:
                 await self._record_bot_exit(sym, trail, outcome)
             except Exception as _e:
@@ -639,23 +661,22 @@ class PositionManager:
             trail["original_amount"] = actual_amount
             close_side = "sell" if trail.get("direction", pos.side) == "long" else "buy"
 
-            # SL plan order (full size) — MUST succeed, else emergency close
+            # SL via pos_loss (position-level, full-close) — order-level loss_plan
+            # silently fires with Bitget 22002 in hedge mode (BTC SHORT 2026-05-01
+            # incident). pos_loss bypasses the broken reduceOnly close path.
             sl_ok = False
             last_err = None
             for attempt in range(3):
                 try:
-                    sl_result = await self.exchange.create_plan_order(
+                    sl_result = await self.exchange.create_position_sl(
                         symbol=symbol,
                         side=close_side,
-                        amount=actual_amount,
                         trigger_price=trail["initial_sl"],
-                        plan_type="loss_plan",
-                        # Stop-MARKET: avoid stop-LIMIT partial-fill on wick-then-retrace
                     )
                     if sl_result.order_id and sl_result.status != "failed":
                         trail["sl_order_id"] = sl_result.order_id
-                        actions_taken.append(f"Deferred SL plan placed ({sl_result.order_id[:8]})")
-                        logger.info("Deferred SL plan placed for %s: %s", symbol, sl_result.order_id)
+                        actions_taken.append(f"Deferred SL pos_loss placed ({sl_result.order_id[:8]})")
+                        logger.info("Deferred SL pos_loss placed for %s: %s", symbol, sl_result.order_id)
                         sl_ok = True
                         # If software SL was active from previous failed attempts, clear it
                         if trail.get("software_sl_active"):
@@ -852,53 +873,80 @@ class PositionManager:
             and hasattr(self.exchange, "create_position_sl")
         ):
             try:
-                ccxt_ex_sl = getattr(self.exchange, "exchange", None)
-                if ccxt_ex_sl is not None:
-                    sl_order = await ccxt_ex_sl.fetch_order(sl_check_id, symbol)
-                    sl_status = (sl_order.get("status") or "").lower()
-                    sl_alive = sl_status in ("open", "untriggered", "new", "live", "")
-                    if not sl_alive:
-                        # SL gone (triggered/canceled/closed) but position still open
-                        # → re-place at correct level (BE if tp1_taken, else initial_sl)
-                        direction_sl = trail.get("direction", pos.side)
-                        close_side_sl = "sell" if direction_sl == "long" else "buy"
-                        if trail.get("tp1_taken"):
-                            entry_px_sl = trail.get("entry_price", entry)
-                            new_sl_px = entry_px_sl * 0.9999 if direction_sl == "long" else entry_px_sl * 1.0001
-                            sl_label = "BE"
-                        else:
-                            new_sl_px = trail.get("initial_sl", 0)
-                            sl_label = "initial"
-                        if new_sl_px > 0:
-                            try:
-                                new_sl_px = float(self.exchange.exchange.price_to_precision(symbol, new_sl_px))
-                            except Exception:
-                                pass
-                            logger.error(
-                                "DEFENSIVE SL: stored SL %s for %s is %s but position open (%.4f) — re-placing %s SL @ %.6f",
-                                sl_check_id[:8], symbol, sl_status or "missing", pos.amount, sl_label, new_sl_px,
+                # Plan/pos_loss orders aren't in fetch_order's regular order list —
+                # query the plan-order list (stop=True) and look up by id. If the
+                # SL id isn't there, exchange has dropped it (triggered/cancelled/
+                # rejected) and the position is unprotected. fetch_order silently
+                # raising → previously masked this entire branch (BTC SHORT 2026-
+                # 05-01 went 9h without SL because the loss_plan trigger was
+                # rejected with 22002 and defensive check never fired).
+                sl_alive = True  # Default safe — only flip on definitive evidence
+                sl_status = "unknown"
+                try:
+                    plan_list = await self.exchange.get_plan_orders(symbol)
+                except Exception as _ge:
+                    plan_list = None
+                    logger.warning("Defensive SL: get_plan_orders failed for %s: %s", symbol, _ge)
+                if plan_list is not None:
+                    found = None
+                    for po in plan_list:
+                        if str(po.get("id", "")) == str(sl_check_id):
+                            found = po
+                            break
+                        info = po.get("info", {}) or {}
+                        if str(info.get("orderId", "")) == str(sl_check_id) or str(info.get("planOrderId", "")) == str(sl_check_id):
+                            found = po
+                            break
+                    if found is None:
+                        sl_alive = False
+                        sl_status = "missing"
+                    else:
+                        st = (found.get("status") or "").lower()
+                        sl_alive = st in ("open", "untriggered", "new", "live", "")
+                        sl_status = st or "unknown"
+                if not sl_alive:
+                    # SL gone (triggered/canceled/closed) but position still open
+                    # → re-place at correct level (BE if tp1_taken, else initial_sl)
+                    direction_sl = trail.get("direction", pos.side)
+                    close_side_sl = "sell" if direction_sl == "long" else "buy"
+                    if trail.get("tp1_taken"):
+                        entry_px_sl = trail.get("entry_price", entry)
+                        new_sl_px = entry_px_sl * 0.9999 if direction_sl == "long" else entry_px_sl * 1.0001
+                        sl_label = "BE"
+                    else:
+                        new_sl_px = trail.get("initial_sl", 0)
+                        sl_label = "initial"
+                    if new_sl_px > 0:
+                        try:
+                            new_sl_px = float(self.exchange.exchange.price_to_precision(symbol, new_sl_px))
+                        except Exception:
+                            pass
+                        logger.error(
+                            "DEFENSIVE SL: stored SL %s for %s is %s but position open (%.4f) — re-placing %s SL @ %.6f",
+                            sl_check_id[:8], symbol, sl_status or "missing", pos.amount, sl_label, new_sl_px,
+                        )
+                        try:
+                            rep_sl = await self.exchange.create_position_sl(
+                                symbol=symbol,
+                                side=close_side_sl,
+                                trigger_price=new_sl_px,
                             )
-                            try:
-                                rep_sl = await self.exchange.create_position_sl(
-                                    symbol=symbol,
-                                    side=close_side_sl,
-                                    trigger_price=new_sl_px,
+                            if rep_sl.order_id and rep_sl.status != "failed":
+                                trail["sl_order_id"] = rep_sl.order_id
+                                actions_taken.append(f"defensive SL re-placed @ {new_sl_px:.4f} ({rep_sl.order_id[:8]})")
+                                self._save_trail_state()
+                                await self._notify(
+                                    f"🛡️ {symbol}: SL emri yoktu, otomatik {sl_label} SL kuruldu @ {new_sl_px:.4f}"
                                 )
-                                if rep_sl.order_id and rep_sl.status != "failed":
-                                    trail["sl_order_id"] = rep_sl.order_id
-                                    actions_taken.append(f"defensive SL re-placed @ {new_sl_px:.4f} ({rep_sl.order_id[:8]})")
-                                    self._save_trail_state()
-                                    await self._notify(
-                                        f"🛡️ {symbol}: SL emri yoktu, otomatik {sl_label} SL kuruldu @ {new_sl_px:.4f}"
-                                    )
-                                else:
-                                    logger.error("Defensive SL re-place FAILED for %s", symbol)
-                                    await self._notify(f"🚨 {symbol}: SL emri yok ve yeniden kurulamadı — MANUEL SL KOY!")
-                            except Exception as _rse:
-                                logger.error("Defensive SL re-place exception for %s: %s", symbol, _rse)
-                                await self._notify(f"🚨 {symbol}: SL emri yok, kurma hatası: {_rse} — MANUEL SL KOY!")
+                            else:
+                                logger.error("Defensive SL re-place FAILED for %s", symbol)
+                                await self._notify(f"🚨 {symbol}: SL emri yok ve yeniden kurulamadı — MANUEL SL KOY!")
+                        except Exception as _rse:
+                            logger.error("Defensive SL re-place exception for %s: %s", symbol, _rse)
+                            await self._notify(f"🚨 {symbol}: SL emri yok, kurma hatası: {_rse} — MANUEL SL KOY!")
             except Exception as _sce:
-                logger.debug("Defensive SL check skipped for %s: %s", symbol, _sce)
+                # Don't silently mask — visibility matters when SL is at stake
+                logger.warning("Defensive SL check exception for %s: %s", symbol, _sce)
 
         # ── Phase 1: Check if TP1 plan order has been filled ──
         # Two entry points: (a) fresh TP1 fill detection, (b) pending transition retry
