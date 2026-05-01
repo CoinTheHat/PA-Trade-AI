@@ -1162,26 +1162,71 @@ class CCXTExchange(BaseExchange):
             logger.warning("price_to_precision failed for %s price=%s: %s", resolved, price, _pe)
 
         # Hedge mode workaround: Bitget rejects regular limit reduce-only orders
-        # in hedge mode with code 22002 ("No position to close") — the partial-
-        # close path requires the placeTpslOrder endpoint with planType=profit_plan
-        # instead. Route through create_plan_order which uses the right endpoint.
-        # Tradeoff: market trigger (taker fee ~0.06%) vs the original maker
-        # post-only limit (~0.02%). Cost ~0.04% extra per TP leg in hedge mode.
+        # in hedge mode with code 22002 ("No position to close"). f0c04d8
+        # routed through create_plan_order (CCXT create_order + triggerPrice)
+        # but THAT path lands on Bitget's placeOrder endpoint with stopPrice,
+        # not placeTpslOrder — so when the trigger fires, the resulting close
+        # hits the same broken reduceOnly path and Bitget shows the order as
+        # cancelled/failed (APT 2026-05-01: TP1 plan never filled, user had
+        # to manually capture profit). Direct call to placeTpslOrder with
+        # planType=profit_plan + amount param is the canonical partial-TP
+        # path in hedge mode.
         if self.exchange_id == "bitget" and self._bitget_hedge_mode:
-            plan_result = await self.create_plan_order(
+            try:
+                amount_str = self.exchange.amount_to_precision(resolved, amount)
+            except Exception:
+                amount_str = str(amount)
+            try:
+                price_str = self.exchange.price_to_precision(resolved, price)
+            except Exception:
+                price_str = str(price)
+            # holdSide for hedge close: side=sell→long pos, side=buy→short pos
+            hold_side = "long" if side == "sell" else "short"
+            try:
+                market = self.exchange.market(resolved)
+                req = {
+                    "symbol": market["id"],
+                    "productType": "USDT-FUTURES",
+                    "marginMode": "isolated",
+                    "marginCoin": "USDT",
+                    "planType": "profit_plan",
+                    "triggerPrice": price_str,
+                    "triggerType": "mark_price",
+                    "holdSide": hold_side,
+                    "size": amount_str,  # partial close size
+                }
+                response = await self.exchange.privateMixPostV2MixOrderPlaceTpslOrder(req)
+            except Exception as e:
+                logger.error(
+                    "Failed to create partial TP (profit_plan) %s %s %.6f @ %s: %s (%s)",
+                    symbol, side, amount, price_str, e, type(e).__name__,
+                )
+                return OrderResult(
+                    order_id="",
+                    symbol=symbol,
+                    side=side,
+                    order_type="limit_reduce",
+                    price=price,
+                    amount=amount,
+                    status="failed",
+                    raw={"error": str(e), "error_type": type(e).__name__, "_is_plan_order": True, "_plan_type": "profit_plan"},
+                )
+            data = response.get("data", {}) if isinstance(response, dict) else {}
+            order_id = str(data.get("orderId", "") or data.get("orderID", ""))
+            logger.info(
+                "Partial TP (profit_plan) placed: %s %s %.6f @ %s holdSide=%s | id=%s",
+                symbol, side, amount, price_str, hold_side, order_id,
+            )
+            return OrderResult(
+                order_id=order_id,
                 symbol=symbol,
                 side=side,
+                order_type="limit_reduce",
+                price=price,
                 amount=amount,
-                trigger_price=price,
-                plan_type="profit_plan",
+                status="open" if order_id else "failed",
+                raw={"_is_plan_order": True, "_plan_type": "profit_plan", **(response if isinstance(response, dict) else {"response": response})},
             )
-            # Mark as plan order so callers know to use cancel_plan_order
-            if plan_result.raw is None:
-                plan_result.raw = {}
-            plan_result.raw["_is_plan_order"] = True
-            plan_result.raw["_plan_type"] = "profit_plan"
-            plan_result.order_type = "limit_reduce"  # keep caller-facing type stable
-            return plan_result
 
         params: dict = {
             "reduceOnly": True,
