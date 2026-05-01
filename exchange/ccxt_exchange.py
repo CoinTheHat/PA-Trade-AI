@@ -1258,9 +1258,17 @@ class CCXTExchange(BaseExchange):
     async def cancel_plan_order(self, order_id: str, symbol: str, plan_type: str = "loss_plan") -> bool:
         """Cancel a plan/trigger order (TP/SL).
 
-        Tries multiple cancel approaches since order type determines required params:
-        1. trigger=True (for triggerPrice-based plan orders)
-        2. planType mapping (for pos-level TPSL orders, legacy)
+        Bitget plan orders span 4 planTypes (loss_plan, profit_plan, pos_loss,
+        pos_profit) and CCXT's unified cancel_order silently raises IndexError
+        when its response-parsing assumes the wrong type — APT 2026-05-01:
+        TP1 cancel via `stop=True` and `planType=pos_profit` both raised "list
+        index out of range", leaving the order live as orphan. When the trigger
+        later fired, Bitget rejected with "No positions to close".
+
+        Strategy:
+        1. Try CCXT's stop=True (works for most triggerPrice plans)
+        2. Fallback to direct V2 cancel-plan-order with each planType, hitting
+           the canonical Bitget endpoint instead of relying on CCXT's routing.
         """
         self._ensure_connected()
 
@@ -1269,34 +1277,66 @@ class CCXTExchange(BaseExchange):
 
         resolved = self._resolve_symbol(symbol)
 
-        # Try trigger-based cancel first (matches triggerPrice plan orders)
+        def _is_already_gone(err_str: str) -> bool:
+            s = err_str.lower()
+            return any(t in s for t in ("not exist", "already", "filled", "doesn't exist", "no record"))
+
+        errors: list[str] = []
+
+        # 1) CCXT unified cancel with stop=True
         try:
-            await self.exchange.cancel_order(
-                order_id, resolved, params={"stop": True}
-            )
+            await self.exchange.cancel_order(order_id, resolved, params={"stop": True})
             logger.info("Plan order cancelled (trigger): %s %s", order_id, symbol)
             return True
         except Exception as e1:
-            err1 = str(e1).lower()
-            if "not exist" in err1 or "already" in err1 or "filled" in err1:
+            if _is_already_gone(str(e1)):
                 logger.info("Plan order %s already gone: %s", order_id, e1)
                 return True
+            errors.append(f"stop=True: {e1}")
 
-            # Fallback: try with planType (legacy pos-level TPSL)
-            bitget_plan = "pos_loss" if plan_type == "loss_plan" else "pos_profit"
-            try:
-                await self.exchange.cancel_order(
-                    order_id, resolved, params={"trigger": True, "planType": bitget_plan}
-                )
-                logger.info("Plan order cancelled (planType): %s %s (%s)", order_id, symbol, bitget_plan)
-                return True
-            except Exception as e2:
-                err2 = str(e2).lower()
-                if "not exist" in err2 or "already" in err2 or "filled" in err2:
-                    logger.info("Plan order %s already gone: %s", order_id, e2)
-                    return True
-                logger.error("Failed to cancel plan order %s %s: %s / %s", order_id, symbol, e1, e2)
-                return False
+        # 2) Direct V2 cancel-plan-order — tries the canonical Bitget endpoint
+        # with explicit planType. Cycle through all 4 types because CCXT's
+        # unified routing can mismap (verified APT 2026-05-01: list index
+        # out of range for both stop=True and planType fallback).
+        try:
+            market = self.exchange.market(resolved)
+            bitget_id = market["id"]
+        except Exception:
+            bitget_id = None
+        if bitget_id and self.exchange_id == "bitget":
+            # Order matters: most likely planType for the caller's plan_type first
+            primary = "pos_loss" if plan_type == "loss_plan" else ("pos_profit" if plan_type == "profit_plan" else plan_type)
+            secondary = "loss_plan" if plan_type == "loss_plan" else "profit_plan"
+            tried = []
+            for pt in (primary, secondary, "pos_loss", "pos_profit", "loss_plan", "profit_plan"):
+                if pt in tried:
+                    continue
+                tried.append(pt)
+                try:
+                    resp = await self.exchange.privateMixPostV2MixOrderCancelPlanOrder({
+                        "symbol": bitget_id,
+                        "productType": "USDT-FUTURES",
+                        "marginCoin": "USDT",
+                        "planType": pt,
+                        "orderId": str(order_id),
+                    })
+                    code = resp.get("code") if isinstance(resp, dict) else None
+                    if code == "00000":
+                        logger.info("Plan order cancelled (V2 direct planType=%s): %s %s", pt, order_id, symbol)
+                        return True
+                    msg = (resp.get("msg") or "").lower() if isinstance(resp, dict) else ""
+                    if _is_already_gone(msg):
+                        logger.info("Plan order %s already gone (V2 planType=%s): %s", order_id, pt, msg)
+                        return True
+                    errors.append(f"V2 planType={pt}: code={code} msg={msg}")
+                except Exception as ex:
+                    if _is_already_gone(str(ex)):
+                        logger.info("Plan order %s already gone (V2 planType=%s): %s", order_id, pt, ex)
+                        return True
+                    errors.append(f"V2 planType={pt}: {ex}")
+
+        logger.error("Failed to cancel plan order %s %s — all paths errored: %s", order_id, symbol, " | ".join(errors))
+        return False
 
     async def get_plan_orders(self, symbol: str) -> Optional[list[dict]]:
         """Fetch open trigger/plan orders for a symbol.
