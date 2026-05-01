@@ -867,10 +867,8 @@ class PositionManager:
         # NO protection (SUI 2026-04-30 incident — stop-LIMIT partial trigger left
         # 1/3 of position with zero SL coverage).
         sl_check_id = trail.get("sl_order_id")
-        # Cooldown: skip defensive check for 120s after a re-place. Avoids
-        # spam when get_plan_orders doesn't return the just-placed pos_loss
-        # in its result list (different planType endpoint) — caller would
-        # otherwise loop "missing → re-place → missing" every cycle.
+        # Cooldown: skip defensive check for 120s after a re-place. Defense in
+        # depth in case position-side stop_loss field has a propagation lag.
         _last_replace = trail.get("_sl_replace_at", 0) or 0
         in_cooldown = (time.time() - _last_replace) < 120
         if (
@@ -881,45 +879,49 @@ class PositionManager:
             and hasattr(self.exchange, "create_position_sl")
         ):
             try:
-                # Plan/pos_loss orders aren't in fetch_order's regular order list —
-                # query the plan-order list (stop=True) and look up by id. If the
-                # SL id isn't there, exchange has dropped it (triggered/cancelled/
-                # rejected) and the position is unprotected. fetch_order silently
-                # raising → previously masked this entire branch (BTC SHORT 2026-
-                # 05-01 went 9h without SL because the loss_plan trigger was
-                # rejected with 22002 and defensive check never fired).
+                # Source of truth: position object's stop_loss field (Bitget
+                # exposes pos_loss as position.stopLossPrice via CCXT). If it's
+                # > 0, the exchange has an SL attached — we're protected, no
+                # need to look up plan orders by id. This avoids the entire
+                # plan-list endpoint inconsistency (CCXT's bitget mapping
+                # silently returns empty for pos_loss planType — ADA 2026-
+                # 05-01 spam loop). Plan-list is fallback only.
                 sl_alive = True  # Default safe — only flip on definitive evidence
                 sl_status = "unknown"
-                try:
-                    plan_list = await self.exchange.get_plan_orders(symbol)
-                except Exception as _ge:
-                    plan_list = None
-                    logger.warning("Defensive SL: get_plan_orders failed for %s: %s", symbol, _ge)
-                if plan_list is not None:
-                    found = None
-                    for po in plan_list:
-                        if str(po.get("id", "")) == str(sl_check_id):
-                            found = po
-                            break
-                        info = po.get("info", {}) or {}
-                        if str(info.get("orderId", "")) == str(sl_check_id) or str(info.get("planOrderId", "")) == str(sl_check_id):
-                            found = po
-                            break
-                    if found is None:
-                        sl_alive = False
-                        sl_status = "missing"
-                    else:
-                        st = (found.get("status") or "").lower()
-                        sl_alive = st in ("open", "untriggered", "new", "live", "")
-                        sl_status = st or "unknown"
-                # Diagnostic: log what plan-list returned so we can tell whether
-                # an apparent "missing" SL is real or just an API gap.
+                pos_sl_px = getattr(pos, "stop_loss", None) or 0
+                if pos_sl_px and pos_sl_px > 0:
+                    sl_alive = True
+                    sl_status = f"pos.stopLoss={pos_sl_px:.6f}"
+                else:
+                    # Fallback: query plan-order list and look up by id.
+                    try:
+                        plan_list = await self.exchange.get_plan_orders(symbol)
+                    except Exception as _ge:
+                        plan_list = None
+                        logger.warning("Defensive SL: get_plan_orders failed for %s: %s", symbol, _ge)
+                    if plan_list is not None:
+                        found = None
+                        for po in plan_list:
+                            if str(po.get("id", "")) == str(sl_check_id):
+                                found = po
+                                break
+                            info = po.get("info", {}) or {}
+                            if str(info.get("orderId", "")) == str(sl_check_id) or str(info.get("planOrderId", "")) == str(sl_check_id):
+                                found = po
+                                break
+                        if found is None:
+                            sl_alive = False
+                            sl_status = "missing (pos.stopLoss=0, not in plan_list)"
+                        else:
+                            st = (found.get("status") or "").lower()
+                            sl_alive = st in ("open", "untriggered", "new", "live", "")
+                            sl_status = f"plan_list:{st or 'unknown'}"
+                # Diagnostic on missing detection
                 if not sl_alive:
-                    pl_count = len(plan_list) if plan_list is not None else -1
-                    pl_ids = [str(po.get("id", "") or (po.get("info", {}) or {}).get("orderId", "")) for po in (plan_list or [])][:5]
+                    pl_count = len(plan_list) if 'plan_list' in locals() and plan_list is not None else -1
                     logger.warning(
-                        "Defensive SL: stored_id=%s NOT in plan_list (count=%d, sample_ids=%s) for %s — re-placing",
-                        sl_check_id[:12], pl_count, pl_ids, symbol,
+                        "Defensive SL: %s for %s (stored_id=%s, pos.stopLoss=%s, plan_list=%d) — re-placing",
+                        sl_status, symbol, sl_check_id[:12], pos_sl_px, pl_count,
                     )
                 if not sl_alive:
                     # SL gone (triggered/canceled/closed) but position still open
