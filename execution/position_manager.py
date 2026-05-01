@@ -958,40 +958,54 @@ class PositionManager:
         pending_transition = trail.get("tp1_transition_pending", False)
         tp1_filled = False
         if not trail.get("tp1_taken") and not pending_transition:
-            # Price-based gate: if mark price crossed TP1, trust it and move to BE.
-            # This is the source of truth — exchange order/position state can lag
-            # or hedge-mode report odd sizes, but a price crossing is unambiguous.
-            # Covers wick-through-TP1-without-fill too (we'd rather BE than -1R).
+            # Price-based gate as a HINT — only treat TP1 as filled when the
+            # exchange-side position size confirms it. Previously the gate
+            # alone flipped tp1_filled=True and cancelled the TP1 plan, which
+            # racy-killed an unfilled plan and left the trader with no realised
+            # profit (APT 2026-05-01: cancel raced ahead of trigger fire,
+            # CCXT's "list index out of range" masked the result, user had to
+            # manually capture profit).
             tp1_price = trail.get("tp1")
             direction_p = trail.get("direction", pos.side)
+            price_hit = False
             if tp1_price and current_price > 0:
                 price_hit = (
                     (direction_p == "long" and current_price >= tp1_price)
                     or (direction_p == "short" and current_price <= tp1_price)
                 )
-                if price_hit:
+            if price_hit:
+                # Verify against position size: TP1 fills 1/3, so post-fill
+                # size ≈ original × 2/3 (within 5% tolerance for rounding).
+                orig = trail.get("original_amount", 0) or 0
+                expected_after_tp1 = orig * (2.0 / 3.0) if orig > 0 else 0
+                if expected_after_tp1 > 0 and pos.amount <= expected_after_tp1 * 1.05:
+                    # Position has shrunk — TP1 actually filled.
                     logger.info(
-                        "TP1 price hit for %s: mark=%.6f crossed tp1=%.6f (%s)",
-                        symbol, current_price, tp1_price, direction_p,
+                        "TP1 confirmed filled for %s: mark=%.6f crossed tp1=%.6f, pos=%.6f≈%.6f (2/3 of %.6f)",
+                        symbol, current_price, tp1_price, pos.amount, expected_after_tp1, orig,
                     )
                     tp1_filled = True
-                    # Cancel any still-active TP1 limit so it doesn't race BE/TP2 placement.
+                    # Now safe to cancel any leftover TP1 plan (already filled
+                    # so cancel is best-effort cleanup).
                     tp1_id = trail.get("tp1_order_id")
                     if tp1_id:
                         try:
-                            # Use cancel_limit_reduce_order which routes to plan-cancel
-                            # in hedge mode (TPs are profit_plan there) or regular
-                            # cancel_order in one-way mode.
                             if hasattr(self.exchange, "cancel_limit_reduce_order"):
                                 await self.exchange.cancel_limit_reduce_order(tp1_id, symbol)
                             else:
                                 ccxt_ex = getattr(self.exchange, "exchange", None)
                                 if ccxt_ex is not None:
                                     await ccxt_ex.cancel_order(tp1_id, symbol)
-                            logger.debug("TP1 order %s cancelled after price gate", tp1_id[:8])
                         except Exception as _ce:
-                            # Already filled/gone — fine
-                            logger.debug("TP1 cancel after price gate for %s: %s", symbol, _ce)
+                            logger.debug("TP1 cleanup cancel for %s: %s", symbol, _ce)
+                else:
+                    # Price hit but position still full — TP1 plan hasn't
+                    # fired yet. Do NOT cancel: let it fire naturally on the
+                    # exchange. Re-check next cycle.
+                    logger.info(
+                        "TP1 price hit for %s but pos=%.6f still > expected %.6f — leaving TP1 plan to fire",
+                        symbol, pos.amount, expected_after_tp1,
+                    )
 
             # Fallback: legacy order/size based detection (kept as safety net)
             if not tp1_filled and trail.get("tp1_order_id"):
