@@ -1352,61 +1352,13 @@ class CCXTExchange(BaseExchange):
             bitget_id = market["id"]  # e.g. ADAUSDT
         except Exception:
             bitget_id = None
-        if bitget_id and self.exchange_id == "bitget":
-            for plan_type in ("pos_loss", "pos_profit"):
-                try:
-                    raw = await self.exchange.privateMixGetV2MixOrderOrdersPlanPending({
-                        "productType": "USDT-FUTURES",
-                        "symbol": bitget_id,
-                        "planType": plan_type,
-                    })
-                    # FORENSIC: log raw response shape so we can see what
-                    # Bitget actually returns. Once detection is reliable
-                    # this log can drop to debug.
-                    logger.warning(
-                        "FORENSIC plan-orders V2 planType=%s for %s: code=%s msg=%s data_type=%s data_keys=%s",
-                        plan_type, symbol,
-                        raw.get("code") if isinstance(raw, dict) else "?",
-                        raw.get("msg") if isinstance(raw, dict) else "?",
-                        type(raw.get("data")).__name__ if isinstance(raw, dict) else "?",
-                        list(raw.get("data", {}).keys()) if isinstance(raw, dict) and isinstance(raw.get("data"), dict) else (f"list[{len(raw.get('data', []))}]" if isinstance(raw, dict) and isinstance(raw.get("data"), list) else "?"),
-                    )
-                    data = raw.get("data") if isinstance(raw, dict) else None
-                    # Bitget paginates as {"entrustedList": [...], "endId": ...}
-                    entrusted = []
-                    if isinstance(data, dict):
-                        entrusted = data.get("entrustedList") or data.get("orderList") or data.get("list") or []
-                    elif isinstance(data, list):
-                        entrusted = data
-                    norm = []
-                    for o in entrusted:
-                        norm.append({
-                            "id": str(o.get("orderId", "") or o.get("planOrderId", "")),
-                            "status": (o.get("status") or "").lower(),
-                            "info": o,
-                        })
-                    if norm:
-                        logger.warning("FORENSIC plan-orders V2 found %d %s orders for %s, sample_id=%s", len(norm), plan_type, symbol, norm[0]["id"])
-                    _absorb(norm)
-                    any_success = True
-                except Exception as e:
-                    logger.warning("get_plan_orders: V2 planType=%s direct fetch failed for %s: %s (%s)", plan_type, symbol, e, type(e).__name__)
-            # Also try the position-tpsl endpoint — this is where Bitget V2
-            # stores position-attached TPSL (visible as "TP/SL" tab in UI).
-            try:
-                raw = await self.exchange.privateMixGetV2MixPositionAllPosition({
-                    "productType": "USDT-FUTURES",
-                    "marginCoin": "USDT",
-                })
-                logger.warning(
-                    "FORENSIC all-position for %s: code=%s data_type=%s len=%s",
-                    symbol,
-                    raw.get("code") if isinstance(raw, dict) else "?",
-                    type(raw.get("data")).__name__ if isinstance(raw, dict) else "?",
-                    len(raw.get("data", [])) if isinstance(raw, dict) and isinstance(raw.get("data"), list) else "?",
-                )
-            except Exception as e:
-                logger.warning("get_plan_orders: all-position direct fetch failed for %s: %s (%s)", symbol, e, type(e).__name__)
+        # Note: pos_loss / pos_profit SL/TP are NOT in orders-plan-pending —
+        # Bitget V2 returns 40812 "The condition planType is not met" for
+        # those planTypes (verified ADA 2026-05-01 forensic). Position-level
+        # TPSL state lives inline on the position object as
+        # raw.info.stopLoss / stopLossId / stopSurplus / stopSurplusId, which
+        # the defensive SL check in position_manager reads directly. So we
+        # don't bother fetching pos-level TPSL here.
 
         if any_success:
             return merged

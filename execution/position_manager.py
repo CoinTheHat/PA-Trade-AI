@@ -867,107 +867,45 @@ class PositionManager:
         # NO protection (SUI 2026-04-30 incident — stop-LIMIT partial trigger left
         # 1/3 of position with zero SL coverage).
         sl_check_id = trail.get("sl_order_id")
-        # ── ONE-SHOT FORENSIC: dump pos.raw + plan-orders ONCE per restart ──
-        # Run on the first cycle where this position appears in this process
-        # so we can see what Bitget returns for pos_loss without spamming.
-        # Marker is process-local (resets on restart) — class-level set.
-        if sl_check_id and pos.amount > 0 and not getattr(self, "_forensic_dumped", set()).__contains__(symbol):
-            if not hasattr(self, "_forensic_dumped"):
-                self._forensic_dumped = set()
-            self._forensic_dumped.add(symbol)
-            try:
-                raw_info = (getattr(pos, "raw", {}) or {}).get("info", {}) or {}
-                sl_fields = {k: raw_info.get(k) for k in raw_info.keys() if any(t in k.lower() for t in ('stop','tp','sl','trigger','plan'))}
-                logger.warning(
-                    "FORENSIC[%s]: pos.stop_loss=%s, pos.raw.info SL-related fields=%s",
-                    symbol, getattr(pos, "stop_loss", None), sl_fields,
-                )
-                if hasattr(self.exchange, "get_plan_orders"):
-                    plist = await self.exchange.get_plan_orders(symbol)
-                    logger.warning(
-                        "FORENSIC[%s]: get_plan_orders returned %s items, ids=%s",
-                        symbol,
-                        "None" if plist is None else len(plist),
-                        [str(p.get("id", "") or (p.get("info", {}) or {}).get("orderId", "")) for p in (plist or [])][:10],
-                    )
-            except Exception as _fe:
-                logger.warning("FORENSIC[%s] dump failed: %s", symbol, _fe)
-        # Cooldown: skip defensive RE-PLACE for 30 min after a re-place.
-        _last_replace = trail.get("_sl_replace_at", 0) or 0
-        in_cooldown = (time.time() - _last_replace) < 1800
-        replace_count = trail.get("_sl_replace_count", 0) or 0
-        defensive_disabled = replace_count >= 3
-        if defensive_disabled and not trail.get("_defensive_disabled_alerted"):
-            await self._notify(
-                f"🛑 {symbol}: Defensive SL re-place 3× tetiklendi, devre dışı. "
-                f"Bitget'ten SL'i manuel kontrol et — gerçek mi yok mu doğrula!"
-            )
-            trail["_defensive_disabled_alerted"] = True
-            self._save_trail_state()
         if (
             sl_check_id
             and pos.amount > 0
             and not trail.get("software_sl_active")
-            and not in_cooldown
-            and not defensive_disabled
             and hasattr(self.exchange, "create_position_sl")
         ):
             try:
-                # Source of truth: position object's stop_loss field (Bitget
-                # exposes pos_loss as position.stopLossPrice via CCXT). If it's
-                # > 0, the exchange has an SL attached — we're protected, no
-                # need to look up plan orders by id. This avoids the entire
-                # plan-list endpoint inconsistency (CCXT's bitget mapping
-                # silently returns empty for pos_loss planType — ADA 2026-
-                # 05-01 spam loop). Plan-list is fallback only.
-                sl_alive = True  # Default safe — only flip on definitive evidence
+                # Source of truth: pos.raw.info — Bitget V2 returns the
+                # attached pos_loss SL inline on the position. Fields:
+                #   stopLoss: "0.2522" (price as string, "" or "0" if none)
+                #   stopLossId: "1434140797957038080" (SL plan order id)
+                # CCXT's normalized pos.stop_loss reads from stopLossPrice
+                # which Bitget DOESN'T populate for pos_loss SL — so we go
+                # straight to raw.info. Verified ADA 2026-05-01 forensic.
+                sl_alive = True
                 sl_status = "unknown"
-                pos_sl_px = getattr(pos, "stop_loss", None) or 0
-                # FORENSIC: dump position.raw on first miss so we can see what
-                # fields Bitget actually returns for pos_loss SL. Removed once
-                # detection is fixed.
-                if not pos_sl_px:
-                    raw_keys = list((getattr(pos, "raw", {}) or {}).keys())
-                    raw_info = (getattr(pos, "raw", {}) or {}).get("info", {}) or {}
-                    info_keys = list(raw_info.keys())
-                    relevant = {k: raw_info.get(k) for k in info_keys if "stop" in k.lower() or "tp" in k.lower() or "sl" in k.lower() or "trigger" in k.lower() or "plan" in k.lower()}
-                    logger.warning(
-                        "FORENSIC pos.raw for %s: stop_loss=%s, raw_keys=%s, info_keys_with_sl=%s, sl_fields=%s",
-                        symbol, pos_sl_px, raw_keys[:10], [k for k in info_keys if any(t in k.lower() for t in ('stop','tp','sl','trigger','plan'))], relevant,
-                    )
-                if pos_sl_px and pos_sl_px > 0:
+                raw_info = (getattr(pos, "raw", {}) or {}).get("info", {}) or {}
+                bitget_sl_px = raw_info.get("stopLoss") or raw_info.get("stopLossPrice") or ""
+                bitget_sl_id = raw_info.get("stopLossId") or ""
+                try:
+                    sl_px_f = float(bitget_sl_px) if bitget_sl_px not in ("", None) else 0.0
+                except (TypeError, ValueError):
+                    sl_px_f = 0.0
+                if sl_px_f > 0:
+                    # SL attached on Bitget — protected
                     sl_alive = True
-                    sl_status = f"pos.stopLoss={pos_sl_px:.6f}"
+                    sl_status = f"pos.info.stopLoss={sl_px_f:.6f} id={str(bitget_sl_id)[:12]}"
+                    # If exchange has a different SL id than we tracked,
+                    # silently update trail so future cancels target the right one.
+                    if bitget_sl_id and str(bitget_sl_id) != str(sl_check_id):
+                        trail["sl_order_id"] = str(bitget_sl_id)
+                        self._save_trail_state()
                 else:
-                    # Fallback: query plan-order list and look up by id.
-                    try:
-                        plan_list = await self.exchange.get_plan_orders(symbol)
-                    except Exception as _ge:
-                        plan_list = None
-                        logger.warning("Defensive SL: get_plan_orders failed for %s: %s", symbol, _ge)
-                    if plan_list is not None:
-                        found = None
-                        for po in plan_list:
-                            if str(po.get("id", "")) == str(sl_check_id):
-                                found = po
-                                break
-                            info = po.get("info", {}) or {}
-                            if str(info.get("orderId", "")) == str(sl_check_id) or str(info.get("planOrderId", "")) == str(sl_check_id):
-                                found = po
-                                break
-                        if found is None:
-                            sl_alive = False
-                            sl_status = "missing (pos.stopLoss=0, not in plan_list)"
-                        else:
-                            st = (found.get("status") or "").lower()
-                            sl_alive = st in ("open", "untriggered", "new", "live", "")
-                            sl_status = f"plan_list:{st or 'unknown'}"
-                # Diagnostic on missing detection
+                    sl_alive = False
+                    sl_status = f"missing (pos.info.stopLoss={bitget_sl_px!r}, id={bitget_sl_id!r})"
                 if not sl_alive:
-                    pl_count = len(plan_list) if 'plan_list' in locals() and plan_list is not None else -1
                     logger.warning(
-                        "Defensive SL: %s for %s (stored_id=%s, pos.stopLoss=%s, plan_list=%d) — re-placing",
-                        sl_status, symbol, sl_check_id[:12], pos_sl_px, pl_count,
+                        "Defensive SL: %s for %s (stored_id=%s) — re-placing",
+                        sl_status, symbol, sl_check_id[:12],
                     )
                 if not sl_alive:
                     # SL gone (triggered/canceled/closed) but position still open
