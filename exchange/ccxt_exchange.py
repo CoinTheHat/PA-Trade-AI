@@ -1182,6 +1182,13 @@ class CCXTExchange(BaseExchange):
                 price_str = str(price)
             # holdSide for hedge close: side=sell→long pos, side=buy→short pos
             hold_side = "long" if side == "sell" else "short"
+            # executePrice = triggerPrice → places LIMIT order at trigger price
+            # when triggered, instead of market. Result: maker fee (~0.02%) most
+            # of the time vs taker (~0.06%) for market trigger. APT 2026-05-01:
+            # round-trip taker fees ate %66 of $5.5 profit — limit fill saves
+            # ~%0.04 round trip. Risk: if mark touches trigger and immediately
+            # retraces, limit may not fill (TP miss). Acceptable: TP1 momentum
+            # trades rarely retrace within seconds of crossing 0.8R.
             try:
                 market = self.exchange.market(resolved)
                 req = {
@@ -1193,7 +1200,8 @@ class CCXTExchange(BaseExchange):
                     "triggerPrice": price_str,
                     "triggerType": "mark_price",
                     "holdSide": hold_side,
-                    "size": amount_str,  # partial close size
+                    "size": amount_str,           # partial close size
+                    "executePrice": price_str,    # limit-on-trigger (maker)
                 }
                 response = await self.exchange.privateMixPostV2MixOrderPlaceTpslOrder(req)
             except Exception as e:
@@ -1214,7 +1222,7 @@ class CCXTExchange(BaseExchange):
             data = response.get("data", {}) if isinstance(response, dict) else {}
             order_id = str(data.get("orderId", "") or data.get("orderID", ""))
             logger.info(
-                "Partial TP (profit_plan) placed: %s %s %.6f @ %s holdSide=%s | id=%s",
+                "Partial TP (profit_plan, limit-on-trigger) placed: %s %s %.6f @ %s holdSide=%s | id=%s",
                 symbol, side, amount, price_str, hold_side, order_id,
             )
             return OrderResult(
