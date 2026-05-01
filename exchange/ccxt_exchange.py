@@ -1342,17 +1342,42 @@ class CCXTExchange(BaseExchange):
             logger.warning("get_plan_orders: stop=True fetch failed for %s: %s", symbol, e)
 
         # 2) TP/SL tab — pos_loss / pos_profit (position-level)
-        # Bitget V2 endpoint: orders-plan-pending with planType=pos_loss
-        # Returned by ccxt as fetch_open_orders with extra params.
-        for plan_type in ("pos_loss", "pos_profit"):
-            try:
-                orders = await self.exchange.fetch_open_orders(
-                    resolved, params={"trigger": True, "planType": plan_type}
-                )
-                _absorb(orders)
-                any_success = True
-            except Exception as e:
-                logger.debug("get_plan_orders: planType=%s fetch failed for %s: %s", plan_type, symbol, e)
+        # CCXT's fetch_open_orders doesn't reliably route planType=pos_loss
+        # to the right Bitget V2 endpoint (returns empty silently — ADA
+        # 2026-05-01 spam: defensive re-fired every 2 min after cooldown
+        # because pos_loss never showed up in the merged list). Call the
+        # raw V2 endpoint directly.
+        try:
+            market = self.exchange.market(resolved)
+            bitget_id = market["id"]  # e.g. ADAUSDT
+        except Exception:
+            bitget_id = None
+        if bitget_id and self.exchange_id == "bitget":
+            for plan_type in ("pos_loss", "pos_profit"):
+                try:
+                    raw = await self.exchange.privateMixGetV2MixOrderOrdersPlanPending({
+                        "productType": "USDT-FUTURES",
+                        "symbol": bitget_id,
+                        "planType": plan_type,
+                    })
+                    data = raw.get("data") if isinstance(raw, dict) else None
+                    # Bitget paginates as {"entrustedList": [...], "endId": ...}
+                    entrusted = []
+                    if isinstance(data, dict):
+                        entrusted = data.get("entrustedList") or []
+                    elif isinstance(data, list):
+                        entrusted = data
+                    norm = []
+                    for o in entrusted:
+                        norm.append({
+                            "id": str(o.get("orderId", "") or o.get("planOrderId", "")),
+                            "status": (o.get("status") or "").lower(),
+                            "info": o,
+                        })
+                    _absorb(norm)
+                    any_success = True
+                except Exception as e:
+                    logger.debug("get_plan_orders: V2 planType=%s direct fetch failed for %s: %s", plan_type, symbol, e)
 
         if any_success:
             return merged

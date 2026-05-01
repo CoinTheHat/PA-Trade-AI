@@ -912,6 +912,15 @@ class PositionManager:
                         st = (found.get("status") or "").lower()
                         sl_alive = st in ("open", "untriggered", "new", "live", "")
                         sl_status = st or "unknown"
+                # Diagnostic: log what plan-list returned so we can tell whether
+                # an apparent "missing" SL is real or just an API gap.
+                if not sl_alive:
+                    pl_count = len(plan_list) if plan_list is not None else -1
+                    pl_ids = [str(po.get("id", "") or (po.get("info", {}) or {}).get("orderId", "")) for po in (plan_list or [])][:5]
+                    logger.warning(
+                        "Defensive SL: stored_id=%s NOT in plan_list (count=%d, sample_ids=%s) for %s — re-placing",
+                        sl_check_id[:12], pl_count, pl_ids, symbol,
+                    )
                 if not sl_alive:
                     # SL gone (triggered/canceled/closed) but position still open
                     # → re-place at correct level (BE if tp1_taken, else initial_sl)
