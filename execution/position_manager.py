@@ -867,15 +867,32 @@ class PositionManager:
         # NO protection (SUI 2026-04-30 incident — stop-LIMIT partial trigger left
         # 1/3 of position with zero SL coverage).
         sl_check_id = trail.get("sl_order_id")
-        # Cooldown: skip defensive check for 120s after a re-place. Defense in
-        # depth in case position-side stop_loss field has a propagation lag.
+        # Cooldown: skip defensive check for 30 minutes after a re-place.
+        # Bitget's lookup paths for pos_loss are flaky in CCXT (empty
+        # plan_list, pos.stopLossPrice not populated for plan-type SL) so
+        # we can hit a false-positive loop. Long cooldown bounds the spam
+        # while still allowing eventual recovery.
         _last_replace = trail.get("_sl_replace_at", 0) or 0
-        in_cooldown = (time.time() - _last_replace) < 120
+        in_cooldown = (time.time() - _last_replace) < 1800
+        # Bounded retry: if we've already re-placed 3 times for this trade,
+        # something is structurally wrong (likely Bitget API mapping issue,
+        # not a real missing SL). Disable defensive for this trade and
+        # alert ONCE — manual check required.
+        replace_count = trail.get("_sl_replace_count", 0) or 0
+        defensive_disabled = replace_count >= 3
+        if defensive_disabled and not trail.get("_defensive_disabled_alerted"):
+            await self._notify(
+                f"🛑 {symbol}: Defensive SL re-place 3× tetiklendi, devre dışı. "
+                f"Bitget'ten SL'i manuel kontrol et — gerçek mi yok mu doğrula!"
+            )
+            trail["_defensive_disabled_alerted"] = True
+            self._save_trail_state()
         if (
             sl_check_id
             and pos.amount > 0
             and not trail.get("software_sl_active")
             and not in_cooldown
+            and not defensive_disabled
             and hasattr(self.exchange, "create_position_sl")
         ):
             try:
@@ -953,6 +970,7 @@ class PositionManager:
                             if rep_sl.order_id and rep_sl.status != "failed":
                                 trail["sl_order_id"] = rep_sl.order_id
                                 trail["_sl_replace_at"] = time.time()  # Cooldown anchor
+                                trail["_sl_replace_count"] = (trail.get("_sl_replace_count", 0) or 0) + 1
                                 actions_taken.append(f"defensive SL re-placed @ {new_sl_px:.4f} ({rep_sl.order_id[:8]})")
                                 self._save_trail_state()
                                 await self._notify(
