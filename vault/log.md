@@ -11,6 +11,39 @@ En yeni event üstte.
 
 ---
 
+## [2026-05-02] chore | silent-reject debug log'ları sadeleştirildi (591b97e seviyesi)
+
+User talebi: "591b97e'deki loglara dönsek, sade ve anlaşılırdı". 30 Nisan'daki 24h trade drought tanısı için eklenen INFO seviyeli debug log'ları kaldırıldı — bot ~150 trade ve +56R'de stabil, teşhis log'u olarak kalmaları sadece gürültü.
+
+**Commit**: `f02b49a` — 3 dosya, +23/-107 satır. **Sadece log değişikliği, davranış/fix korundu.**
+
+### Kaldırılan / DEBUG'a indirilen INFO log'lar
+
+**scanner/market_scanner.py** (de931c6 geri alındı):
+- `TRACE_NO_SETUP_COOLDOWN` INFO → DEBUG
+- `TRACE_SCAN_NONE`, `TRACE_SIGNAL_RETURNED` silindi
+
+**core/pa_engine.py** (5b0d6a1 + f242291 log kısımları geri alındı):
+- `ZONE_DBG` bloğu komple kaldırıldı (5a96d1d zaten DEBUG'a indirmişti, gereksiz cycle kodu kalmıştı)
+- `PA_DBG '0 raw matches'` format 591b97e haline döndürüldü
+- 3 `VALIDATE_REJ` INFO log'u (post_collapse / validation / post_validation) silindi
+- `SIGNAL_REJECTED` tekrar DEBUG'da
+
+**strategies/algola_entries.py** (e0afd7f geri alındı):
+- 4 matcher'da `_rej` counter dict + summary INFO log'lar silindi (`FVG_RETRACE_REJ`, `BREAKER_REJ`, `SWEEP_MSS_REJ`, `IFVG_REJ`)
+- `SWEEP_DBG` ve `IFVG_DBG` orijinal DEBUG log'ları geri eklendi (591b97e formatında)
+
+### Korunanlar (davranış/fix)
+
+- **counter_trend `score_breakdown` koruma** (`{**breakdown, "would_be_score": score, "rejected": "..."}`) — f242291'in davranışsal kısmı, korundu
+- Tüm `continue` ve filter mantığı yerinde
+- 3-TP sistem, hedge mode SL/TP, partial sell, fee fix, validate_signal RR — hiçbir davranış değişikliği yok
+- 3 dosya `python -m ast.parse` ile syntax-clean
+
+> ⚠️ Önceki [[2026-04-30]] entry'sinde belirtilen "Aktif INFO log'lar: FVG_RETRACE_REJ, BREAKER_REJ, SWEEP_MSS_REJ, IFVG_REJ + VALIDATE_REJ" artık geçerli değil — bu commit ile kaldırıldı. Drought tanısı bittiği için gerek kalmadı.
+
+---
+
 ## [2026-04-30] fix | 17 bug 3-TP validation cluster + DOGE A-tier setup live
 
 **Drought sonrası bug fix yağmuru.** Combo Expansion v2 (yeni `_4h_trade_combos` yapısı) sonrası,
