@@ -244,29 +244,22 @@ def match_fvg_retrace(
     bar_low = float(ltf_df["low"].iloc[-1])
 
     fvg_zones = [z for z in zones if z.zone_type == "fvg"]
-    _rej = {"thin": 0, "wide": 0, "stale": 0, "far": 0, "no_msb": 0,
-            "no_impulse": 0, "no_confirm": 0, "no_sl": 0, "bad_risk": 0,
-            "no_targets": 0, "bad_rr": 0}
 
     for fvg in fvg_zones:
         fvg_range = fvg.top - fvg.bottom
         if fvg_range < atr * 0.3:
-            _rej["thin"] += 1
             continue  # too thin
         if fvg_range > atr * 3.0:
-            _rej["wide"] += 1
             continue  # too wide
 
         # Reject stale FVGs — old gaps less reliable (relaxed from 50 to 60)
         if fvg.age > 60:
-            _rej["stale"] += 1
             continue
 
         direction = "long" if fvg.direction == 1 else "short"
 
         # Price must be approaching FVG (within 1.0 ATR — tighter proximity)
         if not pa_engine._price_in_zone(price, fvg, atr, 1.0):
-            _rej["far"] += 1
             continue
 
         # BOS/CHoCH confirmation
@@ -284,7 +277,6 @@ def match_fvg_retrace(
                     has_msb = True
                     break
         if not has_msb:
-            _rej["no_msb"] += 1
             continue
 
         # Entry: configurable depth into FVG (0.85 = deeper, backtest-optimized)
@@ -298,7 +290,6 @@ def match_fvg_retrace(
         # Impulse-retest check — price must have left FVG and returned
         retest_df = df_dict.get(fvg.timeframe, ltf_df)
         if not pa_engine._has_impulse_and_retest(retest_df, fvg, atr, min_away_mult=1.0):
-            _rej["no_impulse"] += 1
             continue
 
         # LTF confirmation
@@ -323,20 +314,16 @@ def match_fvg_retrace(
             if valid_confluence:
                 confirm = "zone_touch"
             else:
-                _rej["no_confirm"] += 1
                 continue
         if confirm is None:
-            _rej["no_confirm"] += 1
             continue
 
         # SL: beyond opposite edge of FVG + structural — None means too tight
         sl = pa_engine._structural_sl(direction, entry, fvg, df_dict, ctx, atr)
         if sl is None:
-            _rej["no_sl"] += 1
             continue
         risk = abs(entry - sl)
         if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
-            _rej["bad_risk"] += 1
             continue
 
         # DOL targets
@@ -349,7 +336,6 @@ def match_fvg_retrace(
             htf_df=htf_df,
         )
         if not targets:
-            _rej["no_targets"] += 1
             continue
         if len(targets) >= 2:
             tp1, tp2 = targets[0], targets[1]
@@ -363,7 +349,6 @@ def match_fvg_retrace(
                 tp2 = round(entry + risk * 2.5 * dir_int, 8)
         tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk)
         if rr < 2.0:
-            _rej["bad_rr"] += 1
             continue
 
         matches.append(ConceptMatch(
@@ -384,10 +369,6 @@ def match_fvg_retrace(
             },
         ))
 
-    if fvg_zones and not matches:
-        pair = ctx.get("pair", "?")
-        _rs = " ".join(f"{k}={v}" for k, v in _rej.items() if v > 0)
-        logger.info("FVG_RETRACE_REJ: %s total_fvgs=%d %s", pair, len(fvg_zones), _rs)
     return matches
 
 
@@ -1150,27 +1131,20 @@ def match_breaker_block(
     bar_low = float(ltf_df["low"].iloc[-1])
 
     breaker_zones = [z for z in zones if z.zone_type == "breaker"]
-    _rej = {"size": 0, "stale": 0, "far": 0, "no_touch": 0, "no_msb": 0,
-            "no_impulse": 0, "no_sl": 0, "bad_risk": 0, "no_targets": 0,
-            "bad_rr": 0}
 
     for brk in breaker_zones:
         brk_range = brk.top - brk.bottom
         if brk_range < atr * 0.2 or brk_range > atr * 3.0:
-            _rej["size"] += 1
             continue
         if brk.age > 80:
-            _rej["stale"] += 1
             continue
 
         direction = "long" if brk.direction == 1 else "short"
         dir_int = brk.direction
 
         if not pa_engine._price_in_zone(price, brk, atr, 1.5):
-            _rej["far"] += 1
             continue
         if not pa_engine._bar_touches_zone(bar_high, bar_low, brk, atr, 0.5):
-            _rej["no_touch"] += 1
             continue
 
         # BOS/CHoCH in same direction required
@@ -1192,12 +1166,10 @@ def match_breaker_block(
             if has_msb:
                 break
         if not has_msb:
-            _rej["no_msb"] += 1
             continue
 
         retest_df = df_dict.get(brk.timeframe, ltf_df)
         if not pa_engine._has_impulse_and_retest(retest_df, brk, atr, min_away_mult=0.8):
-            _rej["no_impulse"] += 1
             continue
 
         brk_entry_depth = pa_engine.config.get("_brk_entry_depth", 0.5)
@@ -1214,11 +1186,9 @@ def match_breaker_block(
         sl = pa_engine._structural_sl(direction, entry, brk, df_dict, ctx, atr,
                                        concept_name="breaker_block")
         if sl is None:
-            _rej["no_sl"] += 1
             continue
         risk = abs(entry - sl)
         if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.02:
-            _rej["bad_risk"] += 1
             continue
 
         htf_df = df_dict.get(ctx.get("htf"))
@@ -1228,7 +1198,6 @@ def match_breaker_block(
             htf_df=htf_df,
         )
         if not targets:
-            _rej["no_targets"] += 1
             continue
         if len(targets) >= 2:
             tp1, tp2 = targets[0], targets[1]
@@ -1243,7 +1212,6 @@ def match_breaker_block(
         tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk,
                                      concept_name="breaker_block")
         if rr < 2.0:
-            _rej["bad_rr"] += 1
             continue
 
         matches.append(ConceptMatch(
@@ -1265,10 +1233,6 @@ def match_breaker_block(
             },
         ))
 
-    if breaker_zones and not matches:
-        pair = ctx.get("pair", "?")
-        _rs = " ".join(f"{k}={v}" for k, v in _rej.items() if v > 0)
-        logger.info("BREAKER_REJ: %s total_brks=%d %s", pair, len(breaker_zones), _rs)
     return matches
 
 
@@ -1303,10 +1267,6 @@ def match_sweep_mss(
     _pair = ctx.get("pair", "?")
     bar_high = float(ltf_df["high"].iloc[-1])
     bar_low = float(ltf_df["low"].iloc[-1])
-    _rej = {"no_sweep": 0, "no_choch": 0, "no_fvg": 0, "fvg_size": 0,
-            "far": 0, "no_touch": 0, "bad_risk": 0, "bad_sl": 0,
-            "no_targets": 0, "bad_rr": 0}
-    _attempts = 0
     for tf_key, df in [(ctx["ltf"], ltf_df), (ctx["mtf"], mtf_df)]:
         if df is None or len(df) < 20:
             continue
@@ -1314,7 +1274,6 @@ def match_sweep_mss(
             continue
 
         for dir_int in [1, -1]:
-            _attempts += 1
             direction = "long" if dir_int == 1 else "short"
 
             # Step 1: Find recent sweep (last 80 bars — was 50)
@@ -1333,7 +1292,7 @@ def match_sweep_mss(
                     break
 
             if sweep_idx is None:
-                _rej["no_sweep"] += 1
+                logger.debug("SWEEP_DBG: %s %s %s — no sweep in last 50 bars", ctx.get("pair","?"), direction, tf_key)
                 continue
 
             # Step 2: CHoCH/BOS AFTER sweep (within 40 bars — was 25)
@@ -1350,7 +1309,7 @@ def match_sweep_mss(
                     break
 
             if choch_idx is None:
-                _rej["no_choch"] += 1
+                logger.debug("SWEEP_DBG: %s %s %s — sweep@%d but no CHoCH/BOS within 25 bars", ctx.get("pair","?"), direction, tf_key, sweep_idx)
                 continue
 
             # Step 3: FVG near/after MSS (within 30 bars age diff — was 20)
@@ -1363,19 +1322,18 @@ def match_sweep_mss(
                         break
 
             if fvg_zone is None:
-                _rej["no_fvg"] += 1
+                logger.debug("SWEEP_DBG: %s %s %s — sweep+CHoCH but no FVG within 20 bars (mss_age=%d)", ctx.get("pair","?"), direction, tf_key, mss_age)
                 continue
 
             fvg_range = fvg_zone.top - fvg_zone.bottom
             if fvg_range < atr * 0.10 or fvg_range > atr * 3.0:
-                _rej["fvg_size"] += 1
+                logger.debug("SWEEP_DBG: %s %s %s — FVG range %.4f out of bounds (atr=%.4f)", ctx.get("pair","?"), direction, tf_key, fvg_range, atr)
                 continue
 
             if not pa_engine._price_in_zone(price, fvg_zone, atr, 2.5):
-                _rej["far"] += 1
                 continue
             if not pa_engine._bar_touches_zone(bar_high, bar_low, fvg_zone, atr, 0.5):
-                _rej["no_touch"] += 1
+                logger.debug("SWEEP_DBG: %s %s %s — bar doesn't touch FVG zone", ctx.get("pair","?"), direction, tf_key)
                 continue
             # Removed _has_impulse_and_retest — sweep+CHoCH is sufficient confirmation
 
@@ -1405,10 +1363,8 @@ def match_sweep_mss(
 
             risk = abs(entry - sl)
             if risk <= 0 or risk < atr * 0.2 or risk / entry > 0.01:
-                _rej["bad_risk"] += 1
                 continue  # sweep_mss max risk 1.0% (was 3.0%)
             if (dir_int == 1 and sl >= entry) or (dir_int == -1 and sl <= entry):
-                _rej["bad_sl"] += 1
                 continue
 
             htf_df = df_dict.get(ctx.get("htf"))
@@ -1418,7 +1374,6 @@ def match_sweep_mss(
                 htf_df=htf_df,
             )
             if not targets:
-                _rej["no_targets"] += 1
                 continue
             if len(targets) >= 2:
                 tp1, tp2 = targets[0], targets[1]
@@ -1433,7 +1388,6 @@ def match_sweep_mss(
             tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk,
                                          concept_name="sweep_mss")
             if rr < 2.0:
-                _rej["bad_rr"] += 1
                 continue
 
             matches.append(ConceptMatch(
@@ -1455,9 +1409,6 @@ def match_sweep_mss(
                 },
             ))
 
-    if _attempts > 0 and not matches:
-        _rs = " ".join(f"{k}={v}" for k, v in _rej.items() if v > 0)
-        logger.info("SWEEP_MSS_REJ: %s attempts=%d %s", _pair, _attempts, _rs)
     return matches
 
 
@@ -1594,10 +1545,6 @@ def match_ifvg_entry(
 
     # Filter IFVG zones
     ifvg_zones = [z for z in zones if z.zone_type == "ifvg"]
-    _rej = {"size": 0, "stale": 0, "tf_4h": 0, "cluster": 0, "no_vshape": 0,
-            "far": 0, "no_touch": 0, "no_confirm": 0, "no_sl": 0,
-            "bad_risk": 0, "risk_too_big": 0, "bad_sl_dir": 0,
-            "no_targets": 0, "bad_rr": 0}
 
     for ifvg in ifvg_zones:
         ifvg_range = ifvg.top - ifvg.bottom
@@ -1606,24 +1553,25 @@ def match_ifvg_entry(
 
         # ── Filter 1: Size ──
         if ifvg_range < atr * 0.15 or ifvg_range > atr * 3.0:
-            _rej["size"] += 1
+            logger.debug("IFVG_DBG: %s %s SKIP size=%.4f atr=%.4f (out of 0.15-3.0x)",
+                         _pair, direction, ifvg_range, atr)
             continue
 
         # ── Filter 2: Age ──
         if ifvg.age > 25:
-            _rej["stale"] += 1
+            logger.debug("IFVG_DBG: %s %s SKIP age=%d > 25", _pair, direction, ifvg.age)
             continue
 
         # ── Filter 2b: 4h zone reject (59% WR, 36% instant SL) ──
         if ifvg.timeframe == "4h":
-            _rej["tf_4h"] += 1
+            logger.debug("IFVG_DBG: %s %s SKIP 4h zone (unreliable)", _pair, direction)
             continue
 
         # ── Filter 3: Singular FVG (DodgysDD) ──
         retest_df = df_dict.get(ifvg.timeframe, ltf_df)
         is_singular = _is_singular_fvg(retest_df, ifvg)
         if not is_singular:
-            _rej["cluster"] += 1
+            logger.debug("IFVG_DBG: %s %s SKIP cluster — not singular FVG", _pair, direction)
             continue
 
         # ── Filter 3b: V-Shape at inversion (5-candle pattern) ──
@@ -1638,21 +1586,21 @@ def match_ifvg_entry(
         _has_vs = has_vshape_near(retest_df, _inv_bar_idx, _vs_dir, lookback=15,
                                   atr=atr, min_atr_ratio=0.5)
         if not _has_vs:
-            _rej["no_vshape"] += 1
+            logger.debug("IFVG_DBG: %s %s SKIP no V-shape at inversion (inv_bar=%s)",
+                         _pair, direction, _inv_bar_idx)
             continue
 
         # ── Filter 4: Price proximity ──
         if not pa_engine._price_in_zone(price, ifvg, atr, 2.0):
-            _rej["far"] += 1
             continue
         if not pa_engine._bar_touches_zone(bar_high, bar_low, ifvg, atr, 0.5):
-            _rej["no_touch"] += 1
             continue
 
         # ── Filter 5: Confirmation — zone_touch hard reject ──
         confirm = pa_engine._get_ltf_confirmation(ltf_df, dir_int)
         if confirm is None or confirm == "zone_touch":
-            _rej["no_confirm"] += 1
+            logger.debug("IFVG_DBG: %s %s SKIP confirm=%s (need pinbar/engulfing)",
+                         _pair, direction, confirm)
             continue
 
         # ── Entry calculation ──
@@ -1706,18 +1654,16 @@ def match_ifvg_entry(
         sl = pa_engine._structural_sl(direction, entry, ifvg, df_dict, ctx, atr,
                                        concept_name="ifvg_entry")
         if sl is None:
-            _rej["no_sl"] += 1
+            logger.debug("IFVG_DBG: %s %s SKIP no valid SL", _pair, direction)
             continue
         risk = abs(entry - sl)
         if risk <= 0 or risk < atr * 0.15:
-            _rej["bad_risk"] += 1
             continue
         risk_pct = risk / entry
         if risk_pct > 0.02:
-            _rej["risk_too_big"] += 1
+            logger.debug("IFVG_DBG: %s %s SKIP risk=%.2f%% > 2%%", _pair, direction, risk_pct * 100)
             continue
         if (dir_int == 1 and sl >= entry) or (dir_int == -1 and sl <= entry):
-            _rej["bad_sl_dir"] += 1
             continue
 
         # ── TP ──
@@ -1728,7 +1674,7 @@ def match_ifvg_entry(
             htf_df=htf_df,
         )
         if not targets:
-            _rej["no_targets"] += 1
+            logger.debug("IFVG_DBG: %s %s SKIP no DOL targets", _pair, direction)
             continue
         if len(targets) >= 2:
             tp1, tp2 = targets[0], targets[1]
@@ -1743,7 +1689,7 @@ def match_ifvg_entry(
         tp_list, rr = _collapse_tp1(entry, sl, tp1, tp2, risk,
                                      concept_name="ifvg_entry")
         if rr < 2.0:
-            _rej["bad_rr"] += 1
+            logger.debug("IFVG_DBG: %s %s SKIP rr=%.2f < 2.0", _pair, direction, rr)
             continue
 
         # ── Sweep check (PJ Trades A+ bonus) ──
@@ -1820,9 +1766,6 @@ def match_ifvg_entry(
             },
         ))
 
-    if ifvg_zones and not matches:
-        _rs = " ".join(f"{k}={v}" for k, v in _rej.items() if v > 0)
-        logger.info("IFVG_REJ: %s total_ifvgs=%d %s", _pair, len(ifvg_zones), _rs)
     return matches
 
 

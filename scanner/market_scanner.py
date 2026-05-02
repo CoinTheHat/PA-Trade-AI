@@ -2165,8 +2165,7 @@ class MarketScanner:
                 cooldown_key = (pair, hierarchy["ltf"])
                 if cooldown_key in self._no_setup_cooldowns:
                     remaining = int(NO_SETUP_COOLDOWN - (now - self._no_setup_cooldowns[cooldown_key]))
-                    # TRACE: INFO seviyesine yükseltildi (geçici, silent reject debug)
-                    logger.info("TRACE_NO_SETUP_COOLDOWN: %s %s skipped (%ds remaining)", pair, hierarchy["ltf"], remaining)
+                    logger.debug("No-setup cooldown: %s %s skipped (%ds remaining)", pair, hierarchy["ltf"], remaining)
                     continue
 
                 try:
@@ -2189,18 +2188,7 @@ class MarketScanner:
                 if signal is None:
                     # AI said "no setup" — record cooldown so we don't rescan immediately
                     self._no_setup_cooldowns[cooldown_key] = now
-                    # TRACE: scan_pair None döndürdü, niye?
-                    logger.info("TRACE_SCAN_NONE: %s %s/%s/%s scan_pair returned None — set no_setup_cooldown",
-                                pair, hierarchy.get("htf"), hierarchy.get("mtf"), hierarchy.get("ltf"))
                     continue
-
-                # TRACE: scan_pair signal döndü, hangi filter takılacak?
-                logger.info(
-                    "TRACE_SIGNAL_RETURNED: %s %s/%s/%s concept=%s dir=%s score=%d rr=%.2f — entering filter chain",
-                    pair, hierarchy.get("htf"), hierarchy.get("mtf"), hierarchy.get("ltf"),
-                    signal.metadata.get("concept", signal.strategy_name) if signal.metadata else signal.strategy_name,
-                    signal.direction, signal.confidence_score, signal.risk_reward,
-                )
 
                 # ── 4h SL cooldown — aligned with backtest ──
                 if self.signal_tracker:

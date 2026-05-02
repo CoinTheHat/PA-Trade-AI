@@ -313,17 +313,6 @@ class PAEngine:
         current_price = float(ltf_df["close"].iloc[-1])
         atr = calc_atr(ltf_df, 14)
 
-        # ZONE_DBG: per-TF/per-type zone counts (DEBUG — açmak için logger seviyesini düşür)
-        if logger.isEnabledFor(10):  # logging.DEBUG
-            _zc: dict[tuple[str, str], int] = {}
-            for _z in zones:
-                _zc[(_z.timeframe, _z.zone_type)] = _zc.get((_z.timeframe, _z.zone_type), 0) + 1
-            if _zc:
-                _summary = ",".join(f"{tf}/{zt}={n}" for (tf, zt), n in sorted(_zc.items()))
-                logger.debug("ZONE_DBG: %s total=%d | %s", pair, len(zones), _summary)
-            else:
-                logger.debug("ZONE_DBG: %s total=0 (no zones collected, htf=%s mtf=%s ltf=%s)", pair, htf, mtf, ltf)
-
         matches: list[ConceptMatch] = []
         # Concept ID → matcher; filtered by active_concepts config if set
         # Algola entry strategies (replace legacy matchers)
@@ -374,8 +363,8 @@ class PAEngine:
                 logger.warning("Concept matcher %s failed for %s: %s", fn_name, pair, e, exc_info=True)
 
         if not matches:
-            logger.debug("PA_DBG %s: 0 raw matches from %d matchers (zones=%d, price=%.2f, htf=%s mtf=%s ltf=%s)",
-                         pair, len(matchers), len(zones), current_price, htf, mtf, ltf)
+            logger.debug("PA_DBG %s: 0 raw matches from %d matchers (zones=%d, price=%.2f)",
+                         pair, len(matchers), len(zones), current_price)
 
         # Score all matches
         for m in matches:
@@ -542,8 +531,6 @@ class PAEngine:
             if vr.passed:
                 # Post-validation RR check: collapse may have reduced RR
                 if m.risk_reward < self.min_rr and not force:
-                    logger.info("VALIDATE_REJ: %s %s %s — post_collapse RR %.2f<%s",
-                                pair, m.concept_name, m.direction, m.risk_reward, self.min_rr)
                     _add_filtered(m, f"post_collapse RR {m.risk_reward:.2f}<{self.min_rr}")
                     continue
                 m.metadata["net_rr"] = vr.net_rr
@@ -551,8 +538,8 @@ class PAEngine:
                 validated.append(m)
             else:
                 m.metadata["rejection_codes"] = vr.rejections
-                logger.info("VALIDATE_REJ: %s %s %s — %s",
-                            pair, m.concept_name, m.direction, vr.rejection_summary)
+                logger.debug("SIGNAL_REJECTED: %s %s — %s",
+                             m.concept_name, m.direction, vr.rejection_summary)
                 _add_filtered(m, f"validation: {vr.rejection_summary}")
         # Re-filter by min RR after validation changes (per-concept overrides apply)
         pre_final = validated[:]
@@ -562,8 +549,6 @@ class PAEngine:
         ]
         for m in pre_final:
             if m not in valid:
-                logger.info("VALIDATE_REJ: %s %s %s — post_validation RR %.2f<min",
-                            pair, m.concept_name, m.direction, m.risk_reward)
                 _add_filtered(m, f"post_validation RR {m.risk_reward:.2f}<min")
 
         # Collect pending limit zones in force (analyze) mode
