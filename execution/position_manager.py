@@ -1514,10 +1514,16 @@ class PositionManager:
             return False
 
         # ── Primary: ask the exchange directly ──
+        # Reason: only fall through to size-check on (a) fetch_order exception,
+        # or (b) order gone (canceled/rejected/expired) — those need the safety net.
+        # If the order is still open with no fill, return False directly to avoid
+        # spammy "TP1 size-check pending" logs every poll.
+        fetch_order_ok = False
         try:
             ccxt_ex = getattr(self.exchange, "exchange", None)
             if ccxt_ex is not None:
                 order = await ccxt_ex.fetch_order(order_id, symbol)
+                fetch_order_ok = True
                 status = (order.get("status") or "").lower()
                 filled = float(order.get("filled") or 0)
                 amount = float(order.get("amount") or 0)
@@ -1541,7 +1547,11 @@ class PositionManager:
                         "TP1 order %s %s for %s (filled=%.4f) — not a fill",
                         order_id[:8], status, symbol, filled,
                     )
-                    # Don't return here — fall through to size check as safety net
+                    # Order is gone — fall through to size-check as safety net
+                    # (SL might have closed full position before this poll)
+                else:
+                    # Order still open with insufficient fill — no need for size-check
+                    return False
         except Exception as _foe:
             logger.debug("fetch_order failed for TP1 %s/%s: %s — falling back to size check", order_id, symbol, _foe)
 
@@ -1568,7 +1578,7 @@ class PositionManager:
 
             # Position size doesn't match 2/3 — either order still pending,
             # SL hit (full close), or manual intervention. Do NOT trigger BE/TP2 flow.
-            logger.info(
+            logger.debug(
                 "TP1 size-check: order %s pending or partial — pos=%.4f vs expected=%.4f for %s",
                 order_id[:8], pos.amount, expected_remaining, symbol,
             )

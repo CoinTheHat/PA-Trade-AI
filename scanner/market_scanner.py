@@ -1013,7 +1013,7 @@ class MarketScanner:
 
         # ── PA Engine (deterministic rules) ─────────────────────────────
         decision_mode = self.config.get("decision_mode", "pa_engine")
-        logger.info("[%s] decision_mode=%s", pair, decision_mode)
+        logger.debug("[%s] decision_mode=%s", pair, decision_mode)
         if decision_mode == "pa_engine":
             from core.signal_engine import run_core_analysis, Signal
             from core.pa_engine import PAEngine
