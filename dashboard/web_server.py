@@ -116,7 +116,7 @@ class DashboardServer:
 
         # Attach real-time current market price for active trades
         if signals:
-            crypto_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit") and "/" in s["pair"]})
+            crypto_pairs = list({s["pair"] for s in signals if s["status"] in ("active", "tp1_hit", "tp_mid_hit", "breakeven") and "/" in s["pair"]})
 
             current_prices = {}
 
@@ -133,7 +133,7 @@ class DashboardServer:
             logger.info("[DASH] prices fetched: %s", current_prices)
 
             for s in signals:
-                if s["status"] in ("active", "tp1_hit", "breakeven"):
+                if s["status"] in ("active", "tp1_hit", "tp_mid_hit", "breakeven"):
                     s["current_price"] = current_prices.get(s["pair"]) or s.get("exit_price") or s.get("entry_price")
                 else:
                     s["current_price"] = s.get("exit_price")
@@ -725,12 +725,16 @@ class DashboardServer:
                 fees = float(r["fees"] or 0)
                 reason = r["exit_reason"] or ""
 
-                # R multiple based on risk distance
+                # R multiple based on risk distance.
+                # Prefer pnl/(risk_distance*amount) when amount known; otherwise
+                # derive from pnl_pct so legacy rows (amount=NULL) still show R.
                 risk_distance = abs(entry - sl) if (entry and sl) else 0
                 amount = float(r["amount"] or 0)
                 r_mult = 0.0
                 if risk_distance > 0 and amount > 0:
                     r_mult = round(pnl / (risk_distance * amount), 3)
+                elif risk_distance > 0 and entry > 0 and pnl_pct:
+                    r_mult = round((pnl_pct / 100.0) * entry / risk_distance, 3)
 
                 total_pnl += pnl
                 total_r += r_mult

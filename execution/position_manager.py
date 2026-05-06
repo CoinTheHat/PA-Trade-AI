@@ -378,7 +378,7 @@ class PositionManager:
                 except Exception as _ce:
                     logger.warning("Orphan cleanup: cancel %s=%s for %s failed: %s", oid_field, oid[:8], sym, _ce)
             try:
-                await self._record_bot_exit(sym, trail, outcome)
+                await self._record_bot_exit(sym, trail, outcome, manual_exit_price=last_price if outcome == "MANUAL_CLOSE" else 0.0)
             except Exception as _e:
                 logger.warning("record_bot_exit failed for %s: %s", sym, _e)
             del self._trail_state[sym]
@@ -1734,15 +1734,16 @@ class PositionManager:
         )
         return True
 
-    async def _record_bot_exit(self, symbol: str, trail: dict, outcome: str) -> None:
+    async def _record_bot_exit(self, symbol: str, trail: dict, outcome: str, manual_exit_price: float = 0.0) -> None:
         """Persist real bot-trade exit to `trades` table for dashboard history.
 
         Called from update_all() when a tracked position disappears from exchange.
         Computes blended avg exit (partial TP1/TP_mid + final leg) and writes real PnL
         so dashboard can show actual tracking fidelity vs signal outcome.
 
-        outcome (2-TP): 'TP2' | 'BE' | 'SL' | 'TP2_or_BE'
-        outcome (3-TP): 'TP_FINAL' | 'BE' | 'BE_MID' | 'SL' | 'TP2_or_BE'
+        outcome (2-TP): 'TP2' | 'BE' | 'SL' | 'TP2_or_BE' | 'MANUAL_CLOSE'
+        outcome (3-TP): 'TP_FINAL' | 'BE' | 'BE_MID' | 'SL' | 'TP2_or_BE' | 'MANUAL_CLOSE'
+        manual_exit_price: last seen price when MANUAL_CLOSE detected (taker close approximation).
         """
         if not self.db or not getattr(self.db, "is_connected", False):
             return
@@ -1766,7 +1767,20 @@ class PositionManager:
         # 2-TP: TP1 (1/3) + final leg (2/3)
         # 3-TP: TP1 (1/3) + TP_mid (1/3) + final leg (1/3)
         # 3-TP minSize fallback: TP1 (1/3) + TP_final (2/3) — TP_mid skipped, behaves like 2-TP
-        if is_3tp:
+        if outcome == "MANUAL_CLOSE" and manual_exit_price > 0:
+            # User closed remaining leg manually at market — blend with already-taken TPs.
+            if is_3tp and tp1_taken and tp_mid_taken and tp1 > 0 and tp_mid > 0:
+                avg_exit = (tp1 + tp_mid + manual_exit_price) / 3
+            elif is_3tp and tp_mid_skipped and tp1_taken and tp1 > 0:
+                # minSize fallback: TP1 (1/3) + manual close (2/3)
+                avg_exit = (tp1 + manual_exit_price * 2) / 3
+            elif tp1_taken and tp1 > 0:
+                # 2-TP or 3-TP-pre-tp_mid: TP1 (1/3) + manual (2/3)
+                avg_exit = (tp1 + manual_exit_price * 2) / 3
+            else:
+                # No partial fill — full position closed at last_price
+                avg_exit = manual_exit_price
+        elif is_3tp:
             if tp_mid_skipped:
                 # minSize fallback: only TP1 + TP_final (like 2-TP) but registered as 3-TP
                 if outcome in ("TP_FINAL", "TP2") and tp1_taken and tp1 > 0 and tp2 > 0:
@@ -1829,6 +1843,20 @@ class PositionManager:
         if outcome == "SL":
             # Full SL — taker close
             fee_exit = avg_exit * original_amount * 0.0006
+        elif outcome == "MANUAL_CLOSE" and manual_exit_price > 0:
+            # User closed remaining leg at market — already-filled TPs maker, manual portion taker
+            third = original_amount / 3
+            if is_3tp and tp1_taken and tp_mid_taken:
+                fee_tp1 = tp1 * third * 0.0002
+                fee_mid = tp_mid * third * 0.0002
+                fee_manual = manual_exit_price * third * 0.0006
+                fee_exit = fee_tp1 + fee_mid + fee_manual
+            elif tp1_taken and tp1 > 0:
+                fee_tp1 = tp1 * third * 0.0002
+                fee_manual = manual_exit_price * (original_amount - third) * 0.0006
+                fee_exit = fee_tp1 + fee_manual
+            else:
+                fee_exit = manual_exit_price * original_amount * 0.0006
         elif tp1_taken:
             third = original_amount / 3
             fee_tp1 = tp1 * third * 0.0002  # maker
@@ -1893,13 +1921,19 @@ class PositionManager:
             from datetime import datetime, timezone
             now = datetime.now(timezone.utc)
 
+            # Backfill fill_price/amount if record_entry never wrote them.
+            # COALESCE so we don't clobber values from a successful record_entry.
             await self.db.execute(
                 """UPDATE trades
                    SET status='closed', exit_price=$1, exit_time=$2,
-                       exit_reason=$3, pnl=$4, pnl_pct=$5, fees=$6
-                   WHERE id=$7""",
+                       exit_reason=$3, pnl=$4, pnl_pct=$5, fees=$6,
+                       fill_price=COALESCE(fill_price, $7),
+                       amount=COALESCE(amount, $8)
+                   WHERE id=$9""",
                 round(avg_exit, 8), now, exit_reason,
-                net_pnl, round(pnl_pct, 4), fees, row["id"],
+                net_pnl, round(pnl_pct, 4), fees,
+                round(entry, 8), round(original_amount, 8) if original_amount else None,
+                row["id"],
             )
             logger.info(
                 "Bot exit recorded: %s | %s @ %.6f | net PnL: $%.2f (%.2f%%) | fees: $%.2f",
