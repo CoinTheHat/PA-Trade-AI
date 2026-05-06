@@ -13,10 +13,12 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 
 ---
 
-## 🎯 Aktif Durum (2026-04-20)
+## 🎯 Aktif Durum (2026-05-06)
 
-- **İlk gerçek auto-trade tetiklendi!** DOGE/USDT long (#294), 2026-04-20 08:48:50 UTC. $73 margin, 20x isolated, entry 0.0943. TP1 10:11 UTC hit, BE SL bekliyor. Bkz: [[decisions/2026-04-20-first-live-auto-trade-and-be-level-fix]].
-- **Auto-trade**: **AKTİF** her iki botta — `auto_trade.enabled: true`. Config'deki `mode: signal_only` auto-trade'i engellemiyor. Bkz: [[decisions/2026-04-19-signal-only-mode-semantics]].
+- **🚨 Auto-trade PAUSED — high volatility regime defensive pause.** `auto_trade.enabled: false` (commit `4b0e6ee`). 7d net -2.94R, A tier 7d 5/8 SL, 4h entry kanalı 14d 0/4 TP, 15m entry 7d 93 örnek 0 TP. Sinyaller Telegram'a gelmeye devam, outcome tracking aktif. Bkz: [[decisions/2026-05-06-auto-trade-defensive-pause]] + [[syntheses/2026-05-06-volatility-regime-diagnosis]].
+- **Reactivasyon kriterleri**: 7d net R ≥ +1.5R + son 5 trade'de ≥ 2 TP + 15m near-miss WR ≥ %5 — 3'ü birden olunca önce R=$10'a düşür, 1 hafta gözle, sonra R=$20.
+- **DOGE ilk gerçek auto-trade**: 2026-04-20 08:48:50 UTC tetiklendi (#294). Bkz: [[decisions/2026-04-20-first-live-auto-trade-and-be-level-fix]].
+- `mode: signal_only` semantiği: auto-trade'i engellemiyor, ayrı flag. Bkz: [[decisions/2026-04-19-signal-only-mode-semantics]].
 - **Score threshold**: 65 | **Min RR**: 2.0
 - **Aktif concept'ler**: [[concepts/fvg_retrace]], [[concepts/ifvg_entry]], [[concepts/breaker_block]], [[concepts/sweep_mss]]
 - **Retired (2026-04-28)**: [[concepts/displacement_ob]] — 394 sample, NET -84.07R kanıtlandı
@@ -46,6 +48,9 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 ---
 
 ## 📌 Decisions (kronolojik, en yeni üstte)
+
+### 2026-05
+- [[decisions/2026-05-06-auto-trade-defensive-pause]] — 🚨 **AUTO-TRADE PAUSED** — High volatility regime, 3 boyutlu eş zamanlı bozulma (A tier 7d 5/8 SL, 4h entry 14d 0/4 TP, 15m 7d 93/0 TP). 7d net -2.94R. `auto_trade.enabled: false`, commit `4b0e6ee`. Açık pozisyon yok. Sinyaller Telegram'a + outcome tracking devam. Reactivasyon: 7d R ≥ +1.5 + son 5'te 2 TP + 15m near-miss WR ≥ %5.
 
 ### 2026-04
 - [[decisions/2026-04-30-3tp-validation-bug-cluster]] — ✅ **17 BUG FIX** — 3-TP validation/calculation bugs (RR yanlış hesabı tps[1]→tps[-1], commission 5x fazla, TP_mid duplicate, minSize fallback, BE_MID outcome). 6 commit. Drought sonrası DOGE A-tier setup STORED.
@@ -108,6 +113,7 @@ Kullanım: Claude Code'a herhangi bir soru sorarken "vault'a bak" de → bu dosy
 
 ## 🔬 Syntheses
 
+- [[syntheses/2026-05-06-volatility-regime-diagnosis]] — **2026-05 yüksek volatilite tanı raporu** — tier+TF+CT-fee 3 boyutlu sayısal kanıt. Auto-trade pause kararının arkasındaki veri. 30d/14d/7d karşılaştırma tabloları.
 - [[syntheses/2026-04-22-hl-3bot-research-plan]] — **YARIN** HL 3-bot integration research brief + Lighter'dan 10 ders (tekrar etmemek için checklist)
 - [[syntheses/2026-04-22-nm-parity-baseline]] — **Baseline** post-BBO-fix NM parity snapshot (21 pair). Yarın delta bakılacak.
 - [[syntheses/2026-04-22-lighter-vs-bitget-chatgpt-audit]] — ChatGPT file-level audit raporu + benim bulgularla karşılaştırma (1w eksik, 1h exception, BBO CRITICAL)

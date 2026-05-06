@@ -5,6 +5,7 @@ date: 2026-04-19
 status: active
 related:
   - "[[decisions/2026-04-14-auto-trade-r10-20x]]"
+  - "[[decisions/2026-05-06-auto-trade-defensive-pause]]"
   - "[[entities/files/market_scanner]]"
   - "[[entities/exchanges/bitget]]"
 ---

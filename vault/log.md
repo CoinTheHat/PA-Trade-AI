@@ -11,6 +11,50 @@ En yeni event üstte.
 
 ---
 
+## [2026-05-06] decision | auto-trade defensive pause — high vol regime
+
+**Tetikleyici:** Kullanıcı "sürekli stop oluyoruz, near-miss inceleyelim, piyasa dinamik" → 7d/14d/30d analizi açıldı, üç ayrı boyutta regime bozulması bulundu → auto-trade kapatma kararı.
+
+**Karar sayfası:** [[decisions/2026-05-06-auto-trade-defensive-pause]]
+**Sayısal tanı:** [[syntheses/2026-05-06-volatility-regime-diagnosis]]
+
+### Bulgular özeti
+
+- **Tier sistemi 7d'de bozuldu**: A tier 7d -1.69R (5/8 SL), 30d +0.61R idi. SL'lerin %71'i A tier, hem long hem short → trend okuması false-positive (yön agnostik bozulma).
+- **4h entry kanalı çöktü**: 30d +16R/17 trade %58.8 WR (yıldız) → 14d 0/4 TP, -4R. Aynı kanal 7d 0/3 TP, -3R.
+- **15m entry öldü**: 7d near-miss `15m × fvg_retrace + ifvg_entry + breaker_block` toplamda **93 örnek 0 TP**. 30d'de bile WR %1.8-3.
+- **7d net real live**: -2.94R (13 trade: 4 TP / 2 BE / 7 SL). Shadow trade'leri hariç.
+- **CT soft fee analizi**: 160 reject × +0.072R net (fee düşülü) → toptan açma marjinal. Sadece **sweep_mss LONG ct** (avg +0.434R fee-düşülü) cerrahi olarak almaya değer.
+
+### Aksiyon
+
+- `config/config.json` → `auto_trade.enabled: true → false` (commit `4b0e6ee`)
+- Açık pozisyon: **0** (`_check_bitget_state.py`) — temiz pause
+- Sinyaller Telegram'a gelmeye devam (`mode: signal_only`, [[decisions/2026-04-19-signal-only-mode-semantics]])
+- `filtered_signals` outcome tracking aktif → regime düzelmesi sayısal görülecek
+
+### Reactivasyon kriterleri (3'ü birden)
+
+1. 7d net live + paper R ≥ +1.5R
+2. Son 5 trade'de ≥ 2 TP (BE değil)
+3. 15m near-miss WR ≥ %5 (37+ örnek)
+
+3'ü birden olunca: önce R=$10'a düşür ([[decisions/2026-04-20-r20-scale-up]] R=$20'ydı), 1 hafta gözle, sonra $20.
+
+### Yan üretilenler
+
+- 3 yeni analiz scripti: `_analyze_7d_live.py`, `_analyze_tier_7d.py`, `_analyze_tf_perf.py`
+- Memory: `project_autotrade_paused_2026_05_06.md` + MEMORY.md güncelleme
+
+### Ertelendi (auto açılınca uygulanacak, sırayla)
+
+1. B tier universal near-miss (`breaker_block_B`, `sweep_mss_B`, `ifvg_entry_B` ekle)
+2. Yüksek-TF zone + 15m entry kombinasyonunu blokla
+3. `_1h_trade_combos` genişlet (1h breaker_block + sweep_mss tüm WL pair'lere)
+4. CT soft (sweep_mss-only LONG, -3 penalty)
+
+---
+
 ## [2026-05-02] chore | silent-reject debug log'ları sadeleştirildi (591b97e seviyesi)
 
 User talebi: "591b97e'deki loglara dönsek, sade ve anlaşılırdı". 30 Nisan'daki 24h trade drought tanısı için eklenen INFO seviyeli debug log'ları kaldırıldı — bot ~150 trade ve +56R'de stabil, teşhis log'u olarak kalmaları sadece gürültü.
