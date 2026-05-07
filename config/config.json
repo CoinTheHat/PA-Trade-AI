@@ -30,7 +30,7 @@
     "_4h_trade_combos": {
         "LINK/USDT": ["breaker_block"]
     },
-    "_nearmiss_pairs": [],
+    "_nearmiss_pairs": ["ADA/USDT"],
     "_ifvg_min_inv_quality_atr": 0.0,
     "strategy_mode": "pa",
     "strategy_allowlist": [],
@@ -115,7 +115,6 @@
             "CRCL/USDT",
             "TRUMP/USDT",
             "DOT/USDT",
-            "ADA/USDT",
             "AVAX/USDT"
         ],
         "always_include": [
