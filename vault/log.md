@@ -11,6 +11,15 @@ En yeni event üstte.
 
 ---
 
+## [2026-05-07] decision | DOT/ADA/AVAX blacklist — kanayan pariteler devre disi
+
+- Yeni: `decisions/2026-05-07-blacklist-dot-ada-avax.md`
+- Commit: `1b29199`
+- Veri: all-time DOT -4.99R/13t/%7.7 WR, ADA -1.92R/7t/%0 WR, AVAX -0.53R (30d -3R)
+- Yaklasim: auto-trade'i acmak yerine cerrahi blacklist (kullanici tercihi)
+- `_1h_trade_combos`'tan ADA & AVAX entry'leri de cleanup edildi
+- Analiz scripti: `scripts/_analyze_pair_alltime.py` (yeni)
+
 ## [2026-05-06] decision | auto-trade defensive pause — high vol regime
 
 **Tetikleyici:** Kullanıcı "sürekli stop oluyoruz, near-miss inceleyelim, piyasa dinamik" → 7d/14d/30d analizi açıldı, üç ayrı boyutta regime bozulması bulundu → auto-trade kapatma kararı.
