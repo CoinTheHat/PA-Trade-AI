@@ -25,8 +25,6 @@
         "SOL/USDT":  ["breaker_block"],
         "HYPE/USDT": ["breaker_block", "fvg_retrace"],
         "LINK/USDT": ["breaker_block"],
-        "AVAX/USDT": ["breaker_block"],
-        "ADA/USDT":  ["sweep_mss"],
         "SUI/USDT":  ["breaker_block"]
     },
     "_4h_trade_combos": {
@@ -115,7 +113,10 @@
             "SHIB/USDT",
             "BIO/USDT",
             "CRCL/USDT",
-            "TRUMP/USDT"
+            "TRUMP/USDT",
+            "DOT/USDT",
+            "ADA/USDT",
+            "AVAX/USDT"
         ],
         "always_include": [
             "BTC/USDT",
