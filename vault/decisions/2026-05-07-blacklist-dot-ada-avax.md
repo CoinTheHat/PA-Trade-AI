@@ -11,7 +11,14 @@ related:
 
 # Pariteleri devre disi birakma — DOT, ADA, AVAX blacklist
 
-**Karar:** `pair_filter.blacklist` listesine 3 parite eklendi: `DOT/USDT`, `ADA/USDT`, `AVAX/USDT`. `_1h_trade_combos`'tan ADA (`sweep_mss`) ve AVAX (`breaker_block`) entry'leri de temizlendi.
+**Karar:** Iki katmanli devre disi birakma:
+
+1. **Birincil mekanizma (etkili olan):** Railway env `PAIR_WHITELIST` env var'indan DOT/ADA/AVAX cikarildi (kullanici manuel, dashboard). WL-only mode aktif oldugu icin (`pair_fetcher.py:98`) sadece WL pair'leri taraniyor; non-WL = hic taranmiyor.
+2. **Ikincil (defense-in-depth, redundant):** `pair_filter.blacklist` listesine de 3 parite eklendi (commit `1b29199`). WL boslarsa devreye girer.
+
+`_1h_trade_combos`'tan ADA (`sweep_mss`) ve AVAX (`breaker_block`) entry'leri de temizlendi (artik scope disi pariteler icin combo gereksiz).
+
+Mevcut WL (17 pair, 2026-05-07): `BTC, ETH, SOL, XRP, TAO, HYPE, DOGE, SUI, TSLA, BNB, LINK, BCH, APT, NVDA, NEAR, AAVE, CL`.
 
 **Commit:** `1b29199` — `chore(pairs): blacklist DOT/ADA/AVAX — kanayan pariteleri devre disi`. Railway autodeploy.
 
