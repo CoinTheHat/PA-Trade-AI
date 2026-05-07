@@ -11,6 +11,15 @@ En yeni event üstte.
 
 ---
 
+## [2026-05-07] decision | auto-trade re-aktivasyon — tam R donus
+
+- Yeni: `decisions/2026-05-07-auto-trade-reactivate.md`
+- Commit: `58351bd`
+- Defensive pause (`4b0e6ee`, 2026-05-06) 1 gun sonra kaldirildi
+- Tetikleyici: DOT/ADA/AVAX blacklist + non-BL bakisi (7d +1.81R, 60d +71.29R)
+- R=$20 (ramp atlandi, kullanici tercihi)
+- 2026-05-06 defensive pause sayfasi `status: superseded` markandi
+
 ## [2026-05-07] decision | DOT/ADA/AVAX blacklist — kanayan pariteler devre disi
 
 - Yeni: `decisions/2026-05-07-blacklist-dot-ada-avax.md`

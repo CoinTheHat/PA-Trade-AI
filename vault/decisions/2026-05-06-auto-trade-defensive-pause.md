@@ -2,8 +2,9 @@
 title: Auto-trade defensive pause — high volatility regime
 tags: [decision, 2026-05, auto-trade, regime]
 date: 2026-05-06
-status: active
+status: superseded
 related:
+  - "[[decisions/2026-05-07-auto-trade-reactivate]]"
   - "[[decisions/2026-04-14-auto-trade-r10-20x]]"
   - "[[decisions/2026-04-19-signal-only-mode-semantics]]"
   - "[[syntheses/2026-05-06-volatility-regime-diagnosis]]"
@@ -11,6 +12,8 @@ related:
 ---
 
 # Auto-trade defensive pause — high volatility regime
+
+> SUPERSEDED 2026-05-07 by [[decisions/2026-05-07-auto-trade-reactivate]] — pair-level blacklist (DOT/ADA/AVAX) ile kanama kaynagi kapandi, defensive pause kaldirildi. 1 gun aktif kaldi.
 
 **Karar:** `config/config.json` → `auto_trade.enabled: true → false`. Bot signal-only modda çalışmaya devam eder, sinyaller Telegram'a gelir, `filtered_signals` outcome tracking aktif kalır. Order placement durur.
 
